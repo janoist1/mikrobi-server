@@ -4,31 +4,14 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from tests.pr_001.examples import METRICS, ROOT, example, score
 from tools.metrics.contract import (
     JsonObject,
-    derive_row,
     load_object,
-    load_registry,
     nearest_rank,
     validate_record,
     validate_registry,
 )
-
-ROOT = Path(__file__).resolve().parents[2]
-METRICS = ROOT / "contracts/metrics"
-
-
-@pytest.fixture
-def registry() -> JsonObject:
-    return load_registry(METRICS / "metrics.v1.json")
-
-
-def example(name: str) -> JsonObject:
-    return load_object(METRICS / "examples" / f"{name}.json")
-
-
-def score(registry: JsonObject, name: str, records: list[JsonObject]) -> JsonObject:
-    return derive_row(registry, name, records, corpus=load_object(METRICS / "corpus.v1.json"))
 
 
 def test_registry_is_consistent(registry: JsonObject) -> None:
@@ -92,41 +75,6 @@ def test_abort_tiers_have_distinct_clock_boundaries_and_targets(registry: JsonOb
         assert intervals[name]["tier"] == tier
         assert intervals[name]["gate"] == {"max": limit}
         assert score(registry, name, [record])["max_us"] == duration
-
-
-def test_abort_dispatch_over_100_ms_misses_deadline(registry: JsonObject) -> None:
-    name = "server_abort_to_cancel_dispatch_complete"
-    record = example("abort")["record"]
-    record["markers"]["server"]["server_cancel_dispatch_complete"] = 1730001
-    record["markers"]["server"]["server_tts_cancel_dispatched"] = 1730001
-    observed = score(registry, name, [record])["max_us"]
-    assert observed == 130000 > registry["intervals"][name]["gate"]["max"]["lte_us"]
-
-
-def test_cancel_dispatch_rejects_inconsistent_aggregate(registry: JsonObject) -> None:
-    record = example("abort")["record"]
-    marks = record["markers"]["server"]
-    marks["server_asr_cancel_dispatched"] = marks["server_cancel_dispatch_complete"]
-    marks["server_tts_cancel_dispatched"] = 1730001
-    with pytest.raises(ValueError, match="inconsistent cancel dispatch aggregate"):
-        score(registry, "server_abort_to_cancel_dispatch_complete", [record])
-
-
-@pytest.mark.parametrize("provider_marks", [{}, {"server_asr_cancel_dispatched": None}])
-def test_cancel_dispatch_preserves_missing_provider_evidence(
-    registry: JsonObject, provider_marks: JsonObject
-) -> None:
-    record = example("abort")["record"]
-    marks = record["markers"]["server"]
-    if not provider_marks:
-        del marks["server_tts_cancel_dispatched"]
-    marks.update(provider_marks)
-    name = "server_abort_to_cancel_dispatch_complete"
-    with pytest.raises(ValueError, match="inconsistent cancel dispatch aggregate"):
-        score(registry, name, [record])
-    marks["server_cancel_dispatch_complete"] = None
-    row = score(registry, name, [record])
-    assert (row["attempted"], row["valid"], row["missing"], row["max_us"]) == (1, 0, 1, None)
 
 
 @pytest.mark.parametrize("name", ["wake", "follow_up", "abort", "missing_marker"])

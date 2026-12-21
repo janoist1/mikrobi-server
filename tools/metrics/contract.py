@@ -193,7 +193,12 @@ def validate_cancel_dispatch(registry: JsonObject, record: JsonObject) -> None:
     aggregate = marks.get(spec["aggregate_event"])
     if aggregate is None:
         return
-    dispatches = [marks[name] for name in spec["provider_events"] if name in marks]
+    # Any marker of a provider class, even a null one, makes its dispatch applicable.
+    dispatches = [
+        marks.get(name)
+        for name in spec["provider_events"]
+        if any(mark.startswith(name.removesuffix("dispatched")) for mark in marks)
+    ]
     start = marks.get(spec["abort_event"])
     if (
         not dispatches
