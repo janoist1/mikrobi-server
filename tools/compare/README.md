@@ -41,7 +41,7 @@ Supply a JSON report from this version to calculate candidate minus baseline in 
 
 ## Diagnostics
 
-A skipped requested interval appears under `skipped` or in a Markdown table. Reason 1 means inapplicable to this group, 2 means no device attempts. The command prints the partial report and exits 3.
+A skipped requested interval appears under `skipped` or in a Markdown table. Reason 1 means inapplicable to this group, 2 means no device attempts, which only library callers can reach because the CLI rejects an empty file. The command prints the partial report and exits 3.
 
 Input errors exit 2 with numeric JSON on stderr. `error` codes are 1 for arguments, 2 for file, JSON or report errors, 3 for input records, 4 for interval readings and 5 for acoustic input. `source` is 1 for device, 2 for server or 3 for recorder. `index` counts records from 1 in the original array. Zero indicates no specific source or record. Fixed environment settings must agree across fixtures in the same cohort, origin and block. A conflict identifies the first inconsistent device record in input order.
 
