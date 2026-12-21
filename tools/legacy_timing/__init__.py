@@ -162,7 +162,7 @@ def _replay(record: Record, observations: list[object], closed: set[int], groups
         or record["environment"]["load"] == "mixed"
     )
     seen: dict[str, str] = {}
-    last = 0
+    last = last_eot = 0
     valid_clock = True
     for raw in observations:
         owner, name, event, elapsed, values = _observation(raw)
@@ -173,8 +173,10 @@ def _replay(record: Record, observations: list[object], closed: set[int], groups
         if name == "speech_end":
             continue
         # Azure can deliver the earlier decision alongside a later ASR final.
-        if elapsed < last and name != "eot":
+        if elapsed < (last_eot if name == "eot" else last):
             valid_clock = False
+        if name == "eot":
+            last_eot = elapsed
         last = max(last, elapsed)
         if event is None:
             continue

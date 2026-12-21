@@ -403,6 +403,30 @@ def test_load_lag_requires_separate_samples(cohort: str) -> None:
         import_turns(probes)
 
 
+def test_mixed_environment_load_requires_separate_samples() -> None:
+    trace = turn()
+    trace["environment"]["load"] = "mixed"
+    clock = FakeClock()
+    trace["observations"] = [
+        clock.mark(trace, "server_loop_sampled", event_loop_lag_us=lag) for lag in (0, 900_000)
+    ]
+    with pytest.raises(ValueError, match="repeated"):
+        import_turns([trace])
+
+
+def test_endpoint_before_the_previous_endpoint_is_a_clock_reversal() -> None:
+    trace = turn()
+    trace["observations"] = [
+        FakeClock(4_000_000).mark(trace, "eot"),
+        FakeClock(500_000).mark(trace, "eot"),
+        FakeClock(4_500_000).mark(trace, "asr_final"),
+    ]
+    (record,) = replay(trace)
+    marks = record["markers"]["server"]
+    assert marks["server_endpoint_decided"] == 4_000_001
+    assert marks["server_asr_final"] is None
+
+
 def test_backdated_azure_stream_marks() -> None:
     trace = turn()
     trace["observations"] = [
