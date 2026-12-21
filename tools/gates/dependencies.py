@@ -95,6 +95,44 @@ def validate_terms(name: str, entry: dict[str, Any]) -> None:
         notice_selector(name, notice)
 
 
+def validate_runtime_provenance(
+    project: dict[str, Any], candidates: list[dict[str, Any]], packages: dict[str, Any]
+) -> None:
+    """Require one verified, approved use record at the wheel-policy version for each requirement."""
+    from packaging.requirements import Requirement
+    from packaging.utils import canonicalize_name
+
+    by_name = {}
+    for candidate in candidates:
+        if "distribution" not in candidate:
+            continue
+        name = canonicalize_name(candidate["distribution"], validate=True)
+        if name in by_name:
+            raise ValueError(f"runtime provenance for {name}: duplicate distribution")
+        by_name[name] = candidate
+
+    # Check every shipped requirement, including extras and other platforms' markers.
+    requirements = [
+        *project.get("dependencies", []),
+        *(item for extra in project.get("optional-dependencies", {}).values() for item in extra),
+    ]
+    for requirement in requirements:
+        name = canonicalize_name(Requirement(requirement).name)
+        candidate = by_name.get(name, {})
+        package = packages.get(name)
+        if (
+            candidate.get("disposition") != "use"
+            or candidate.get("verified") is not True
+            or candidate.get("approval") != "approved"
+            or candidate.get("license", "").strip() in {"", "NOASSERTION"}
+            or not package
+            or candidate.get("revision") != package["version"]
+        ):
+            raise ValueError(
+                f"runtime provenance for {name}: expected verified use at locked version"
+            )
+
+
 def notice_selector(name: str, notice: str) -> tuple[str | None, str]:
     selector, separator, path = notice.partition(":")
     if not separator:
@@ -215,12 +253,14 @@ def main() -> None:
     args = parser.parse_args()
     policy = load("docs/quality/dependencies.toml")
     if args.installed:
+        project = load(PROJECT)["project"]
+        validate_runtime_provenance(
+            project, load("docs/provenance/server.toml")["candidate"], policy["packages"]
+        )
         for name, entry in policy["packages"].items():
             validate_terms(name, entry)
         # Server is editable. Its own metadata is checked by the separate build gate.
-        validate_installation(
-            policy, list(distributions()), load(PROJECT)["project"]["name"], sys.platform
-        )
+        validate_installation(policy, list(distributions()), project["name"], sys.platform)
         workflow_dir = ROOT / ".github/workflows"
         validate_actions(
             policy, sorted([*workflow_dir.glob("*.yml"), *workflow_dir.glob("*.yaml")])

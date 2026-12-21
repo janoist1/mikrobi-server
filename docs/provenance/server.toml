@@ -1,0 +1,890 @@
+# SV-003 offline provenance ledger. See README.md for approval and packaging rules.
+# A legacy pin or local host package is evidence only for the referenced artifact.
+schema_version = 1
+
+[[candidate]]
+id = "endpoint-rules"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/asr/turn_end.py"
+revision = "d1aba69bfca30668470611f6495ef3b90a7ada32"
+owner = "Copyright (c) 2025 xinnan-tech (root notice); fork contributors"
+license = "MIT"
+license_kind = "spdx"
+permitted_use = "Select pure endpoint decisions and Hungarian text heuristics with synthetic inputs."
+notice_duty = "Retain the upstream copyright and complete MIT permission and warranty text in all copies or substantial portions, including distributed packages carrying a port."
+disposition = "port"
+consumers = ["SV-013", "SV-053"]
+evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/asr/turn_end.py:68"]
+verified = true
+approval = "not-required"
+
+[[candidate]]
+id = "asr-phrase-rules"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/asr/phrases.py"
+revision = "d1aba69bfca30668470611f6495ef3b90a7ada32"
+owner = "Copyright (c) 2025 xinnan-tech (root notice); fork contributors"
+license = "MIT"
+license_kind = "spdx"
+permitted_use = "Select phrase normalization and ranking. Supply new scoped inputs and storage."
+notice_duty = "Retain the upstream copyright and complete MIT permission and warranty text in all copies or substantial portions, including distributed packages carrying a port."
+disposition = "port"
+consumers = ["SV-012", "SV-060"]
+evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/asr/phrases.py:30"]
+verified = true
+approval = "not-required"
+
+[[candidate]]
+id = "phrase-learning"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/core/utils/phrase_learning.py"
+revision = "d1aba69bfca30668470611f6495ef3b90a7ada32"
+owner = "Copyright (c) 2025 xinnan-tech (root notice); fork contributors"
+license = "MIT"
+license_kind = "spdx"
+permitted_use = "Select pure correction rules. Implement new scoped persistence and supply synthetic phrases."
+notice_duty = "Retain the upstream copyright and complete MIT permission and warranty text in all copies or substantial portions, including distributed packages carrying a port."
+disposition = "port"
+consumers = ["SV-060"]
+evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/core/utils/phrase_learning.py:38"]
+verified = true
+approval = "not-required"
+
+[[candidate]]
+id = "tts-segmentation"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/tts/base.py"
+revision = "d1aba69bfca30668470611f6495ef3b90a7ada32"
+owner = "Copyright (c) 2025 xinnan-tech (root notice); fork contributors"
+license = "MIT"
+license_kind = "spdx"
+permitted_use = "Select text segmentation rules for Hungarian. Implement new provider lifecycle and queues."
+notice_duty = "Retain the upstream copyright and complete MIT permission and warranty text in all copies or substantial portions, including distributed packages carrying a port."
+disposition = "port"
+consumers = ["SV-015", "SV-053"]
+evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/tts/base.py:33"]
+verified = true
+approval = "not-required"
+
+[[candidate]]
+id = "tts-robot-effects"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/tts/robot_fx.py"
+revision = "d1aba69bfca30668470611f6495ef3b90a7ada32"
+owner = "Copyright (c) 2025 xinnan-tech (root notice); fork contributors"
+license = "MIT"
+license_kind = "spdx"
+permitted_use = "Select PCM effects and qualify their output with synthetic audio."
+notice_duty = "Retain the upstream copyright and complete MIT permission and warranty text in all copies or substantial portions, including distributed packages carrying a port."
+disposition = "port"
+consumers = ["SV-015"]
+evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/tts/robot_fx.py:12"]
+verified = true
+approval = "not-required"
+
+[[candidate]]
+id = "tts-ssml"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/tts/azure.py"
+revision = "d1aba69bfca30668470611f6495ef3b90a7ada32"
+owner = "Copyright (c) 2025 xinnan-tech (root notice); fork contributors"
+license = "MIT"
+license_kind = "spdx"
+permitted_use = "Select pure SSML and sentence-emotion rules. Build new HTTP streaming and cancellation."
+notice_duty = "Retain the upstream copyright and complete MIT permission and warranty text in all copies or substantial portions, including distributed packages carrying a port."
+disposition = "port"
+consumers = ["SV-015", "SV-054"]
+evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/tts/azure.py:64"]
+verified = true
+approval = "not-required"
+
+[[candidate]]
+id = "story-policy"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/core/utils/story_mode.py"
+revision = "d1aba69bfca30668470611f6495ef3b90a7ada32"
+owner = "Copyright (c) 2025 xinnan-tech (root notice); fork contributors"
+license = "MIT"
+license_kind = "spdx"
+permitted_use = "Select pure pacing and override rules within the new session owner."
+notice_duty = "Retain the upstream copyright and complete MIT permission and warranty text in all copies or substantial portions, including distributed packages carrying a port."
+disposition = "port"
+consumers = ["SV-031"]
+evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/core/utils/story_mode.py:49"]
+verified = true
+approval = "not-required"
+
+[[candidate]]
+id = "dialogue-exit-rules"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/core/utils/exit_phrases.py"
+revision = "d1aba69bfca30668470611f6495ef3b90a7ada32"
+owner = "Copyright (c) 2025 xinnan-tech (root notice); fork contributors"
+license = "MIT"
+license_kind = "spdx"
+permitted_use = "Select language-matching behavior and use synthetic language fixtures."
+notice_duty = "Retain the upstream copyright and complete MIT permission and warranty text in all copies or substantial portions, including distributed packages carrying a port."
+disposition = "port"
+consumers = ["SV-017"]
+evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/core/utils/exit_phrases.py:7"]
+verified = true
+approval = "not-required"
+
+[[candidate]]
+id = "home-control-formatting"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/plugins_func/functions/home_control_core.py"
+revision = "d1aba69bfca30668470611f6495ef3b90a7ada32"
+owner = "Copyright (c) 2025 xinnan-tech (root notice); fork contributors"
+license = "MIT"
+license_kind = "spdx"
+permitted_use = "Select pure formatting and decision logic with synthetic devices and names."
+notice_duty = "Retain the upstream copyright and complete MIT permission and warranty text in all copies or substantial portions, including distributed packages carrying a port."
+disposition = "port"
+consumers = ["SV-032"]
+evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/plugins_func/functions/home_control_core.py:44"]
+verified = true
+approval = "not-required"
+
+[[candidate]]
+id = "departures-formatting"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/plugins_func/functions/departures_core.py"
+revision = "d1aba69bfca30668470611f6495ef3b90a7ada32"
+owner = "Copyright (c) 2025 xinnan-tech (root notice); fork contributors"
+license = "MIT"
+license_kind = "spdx"
+permitted_use = "Select pure parsing and formatting with fabricated locations and times."
+notice_duty = "Retain the upstream copyright and complete MIT permission and warranty text in all copies or substantial portions, including distributed packages carrying a port."
+disposition = "port"
+consumers = ["SV-035"]
+evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/plugins_func/functions/departures_core.py:24"]
+verified = true
+approval = "not-required"
+
+[[candidate]]
+id = "speaker-decisions"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/core/voiceid/decide.py"
+revision = "d1aba69bfca30668470611f6495ef3b90a7ada32"
+owner = "Copyright (c) 2025 xinnan-tech (root notice); fork contributors"
+license = "MIT"
+license_kind = "spdx"
+permitted_use = "Select scoring and ambiguity logic with synthetic vectors. Treat the result as advisory."
+notice_duty = "Retain the upstream copyright and complete MIT permission and warranty text in all copies or substantial portions, including distributed packages carrying a port."
+disposition = "port"
+consumers = ["SV-028"]
+evidence = [
+    "server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21",
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/core/voiceid/decide.py:7",
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/core/voiceid/tracker.py:9",
+]
+verified = true
+approval = "not-required"
+
+[[candidate]]
+id = "speaker-enrollment-decisions"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/core/voiceid/enrollment.py"
+revision = "d1aba69bfca30668470611f6495ef3b90a7ada32"
+owner = "Copyright (c) 2025 xinnan-tech (root notice); fork contributors"
+license = "MIT"
+license_kind = "spdx"
+permitted_use = "Select consistency and adaptation math using synthetic vectors inside scoped enrollment."
+notice_duty = "Retain the upstream copyright and complete MIT permission and warranty text in all copies or substantial portions, including distributed packages carrying a port."
+disposition = "port"
+consumers = ["SV-029", "SV-055"]
+evidence = [
+    "server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21",
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/core/voiceid/enrollment.py:16",
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/core/voiceid/cluster.py:15",
+]
+verified = true
+approval = "not-required"
+
+[[candidate]]
+id = "legacy-runtime"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/core/connection.py"
+revision = "d1aba69bfca30668470611f6495ef3b90a7ada32"
+owner = "Copyright (c) 2025 xinnan-tech (root notice); fork contributors"
+license = "MIT"
+license_kind = "spdx"
+permitted_use = "Use as reference for a fresh bounded session, transport, identity and worker implementation."
+notice_duty = "Behavioral reference only under this disposition. Preserve notices if reuse is separately approved."
+disposition = "rewrite"
+consumers = ["SV-004", "SV-005", "SV-006", "SV-011", "SV-016", "SV-019", "SV-020", "SV-051", "SV-052", "SV-061"]
+evidence = [
+    "server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21",
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/core/connection.py:73",
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/app.py:1",
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/core/websocket_server.py:11",
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/core/auth.py:7",
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/core/households.py:37",
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/core/utils/opus_encoder_utils.py:13",
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/vad/silero.py:8",
+]
+verified = true
+approval = "not-required"
+
+[[candidate]]
+id = "legacy-timing"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/core/utils/turn_timing.py"
+revision = "d1aba69bfca30668470611f6495ef3b90a7ada32"
+owner = "Copyright (c) 2025 xinnan-tech (root notice); fork contributors"
+license = "MIT"
+license_kind = "spdx"
+permitted_use = "Use as behavioral reference for the new allowlisted measurement contract."
+notice_duty = "Behavioral reference only under this disposition. Preserve notices if reuse is separately approved."
+disposition = "rewrite"
+consumers = ["SV-001", "SV-006", "SV-058"]
+evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/core/utils/turn_timing.py:20"]
+verified = true
+approval = "not-required"
+
+[[candidate]]
+id = "legacy-asr-adapter"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/asr/azure_stream.py"
+revision = "d1aba69bfca30668470611f6495ef3b90a7ada32"
+owner = "Copyright (c) 2025 xinnan-tech (root notice); fork contributors"
+license = "MIT"
+license_kind = "spdx"
+permitted_use = "Use callback and retry behavior as reference for a bounded adapter."
+notice_duty = "Behavioral reference only under this disposition. Preserve notices if reuse is separately approved."
+disposition = "rewrite"
+consumers = ["SV-012", "SV-054"]
+evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/asr/azure_stream.py:61"]
+verified = true
+approval = "not-required"
+
+[[candidate]]
+id = "legacy-gateway-adapter"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/llm/openai/openai.py"
+revision = "d1aba69bfca30668470611f6495ef3b90a7ada32"
+owner = "Copyright (c) 2025 xinnan-tech (root notice); fork contributors"
+license = "MIT"
+license_kind = "spdx"
+permitted_use = "Use streaming and prompt-cache behavior as reference for a new adapter."
+notice_duty = "Behavioral reference only under this disposition. Preserve notices if reuse is separately approved."
+disposition = "rewrite"
+consumers = ["SV-014"]
+evidence = [
+    "server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21",
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/llm/openai/openai.py:41",
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/core/utils/prompt_manager.py:54",
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_prompt_cache_split.py:1",
+]
+verified = true
+approval = "not-required"
+
+[[candidate]]
+id = "legacy-storage"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/core/utils/history_store.py"
+revision = "d1aba69bfca30668470611f6495ef3b90a7ada32"
+owner = "Copyright (c) 2025 xinnan-tech (root notice); fork contributors"
+license = "MIT"
+license_kind = "spdx"
+permitted_use = "Use as a record-shape reference for new scoped storage and migration adapters."
+notice_duty = "Behavioral reference only under this disposition. Preserve notices if reuse is separately approved."
+disposition = "rewrite"
+consumers = ["SV-025", "SV-027", "SV-029", "SV-044", "SV-045", "SV-055", "SV-057", "SV-060"]
+evidence = [
+    "server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21",
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/core/utils/history_store.py:21",
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/core/utils/spoken_history.py:19",
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/core/utils/memory_digest.py:27",
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/core/voiceid/archive.py:18",
+]
+verified = true
+approval = "not-required"
+
+[[candidate]]
+id = "legacy-admin-service"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/core/admin/server.py"
+revision = "d1aba69bfca30668470611f6495ef3b90a7ada32"
+owner = "Copyright (c) 2025 xinnan-tech (root notice); fork contributors"
+license = "MIT"
+license_kind = "spdx"
+permitted_use = "Use ingress workflows as reference for a new private and scoped admin service."
+notice_duty = "Behavioral reference only under this disposition. Preserve notices if reuse is separately approved."
+disposition = "rewrite"
+consumers = ["SV-026", "SV-030", "SV-033", "SV-040", "SV-062"]
+evidence = [
+    "server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21",
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/core/admin/server.py:19",
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/core/admin/diagnostics.py:17",
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_admin_api.py:18",
+]
+verified = true
+approval = "not-required"
+
+[[candidate]]
+id = "endpoint-tests"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_asr_turn_end.py"
+revision = "d1aba69bfca30668470611f6495ef3b90a7ada32"
+owner = "Copyright (c) 2025 xinnan-tech (root notice); fork contributors"
+license = "MIT"
+license_kind = "spdx"
+permitted_use = "Select regression assertions and replace all input text with approved synthetic fixtures."
+notice_duty = "Retain the upstream copyright and complete MIT permission and warranty text in all copies or substantial portions, including distributed packages carrying a port."
+disposition = "port"
+consumers = ["SV-013", "SV-053"]
+evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_asr_turn_end.py:12"]
+verified = true
+approval = "not-required"
+
+[[candidate]]
+id = "asr-stream-tests"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_azure_stream_turns.py"
+revision = "d1aba69bfca30668470611f6495ef3b90a7ada32"
+owner = "Copyright (c) 2025 xinnan-tech (root notice); fork contributors"
+license = "MIT"
+license_kind = "spdx"
+permitted_use = "Select callback and retry cases. Use new deterministic SDK doubles."
+notice_duty = "Retain the upstream copyright and complete MIT permission and warranty text in all copies or substantial portions, including distributed packages carrying a port."
+disposition = "port"
+consumers = ["SV-012", "SV-054"]
+evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_azure_stream_turns.py:18"]
+verified = true
+approval = "not-required"
+
+[[candidate]]
+id = "phrase-learning-tests"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_phrase_learning.py"
+revision = "d1aba69bfca30668470611f6495ef3b90a7ada32"
+owner = "Copyright (c) 2025 xinnan-tech (root notice); fork contributors"
+license = "MIT"
+license_kind = "spdx"
+permitted_use = "Select regression assertions with fabricated names and correction history."
+notice_duty = "Retain the upstream copyright and complete MIT permission and warranty text in all copies or substantial portions, including distributed packages carrying a port."
+disposition = "port"
+consumers = ["SV-060"]
+evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_phrase_learning.py:24"]
+verified = true
+approval = "not-required"
+
+[[candidate]]
+id = "tts-tests"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_tts_azure_segments.py"
+revision = "d1aba69bfca30668470611f6495ef3b90a7ada32"
+owner = "Copyright (c) 2025 xinnan-tech (root notice); fork contributors"
+license = "MIT"
+license_kind = "spdx"
+permitted_use = "Select segmentation, PCM and abort assertions with synthetic input and fake transports."
+notice_duty = "Retain the upstream copyright and complete MIT permission and warranty text in all copies or substantial portions, including distributed packages carrying a port."
+disposition = "port"
+consumers = ["SV-015", "SV-016", "SV-054"]
+evidence = [
+    "server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21",
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_tts_azure_segments.py:13",
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/core/providers/tts/test_quote_safe_segment.py:10",
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_tts_azure_abort.py:15",
+]
+verified = true
+approval = "not-required"
+
+[[candidate]]
+id = "story-tests"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_story_mode.py"
+revision = "d1aba69bfca30668470611f6495ef3b90a7ada32"
+owner = "Copyright (c) 2025 xinnan-tech (root notice); fork contributors"
+license = "MIT"
+license_kind = "spdx"
+permitted_use = "Select story pacing assertions and generate new synthetic story text."
+notice_duty = "Retain the upstream copyright and complete MIT permission and warranty text in all copies or substantial portions, including distributed packages carrying a port."
+disposition = "port"
+consumers = ["SV-031"]
+evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_story_mode.py:14"]
+verified = true
+approval = "not-required"
+
+[[candidate]]
+id = "turn-timing-tests"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_turn_timing.py"
+revision = "d1aba69bfca30668470611f6495ef3b90a7ada32"
+owner = "Copyright (c) 2025 xinnan-tech (root notice); fork contributors"
+license = "MIT"
+license_kind = "spdx"
+permitted_use = "Select regression cases for the new metric contract using injected clocks."
+notice_duty = "Retain the upstream copyright and complete MIT permission and warranty text in all copies or substantial portions, including distributed packages carrying a port."
+disposition = "port"
+consumers = ["SV-001", "SV-058", "SV-046"]
+evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_turn_timing.py:17"]
+verified = true
+approval = "not-required"
+
+[[candidate]]
+id = "home-control-tests"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_home_control.py"
+revision = "d1aba69bfca30668470611f6495ef3b90a7ada32"
+owner = "Copyright (c) 2025 xinnan-tech (root notice); fork contributors"
+license = "MIT"
+license_kind = "spdx"
+permitted_use = "Select intent and rejection cases. Fabricate all household fields."
+notice_duty = "Retain the upstream copyright and complete MIT permission and warranty text in all copies or substantial portions, including distributed packages carrying a port."
+disposition = "port"
+consumers = ["SV-032"]
+evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_home_control.py:34"]
+verified = true
+approval = "not-required"
+
+[[candidate]]
+id = "departures-tests"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_departures.py"
+revision = "d1aba69bfca30668470611f6495ef3b90a7ada32"
+owner = "Copyright (c) 2025 xinnan-tech (root notice); fork contributors"
+license = "MIT"
+license_kind = "spdx"
+permitted_use = "Select assertions and create new synthetic timetable data without using the legacy fixture."
+notice_duty = "Retain the upstream copyright and complete MIT permission and warranty text in all copies or substantial portions, including distributed packages carrying a port."
+disposition = "port"
+consumers = ["SV-035"]
+evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_departures.py:23"]
+verified = true
+approval = "not-required"
+
+[[candidate]]
+id = "speaker-tests"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_voiceid_core.py"
+revision = "d1aba69bfca30668470611f6495ef3b90a7ada32"
+owner = "Copyright (c) 2025 xinnan-tech (root notice); fork contributors"
+license = "MIT"
+license_kind = "spdx"
+permitted_use = "Select decision and adaptation assertions. Generate new synthetic vectors and metadata."
+notice_duty = "Retain the upstream copyright and complete MIT permission and warranty text in all copies or substantial portions, including distributed packages carrying a port."
+disposition = "port"
+consumers = ["SV-028", "SV-029", "SV-055", "SV-062"]
+evidence = [
+    "server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21",
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_voiceid_core.py:26",
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_voiceid_review.py:26",
+]
+verified = true
+approval = "not-required"
+
+[[candidate]]
+id = "redaction-tests"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_log_redact.py"
+revision = "d1aba69bfca30668470611f6495ef3b90a7ada32"
+owner = "Copyright (c) 2025 xinnan-tech (root notice); fork contributors"
+license = "MIT"
+license_kind = "spdx"
+permitted_use = "Select redaction assertions with fresh fabricated values."
+notice_duty = "Retain the upstream copyright and complete MIT permission and warranty text in all copies or substantial portions, including distributed packages carrying a port."
+disposition = "port"
+consumers = ["SV-005", "SV-058"]
+evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_log_redact.py:11"]
+verified = true
+approval = "not-required"
+
+[[candidate]]
+id = "demo-admission"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/core/demo/admission.py"
+revision = "8340af0f0a61a576ed1afec73671047450280e48"
+owner = "Copyright (c) 2025 xinnan-tech (root notice); branch contributions to confirm"
+license = "MIT"
+license_kind = "spdx"
+permitted_use = "Use the behavior as an offline reference while branch-specific rights are checked."
+notice_duty = "Retain the upstream copyright and complete MIT permission and warranty text in all copies or substantial portions, including distributed packages carrying a port. Confirm coverage of the branch additions before a port."
+disposition = "hold"
+consumers = ["SV-041"]
+evidence = [
+    "server/xiaozhi-esp32-server@8340af0f0a61a576ed1afec73671047450280e48:LICENSE:1-21",
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/core/demo/admission.py:22",
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/core/demo/budget.py:14",
+]
+verified = false
+approval = "pending-owner"
+replacement = "Implement v1 anonymous admission and budget policy from the protocol."
+verification_step = "Confirm rights for branch-specific contributions and embedded material. SV-002 confirms deployment separately."
+
+[[candidate]]
+id = "demo-session"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/core/demo/session.py"
+revision = "8340af0f0a61a576ed1afec73671047450280e48"
+owner = "Copyright (c) 2025 xinnan-tech (root notice); branch contributions to confirm"
+license = "MIT"
+license_kind = "spdx"
+permitted_use = "Use the behavior as an offline reference while branch-specific rights are checked."
+notice_duty = "Retain the upstream copyright and complete MIT permission and warranty text in all copies or substantial portions, including distributed packages carrying a port. Confirm coverage of the branch additions before a port."
+disposition = "hold"
+consumers = ["SV-042", "SV-056"]
+evidence = [
+    "server/xiaozhi-esp32-server@8340af0f0a61a576ed1afec73671047450280e48:LICENSE:1-21",
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/core/demo/session.py:40",
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/core/demo/providers.py:14",
+]
+verified = false
+approval = "pending-owner"
+replacement = "Build a fresh isolated session and headless client with fake providers."
+verification_step = "Confirm rights for branch-specific contributions and embedded material. SV-002 confirms deployment separately."
+
+[[candidate]]
+id = "demo-tests"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_demo_admission.py"
+revision = "8340af0f0a61a576ed1afec73671047450280e48"
+owner = "Copyright (c) 2025 xinnan-tech (root notice); branch contributions to confirm"
+license = "MIT"
+license_kind = "spdx"
+permitted_use = "Use the behavior as an offline reference while branch-specific rights are checked."
+notice_duty = "Retain the upstream copyright and complete MIT permission and warranty text in all copies or substantial portions, including distributed packages carrying a port. Confirm coverage of the branch additions before a port."
+disposition = "hold"
+consumers = ["SV-041", "SV-042", "SV-056"]
+evidence = [
+    "server/xiaozhi-esp32-server@8340af0f0a61a576ed1afec73671047450280e48:LICENSE:1-21",
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_demo_admission.py:15",
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_demo_budget.py:15",
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_demo_privacy.py:22",
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_demo_protocol.py:18",
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_demo_e2e.py:17",
+]
+verified = false
+approval = "pending-owner"
+replacement = "Write synthetic denial and media cases against the v1 contract."
+verification_step = "Confirm rights for branch-specific contributions and embedded material. SV-002 confirms deployment separately."
+
+[[candidate]]
+id = "azure-speech-sdk"
+source = "PyPI azure-cognitiveservices-speech via the legacy streaming ASR import"
+revision = "v1 wheel version unselected"
+owner = "Microsoft (publisher); component rights to verify"
+license = "NOASSERTION"
+license_kind = "unresolved"
+permitted_use = "Offline reference and synthetic doubles while held."
+notice_duty = "No distribution under this record. Record all applicable notices before approval."
+disposition = "hold"
+consumers = ["SV-004", "SV-012", "SV-047"]
+evidence = ["server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/asr/azure_stream.py:37", "docs/ARCHITECTURE.md:20"]
+verified = false
+approval = "pending-owner"
+replacement = "Use the deterministic recognizer double until a permitted SDK or owner-approved service adapter is selected."
+verification_step = "Pin Linux ARM64 CPython 3.12 SDK wheel and audit its SDK terms, bundled libraries and notices."
+distribution = "azure-cognitiveservices-speech"
+
+[[candidate]]
+id = "aiohttp"
+source = "PyPI aiohttp named in the legacy requirements"
+revision = "legacy 3.14.5; v1 wheel version unselected"
+owner = "aiohttp project; wheel copyright unverified"
+license = "NOASSERTION"
+license_kind = "unresolved"
+permitted_use = "Offline reference and synthetic doubles while held."
+notice_duty = "No distribution under this record. Record all applicable notices before approval."
+disposition = "hold"
+consumers = ["SV-004", "SV-015", "SV-026", "SV-051"]
+evidence = ["server/xiaozhi-esp32-server/main/xiaozhi-server/requirements.txt:20"]
+verified = false
+approval = "pending-owner"
+replacement = "Use injected HTTP doubles and review an allowed HTTP stack before packaging."
+verification_step = "Review the exact wheel and HTTP transitives. Pin and verify Linux ARM64 CPython 3.12 artifacts."
+distribution = "aiohttp"
+
+[[candidate]]
+id = "websockets"
+source = "PyPI websockets named in the legacy requirements"
+revision = "legacy 14.2; v1 wheel version unselected"
+owner = "websockets project; wheel copyright unverified"
+license = "NOASSERTION"
+license_kind = "unresolved"
+permitted_use = "Offline reference and synthetic doubles while held."
+notice_duty = "No distribution under this record. Record all applicable notices before approval."
+disposition = "hold"
+consumers = ["SV-004", "SV-019", "SV-041", "SV-051", "SV-058"]
+evidence = ["server/xiaozhi-esp32-server/main/xiaozhi-server/requirements.txt:7"]
+verified = false
+approval = "pending-owner"
+replacement = "Use synthetic transport doubles pending selection of an approved asyncio WebSocket implementation."
+verification_step = "Confirm the v1 WebSocket implementation and wheel notices. Pin and verify Linux ARM64 CPython 3.12 artifacts."
+distribution = "websockets"
+
+[[candidate]]
+id = "opuslib-next"
+source = "PyPI opuslib-next named in the legacy requirements"
+revision = "legacy 1.3.1; v1 wheel version unselected"
+owner = "opuslib-next project; wrapper copyright unverified"
+license = "NOASSERTION"
+license_kind = "unresolved"
+permitted_use = "Offline reference and synthetic doubles while held."
+notice_duty = "No distribution under this record. Record all applicable notices before approval."
+disposition = "hold"
+consumers = ["SV-004", "SV-011", "SV-016", "SV-020"]
+evidence = ["server/xiaozhi-esp32-server/main/xiaozhi-server/requirements.txt:11"]
+verified = false
+approval = "pending-owner"
+replacement = "Use fake codec interfaces until a verified wrapper or an original thin binding is selected."
+verification_step = "Audit the Python wrapper license and test linking to the selected native libopus. Pin and verify Linux ARM64 CPython 3.12 artifacts."
+distribution = "opuslib-next"
+
+[[candidate]]
+id = "libopus"
+source = "Local Homebrew Opus metadata and installed COPYING"
+revision = "host reference 1.6.1; ARM64 build unselected"
+owner = "Xiph.Org, Skype Limited, Octasic and other holders listed in COPYING"
+license = "BSD-3-Clause"
+license_kind = "spdx"
+permitted_use = "Local notice review and synthetic codec fixtures pending selection of the release artifact."
+notice_duty = "Retain copyright, conditions and disclaimer in source and binary notices. Observe the no-endorsement clause."
+disposition = "hold"
+consumers = ["SV-004", "SV-011", "SV-016", "SV-020", "SV-047", "SV-051"]
+evidence = ["/opt/homebrew/opt/opus/.brew/opus.rb:4-7", "/opt/homebrew/opt/opus/COPYING:1-24"]
+verified = true
+approval = "pending-owner"
+replacement = "Use a codec double while qualifying a pinned libopus from an approved release source."
+verification_step = "Pin the Linux ARM64 native build and review its accompanying notices and separately applicable patent terms."
+
+[[candidate]]
+id = "onnxruntime"
+source = "PyPI onnxruntime; the local native library is a separate host reference"
+revision = "v1 wheel version unselected; native host reference 1.29.0"
+owner = "Microsoft Corporation (native LICENSE); wheel contents to verify"
+license = "NOASSERTION"
+license_kind = "unresolved"
+permitted_use = "Offline reference and synthetic doubles while held."
+notice_duty = "No distribution under this record. Record all applicable notices before approval."
+disposition = "hold"
+consumers = ["SV-004", "SV-011", "SV-028", "SV-047"]
+evidence = [
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/vad/silero.py:8",
+    "/opt/homebrew/opt/onnxruntime/.brew/onnxruntime.rb:4-6",
+    "/opt/homebrew/opt/onnxruntime/LICENSE:1-3",
+]
+verified = false
+approval = "pending-owner"
+replacement = "Use a deterministic VAD or embedding double until a permitted runtime is qualified."
+verification_step = "Audit the chosen wheel and its bundled third-party notices. The local native MIT license covers the host reference."
+distribution = "onnxruntime"
+
+[[candidate]]
+id = "numpy"
+source = "PyPI numpy; local Homebrew metadata provides a host-only reference"
+revision = "legacy 1.26.4; host reference 2.2.4; v1 wheel version unselected"
+owner = "NumPy Developers (host notice); wheel subcomponents to verify"
+license = "NOASSERTION"
+license_kind = "unresolved"
+permitted_use = "Offline reference and synthetic doubles while held."
+notice_duty = "No distribution under this record. Record all applicable notices before approval."
+disposition = "hold"
+consumers = ["SV-004", "SV-011", "SV-015", "SV-028", "SV-047"]
+evidence = [
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/requirements.txt:5",
+    "/opt/homebrew/opt/numpy@1.26/lib/python3.12/site-packages/numpy-2.2.4.dist-info/METADATA:2-3",
+    "/opt/homebrew/opt/numpy@1.26/lib/python3.12/site-packages/numpy-2.2.4.dist-info/LICENSE.txt:1-22",
+]
+verified = false
+approval = "pending-owner"
+replacement = "Use buffers and pure Python in synthetic tests while the wheel is reviewed."
+verification_step = "Identify the exact wheel and verify NumPy and bundled math-library notices; the local core notice uses BSD-3-Clause terms."
+distribution = "numpy"
+
+[[candidate]]
+id = "sqlite"
+source = "CPython sqlite3 and linked SQLite; local Homebrew recipe is a separate reference"
+revision = "host CPython 3.12.12 reports SQLite 3.50.4; Homebrew reference 3.55.0; release build unselected"
+owner = "SQLite project and CPython contributors; exact distributed build to verify"
+license = "NOASSERTION"
+license_kind = "unresolved"
+permitted_use = "Offline reference and synthetic doubles while held."
+notice_duty = "No distribution under this record. Record all applicable notices before approval."
+disposition = "hold"
+consumers = ["SV-004", "SV-025", "SV-047", "SV-051"]
+evidence = ["docs/ARCHITECTURE.md:64", "/opt/homebrew/opt/sqlite/.brew/sqlite.rb:3-7"]
+verified = false
+approval = "pending-owner"
+replacement = "Use a synthetic storage double while qualifying the image-linked SQLite library."
+verification_step = "Bind the image SQLite build to its upstream blessing and check extensions, CPython and base-image notices."
+
+[[candidate]]
+id = "silero-vad-weights"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/models/snakers4_silero-vad/src/silero_vad/data/silero_vad.onnx"
+revision = "legacy Git blob b3e3a900c0d70e67b5e2b90a33ad856ee7947930 at d1aba69b; upstream release and digest unverified"
+owner = "Silero attribution in legacy path; model rightsholder unverified"
+license = "NOASSERTION"
+license_kind = "unresolved"
+permitted_use = "Offline reference and synthetic doubles while held."
+notice_duty = "No distribution under this record. Record all applicable notices before approval."
+disposition = "hold"
+consumers = ["SV-011", "SV-013", "SV-047"]
+evidence = ["server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/vad/silero.py:22-28", "server/xiaozhi-esp32-server/main/xiaozhi-server/requirements.txt:10"]
+verified = false
+approval = "pending-owner"
+replacement = "Use synthetic VAD decisions or select explicitly redistributable pinned weights."
+verification_step = "Obtain artifact digest, weight-specific license and notices, upstream release provenance and approved delivery method."
+
+[[candidate]]
+id = "speaker-backend"
+source = "PyPI sherpa-onnx used by legacy speaker embedding"
+revision = "legacy 1.13.8; v1 wheel and backend unselected"
+owner = "sherpa-onnx project; wheel copyright unverified"
+license = "NOASSERTION"
+license_kind = "unresolved"
+permitted_use = "Offline reference and synthetic doubles while held."
+notice_duty = "No distribution under this record. Record all applicable notices before approval."
+disposition = "hold"
+consumers = ["SV-028", "SV-047"]
+evidence = ["server/xiaozhi-esp32-server/main/xiaozhi-server/requirements.txt:31", "server/xiaozhi-esp32-server/main/xiaozhi-server/core/voiceid/engine.py:51-60"]
+verified = false
+approval = "pending-owner"
+replacement = "Use the speaker backend double or a verified ONNX adapter for an approved model."
+verification_step = "Select the inference backend and audit exact ARM64 wheel, component licenses and notices."
+distribution = "sherpa-onnx"
+
+[[candidate]]
+id = "speaker-embedding-weights"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/core/voiceid/engine.py"
+revision = "wespeaker_en_voxceleb_CAM++_LM.onnx; artifact release and digest unverified"
+owner = "WeSpeaker name and k2-fsa distribution reference; model owner unverified"
+license = "NOASSERTION"
+license_kind = "unresolved"
+permitted_use = "Offline reference and synthetic doubles while held."
+notice_duty = "No distribution under this record. Record all applicable notices before approval."
+disposition = "hold"
+consumers = ["SV-028", "SV-029", "SV-047"]
+evidence = ["server/xiaozhi-esp32-server/main/xiaozhi-server/core/voiceid/engine.py:15-16"]
+verified = false
+approval = "pending-owner"
+replacement = "Use synthetic embeddings and neutral unknown-speaker behavior."
+verification_step = "Verify weight author, redistribution grant, exporter, checksum and the training provenance record before approval."
+
+[[candidate]]
+id = "speaker-training-provenance"
+source = "Training inputs for the legacy CAM++ model as named by the adapter"
+revision = "VoxCeleb filename indicator; dataset edition, splits and training recipe unverified"
+owner = "Dataset, recording, and model rights holders unverified"
+license = "NOASSERTION"
+license_kind = "unresolved"
+permitted_use = "Offline reference and synthetic doubles while held."
+notice_duty = "No distribution under this record. Record all applicable notices before approval."
+disposition = "hold"
+consumers = ["SV-028", "SV-029", "SV-047"]
+evidence = ["server/xiaozhi-esp32-server/main/xiaozhi-server/core/voiceid/engine.py:15-16"]
+verified = false
+approval = "pending-owner"
+replacement = "Select a model with documented training inputs and permitted intended use, or leave speaker matching disabled."
+verification_step = "Verify original model card, exact dataset editions and terms, source and consent basis, consent limits and derived-weight rights."
+
+[[candidate]]
+id = "azure-asr-service-terms"
+source = "Microsoft Azure Speech recognition service"
+revision = "owner account and terms version unverified"
+owner = "Microsoft and the owner account; applicable terms unverified"
+license = "NOASSERTION"
+license_kind = "unresolved"
+permitted_use = "Offline reference and synthetic doubles while held."
+notice_duty = "No distribution under this record. Record all applicable notices before approval."
+disposition = "hold"
+consumers = ["SV-012", "SV-041", "SV-042", "PR-023"]
+evidence = ["server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/asr/azure_stream.py:37", "docs/ARCHITECTURE.md:3"]
+verified = false
+approval = "pending-owner"
+replacement = "Use offline recognition doubles."
+verification_step = "Owner confirms speech and phrase-hint processing, retention, region, account limits and any anonymous use."
+
+[[candidate]]
+id = "gateway-llm-service-terms"
+source = "Configured OpenAI-compatible gateway and Sonnet upstream"
+revision = "gateway operator, model revision and terms version unverified"
+owner = "Gateway operator unverified; Anthropic for Sonnet"
+license = "NOASSERTION"
+license_kind = "unresolved"
+permitted_use = "Offline reference and synthetic doubles while held."
+notice_duty = "No distribution under this record. Record all applicable notices before approval."
+disposition = "hold"
+consumers = ["SV-014", "SV-041", "SV-042", "PR-023"]
+evidence = ["server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/llm/openai/openai.py:41-44", "docs/ARCHITECTURE.md:3"]
+verified = false
+approval = "pending-owner"
+replacement = "Use a synthetic streaming gateway double or an owner-approved provider."
+verification_step = "Owner records gateway and upstream model terms, input/output rights, routing, retention, child and anonymous use, quotas and spend."
+
+[[candidate]]
+id = "azure-tts-service-terms"
+source = "Microsoft Azure Speech synthesis service and selected voice"
+revision = "owner account, voice and terms version unverified"
+owner = "Microsoft and any applicable voice rightsholders"
+license = "NOASSERTION"
+license_kind = "unresolved"
+permitted_use = "Offline reference and synthetic doubles while held."
+notice_duty = "No distribution under this record. Record all applicable notices before approval."
+disposition = "hold"
+consumers = ["SV-015", "SV-041", "SV-042", "SV-056", "PR-023"]
+evidence = ["server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/tts/azure.py:122"]
+verified = false
+approval = "pending-owner"
+replacement = "Use deterministic generated tones or a voice with verified delivery and output rights."
+verification_step = "Owner confirms voice, SSML, output playback, storage and redistribution, retention, public demo terms and spending."
+
+[[candidate]]
+id = "robot-prompt"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/prompts/agent-prompt.txt"
+revision = "d1aba69bfca30668470611f6495ef3b90a7ada32"
+owner = "Prompt author and embedded content rights unverified"
+license = "NOASSERTION"
+license_kind = "unresolved"
+permitted_use = "Offline reference and synthetic doubles while held."
+notice_duty = "No distribution under this record. Record all applicable notices before approval."
+disposition = "hold"
+consumers = ["SV-014", "SV-060"]
+evidence = ["server/xiaozhi-esp32-server/main/xiaozhi-server/prompts/agent-prompt.txt:1", "docs/ARCHITECTURE.md:59"]
+verified = false
+approval = "pending-owner"
+replacement = "Author a fresh persona prompt and inject owner-managed context at runtime."
+verification_step = "Confirm author permission and audit embedded wording before any reuse. This audit used path metadata only."
+
+[[candidate]]
+id = "demo-prompt"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/prompts/demo-hu.txt"
+revision = "8340af0f0a61a576ed1afec73671047450280e48"
+owner = "Branch prompt author and embedded content rights unverified"
+license = "NOASSERTION"
+license_kind = "unresolved"
+permitted_use = "Offline reference and synthetic doubles while held."
+notice_duty = "No distribution under this record. Record all applicable notices before approval."
+disposition = "hold"
+consumers = ["SV-042", "SV-056"]
+evidence = ["server/xiaozhi-esp32-server/main/xiaozhi-server/prompts/demo-hu.txt:1", "docs/ARCHITECTURE.md:78"]
+verified = false
+approval = "pending-owner"
+replacement = "Write an original synthetic demo persona with no household context."
+verification_step = "Owner confirms original authorship, public audience usage and provider terms before selecting prompt content."
+
+[[candidate]]
+id = "audio-media"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/config/assets/"
+revision = "d1aba69bfca30668470611f6495ef3b90a7ada32"
+owner = "Recording, voice and sound-asset authors unverified"
+license = "NOASSERTION"
+license_kind = "unresolved"
+permitted_use = "Offline reference and synthetic doubles while held."
+notice_duty = "No distribution under this record. Record all applicable notices before approval."
+disposition = "hold"
+consumers = ["SV-015", "SV-017", "SV-042", "SV-056"]
+evidence = [
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/core/handle/helloHandle.py:127",
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/core/handle/receiveAudioHandle.py:157-196",
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/core/handle/sendAudioHandle.py:303",
+]
+verified = false
+approval = "pending-owner"
+replacement = "Generate synthetic tones or use newly commissioned audio with documented rights."
+verification_step = "For any candidate sound, require source, creator, recording and performance grants plus notice and delivery terms."
+
+[[candidate]]
+id = "fonts"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/core/admin/static/style.css"
+revision = "d1aba69bfca30668470611f6495ef3b90a7ada32"
+owner = "Bundled font vendor and selected font artifact unverified"
+license = "NOASSERTION"
+license_kind = "unresolved"
+permitted_use = "Offline reference and synthetic doubles while held."
+notice_duty = "No distribution under this record. Record all applicable notices before approval."
+disposition = "hold"
+consumers = ["SV-026", "SV-030", "SV-056", "SV-062"]
+evidence = ["server/xiaozhi-esp32-server/main/xiaozhi-server/core/admin/static/style.css:5", "docs/ARCHITECTURE.md:78"]
+verified = false
+approval = "pending-owner"
+replacement = "Use a client system font stack with no font file redistribution."
+verification_step = "If a font is shipped later, record its exact release, license, notice, reserved font names and subsetting terms."
+
+[[candidate]]
+id = "admin-ui-assets"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/core/admin/static/index.html"
+revision = "d1aba69bfca30668470611f6495ef3b90a7ada32"
+owner = "xinnan-tech root notice; embedded UI and third-party asset authors unverified"
+license = "NOASSERTION"
+license_kind = "unresolved"
+permitted_use = "Offline reference and synthetic doubles while held."
+notice_duty = "No distribution under this record. Record all applicable notices before approval."
+disposition = "hold"
+consumers = ["SV-026", "SV-030", "SV-033", "SV-040", "SV-062"]
+evidence = ["server/xiaozhi-esp32-server/main/xiaozhi-server/core/admin/static/index.html:7-8", "docs/ARCHITECTURE.md:66-78"]
+verified = false
+approval = "pending-owner"
+replacement = "Build original private ingress HTML, CSS and JavaScript with synthetic fixtures."
+verification_step = "Verify third-party client assets, attribution and distribution terms separately before reuse."

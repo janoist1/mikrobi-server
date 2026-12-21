@@ -39,6 +39,7 @@ The permanent regressions run from `tests/test_quality.py` and `tests/test_gate_
 | M5 · Critical branch paths | Unregistered reports with 1/2 branches failed for `sessions/core.py`, `providers/cancel.py` and the corresponding package initializers. A registered 1/2 branch result still failed the 90% floor. |
 | W0 · Provenance, fixtures and properties | Owned provenance metadata and 601-line synthetic data in task fixtures passed inventory. Unclassified roots still failed. The smoke suite discovered both cases of an unregistered parameterized property, and the example-floor regressions rejected counts below 200. |
 | Low · Test namespace | Strict mypy accepted the same `test_smoke.py` basename in `tests/sv_004/` and `tests/sv_005/` in one invocation. |
+| SV-003 · Runtime provenance | A synthetic runtime declaration of an already approved wheel passes only with a verified, owner-approved `use` entry at the locked version. The installed dependency gate rejects absent, held, pending, unverified, unresolved, duplicate and mismatched entries, including requirements declared as extras. [Evidence](../evidence/SV-003.md) |
 
 ## Results
 

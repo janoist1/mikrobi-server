@@ -64,6 +64,8 @@ Define origin, cohort, sample clock, stage names, environment manifest, missing-
 
 **Own** `docs/provenance/`
 
+**Status** Implemented in W0, see [evidence](evidence/SV-003.md).
+
 Record per-port source, revision, owner, notices, allowed use, model provenance and provider constraints. Specify replacements for unclear rights.
 
 - **Accept** All selected code, tests, dependencies, speech models, demo, prompt and media have a disposition. No unresolved import passes the package gate.
