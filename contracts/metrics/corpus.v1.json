@@ -1,8 +1,8 @@
 {
-  "revision": "corpus-v1.0-proposed",
+  "revision": "corpus-v1.0",
   "language": "hu-HU",
   "synthetic_only": true,
-  "approval": "pending-owner",
+  "approval": "owner-2026-12-21",
   "instructions": "Each prompt array contains ordered speech segments. Insert each specified hesitation between adjacent segments; an empty segment denotes silence. Wake phrases are synthetic fixture aliases for doubles. Physical phrase mapping and the fixed one-hour negative playback set require owner approval.",
   "privacy": "Private robot-mic recordings are excluded from the repo and CI. An owner-run in-place comparison may export approved aggregate numbers only.",
   "tool_fixture_ids": [

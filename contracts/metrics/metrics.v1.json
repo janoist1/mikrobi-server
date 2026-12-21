@@ -164,7 +164,7 @@
     "empty_summary": null
   },
   "ha_reference_envelope": {
-    "approval": "pending-owner",
+    "approval": "owner-2026-12-21",
     "scorecard_row": "bounded_load",
     "cohorts": ["mixed_load"],
     "limits": {
@@ -254,7 +254,7 @@
             "block": {"ref": "alias", "required": true},
             "wake_phrase_id": {"ref": "alias"},
             "fixture_id": {"ref": "alias", "required": true},
-            "corpus_revision": {"type": "enum", "values": ["corpus-v1.0-proposed"], "required": true},
+            "corpus_revision": {"type": "enum", "values": ["corpus-v1.0"], "required": true},
             "firmware_revision": {"ref": "alias", "required": true},
             "server_revision": {"ref": "alias", "required": true},
             "model_manifest_revision": {"ref": "alias", "required": true},

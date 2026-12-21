@@ -20,6 +20,9 @@ The `rewrite` entries provide behavioral references for scoped v1 components.
 
 ## Holds and owner decisions
 
+- **Legacy fork code.** The owner approved ports of MIT-licensed fork code on
+  2026-12-21, with the notice retained and each file reviewed first. Items with
+  unclear rights stay on hold.
 - **Dependencies.** Legacy pins, host metadata and coordinator-supplied PyPI
   metadata identify candidates.
   SV-004 and the consumer tasks need exact Linux ARM64 artifacts, bundled

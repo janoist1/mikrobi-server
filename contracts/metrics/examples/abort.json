@@ -11,7 +11,7 @@
     "environment": {
       "block": 1,
       "fixture_id": 6,
-      "corpus_revision": "corpus-v1.0-proposed",
+      "corpus_revision": "corpus-v1.0",
       "firmware_revision": 1,
       "server_revision": 1,
       "model_manifest_revision": 1,

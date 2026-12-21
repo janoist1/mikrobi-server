@@ -1,3 +1,4 @@
+from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -475,10 +476,10 @@ def test_required_gate_limits(registry: JsonObject, name: str, limits: JsonObjec
     assert registry["intervals"][name]["gate"] == limits
 
 
-def test_ha_envelope_remains_pending_owner(registry: JsonObject) -> None:
+def test_ha_envelope_matches_the_owner_approval(registry: JsonObject) -> None:
     envelope = registry["ha_reference_envelope"]
     assert envelope == {
-        "approval": "pending-owner",
+        "approval": "owner-2026-12-21",
         "scorecard_row": "bounded_load",
         "cohorts": ["mixed_load"],
         "limits": {
@@ -493,11 +494,17 @@ def test_ha_envelope_remains_pending_owner(registry: JsonObject) -> None:
     }
 
 
-def test_task_acceptance_stays_open_for_pending_owner_decisions(registry: JsonObject) -> None:
+def test_approved_revisions_are_pinned(registry: JsonObject) -> None:
+    """Editing an approved file needs a new revision or a new owner approval, never only a digest."""
     corpus = load_object(METRICS / "corpus.v1.json")
-    assert corpus["approval"] == registry["ha_reference_envelope"]["approval"] == "pending-owner"
-    task = (ROOT / "docs/TASKS.md").read_text().split("### PR-001", 1)[1].split("\n### ", 1)[0]
-    assert "**Status** Acceptance open pending owner approval" in task
+    approvals = {corpus["approval"], registry["ha_reference_envelope"]["approval"]}
+    assert approvals == {"owner-2026-12-21"}
+    names = ("metrics.v1.json", "intervals.v1.json", "corpus.v1.json")
+    assert {name: sha256((METRICS / name).read_bytes()).hexdigest() for name in names} == {
+        "metrics.v1.json": "51a8c4401175bdfbef73a3bac65a578ede9128e45ca9dd46d871e70adb3ed1b7",
+        "intervals.v1.json": "ae0d0ccfa0dc8c5c4128a0aed27eacb3550f85ada943c3ef15a2614ea615072c",
+        "corpus.v1.json": "94a9236395f5693b930082ce5fe24181f1f48bf07e03395506f1ec897ec0e06a",
+    }
 
 
 def test_corpus_has_20_additional_hesitation_or_named_entity_cases() -> None:
@@ -512,7 +519,7 @@ def test_corpus_has_20_additional_hesitation_or_named_entity_cases() -> None:
 
 def test_corpus_has_synthetic_hungarian_cohorts(registry: JsonObject) -> None:
     corpus = load_object(METRICS / "corpus.v1.json")
-    assert corpus["revision"] == "corpus-v1.0-proposed"
+    assert corpus["revision"] == "corpus-v1.0"
     assert corpus["language"] == "hu-HU" and corpus["synthetic_only"] is True
     fixtures = corpus["fixtures"]
     ids = {fixture["id"] for fixture in fixtures}
