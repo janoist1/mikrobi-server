@@ -1,0 +1,90 @@
+{
+  "$schema":"https://json-schema.org/draft/2020-12/schema",
+  "anyOf":[
+    {"$ref":"#/$defs/scope"}, {"$ref":"#/$defs/grant"}, {"$ref":"#/$defs/manifest"},
+    {"$ref":"#/$defs/http"}, {"$ref":"#/$defs/effect_step"}, {"$ref":"#/$defs/job_step"},
+    {"$ref":"#/$defs/result"}
+  ],
+  "$defs":{
+    "opaque":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,64}(?![\\s\\S])"},
+    "uint":{"type":"integer","minimum":0,"maximum":4294967295},
+    "scope":{
+      "type":"object","additionalProperties":false,
+      "required":["household","device","mode"],
+      "properties":{
+        "household":{"$ref":"#/$defs/opaque"}, "device":{"$ref":"#/$defs/opaque"},
+        "mode":{"enum":["robot","sim"]}
+      }
+    },
+    "grant":{
+      "type":"object","additionalProperties":false,
+      "required":["owner","generation","resource","purpose","expires_ms","used"],
+      "properties":{
+        "owner":{"$ref":"#/$defs/scope"}, "generation":{"$ref":"#/$defs/uint"},
+        "resource":{"$ref":"#/$defs/opaque"}, "purpose":{"enum":["vision","bag","asset","artifact"]},
+        "expires_ms":{"type":"integer","minimum":0,"maximum":9007199254740991},
+        "used":{"type":"boolean"}
+      }
+    },
+    "result":{
+      "type":"object","required":["type","status"],
+      "properties":{"type":{"const":"result"}},
+      "anyOf":[
+        {"not":{"properties":{"status":{"const":"accepted"}}}},
+        {"required":["data"],"properties":{"data":{"type":"object","required":["job_id"],"properties":{"job_id":{"$ref":"#/$defs/opaque"}}}}}
+      ]
+    },
+    "manifest":{
+      "type":"object","additionalProperties":false,
+      "required":["id","board","layout","build_id","size","sha256","image_format","bootloader","app","pack","store","range"],
+      "properties":{
+        "id":{"$ref":"#/$defs/opaque"}, "board":{"const":"t25s"},
+        "layout":{"$ref":"#/$defs/opaque"}, "build_id":{"$ref":"#/$defs/opaque"},
+        "size":{"type":"integer","minimum":1,"maximum":3670016},
+        "sha256":{"type":"string","pattern":"^[0-9a-f]{64}(?![\\s\\S])"},
+        "image_format":{"const":"esp-app"}, "bootloader":{"$ref":"#/$defs/opaque"},
+        "app":{"$ref":"#/$defs/opaque"}, "pack":{"$ref":"#/$defs/opaque"},
+        "store":{"$ref":"#/$defs/opaque"}, "range":{"const":false}
+      }
+    },
+    "http":{
+      "type":"object","additionalProperties":false,
+      "required":["profile","origin","method","path","content_type","bytes","response_bytes","elapsed_ms"],
+      "properties":{
+        "profile":{"enum":["robot","sim","demo"]}, "origin":{"enum":["robot","sim","demo","other"]},
+        "method":{"enum":["GET","POST","PUT"]}, "path":{"type":"string","maxLength":160},
+        "content_type":{"type":"string","maxLength":64}, "bytes":{"$ref":"#/$defs/uint"},
+        "response_bytes":{"$ref":"#/$defs/uint"}, "elapsed_ms":{"$ref":"#/$defs/uint"},
+        "grant":{"$ref":"#/$defs/grant"}, "range":{"type":"boolean"},
+        "auth":{"enum":["invalid","revoked","missing"]}, "maintenance":{"type":"boolean"},
+        "challenge":{"type":"boolean"}, "purpose":{"enum":["vision","bag"]},
+        "condition":{"enum":["queued","empty","conflict","version","quota","full","wrong_target","bad_digest","size_mismatch"]}
+      }
+    },
+    "effect_step":{
+      "type":"object","additionalProperties":false,"required":["action","expect"],
+      "anyOf":[
+        {"properties":{"action":{"const":"call"}},"required":["actor","message"]},
+        {"properties":{"action":{"const":"finish"}},"required":["message"]},
+        {"properties":{"action":{"enum":["claim","restart","cancel","expire"]}}}
+      ],
+      "properties":{
+        "action":{"enum":["call","claim","finish","restart","cancel","expire"]},
+        "actor":{"$ref":"#/$defs/scope"}, "message":{"type":"object"},
+        "expect":{"enum":["reserved","dispatch","blocked","pending","ok","accepted","unknown","invalid","failed","denied","restarted","interrupted"]}
+      }
+    },
+    "job_step":{
+      "type":"object","additionalProperties":false,"required":["action","expect"],
+      "anyOf":[
+        {"properties":{"action":{"const":"restart"}}},
+        {"required":["actor","message","sender"]}
+      ],
+      "properties":{
+        "action":{"enum":["job","job_ack","restart"]}, "actor":{"$ref":"#/$defs/scope"},
+        "sender":{"enum":["S","D"]}, "message":{"type":"object"},
+        "expect":{"enum":["stored","acked","stale","duplicate","readback","denied","restarted"]}
+      }
+    }
+  }
+}

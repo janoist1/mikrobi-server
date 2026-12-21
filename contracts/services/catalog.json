@@ -1,0 +1,14 @@
+{
+  "call":         {"sender":["S"], "response":"result", "bound_bytes":8192, "timeout_ms":30000, "capability":"tools"},
+  "result":       {"sender":["D"], "response":"none", "bound_bytes":8192, "timeout_ms":30000, "capability":"tools"},
+  "capabilities": {"sender":["D"], "response":"none", "bound_bytes":8192, "timeout_ms":5000, "capability":"tools"},
+  "job":          {"sender":["S","D"], "response":"job_ack", "bound_bytes":8192, "timeout_ms":5000, "capability":"jobs"},
+  "job_ack":      {"sender":["S","D"], "response":"none", "bound_bytes":8192, "timeout_ms":5000, "capability":"jobs"},
+  "notify":       {"sender":["D"], "response":"notice or skip", "bound_bytes":8192, "timeout_ms":5000, "capability":{"departure":"schedule","job_done":"jobs"}},
+  "scope":        {"sender":["resolver"], "response":"allow or deny", "bound_bytes":512, "timeout_ms":1000},
+  "grant":        {"sender":["S"], "response":"consume or deny", "bound_bytes":1024, "timeout_ms":1000},
+  "manifest":     {"sender":["S"], "response":"offer or reject", "bound_bytes":8192, "timeout_ms":5000},
+  "http":         {"sender":["D"], "response":"HTTP status", "bound_bytes":8192, "timeout_ms":120000},
+  "effect_step":  {"sender":["harness"], "response":"ledger outcome", "bound_bytes":16384, "timeout_ms":30000},
+  "job_step":     {"sender":["harness"], "response":"revision outcome", "bound_bytes":16384, "timeout_ms":5000}
+}

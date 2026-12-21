@@ -4,6 +4,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from contracts.services.check import check_services
 from tools.schema.bindings import declaration, emit
 from tools.schema.check import check
 from tools.schema.validator import ContractError, canonical, document, require
@@ -31,6 +32,7 @@ def main(args: list[str] | None = None, root: Path = ROOT) -> int:
                 canonical(document(opt.file.read_bytes())) == canonical(expected), "binding drift"
             )
         else:
+            check_services(root / "services", contract.digest, contract.control)
             print("Checked steps", {k: contract.counts[k] for k in ("positive", "shape")})
             print(
                 "Decisions skipped by class",

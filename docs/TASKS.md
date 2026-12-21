@@ -192,6 +192,8 @@ Publish the voice control JSON Schema and binary layout metadata with a pinned r
 
 **Own** `contracts/services/`
 
+**Status** Implemented in W0, see [evidence](evidence/PR-016.md).
+
 Split common effect envelope, idempotency/restart, scope, release manifest base and HTTPS status/limit vectors from voice framing. Feature owners extend their namespaced fixtures.
 
 - **Accept** Shared fixtures cover duplicate and changed operations, job ownership and restart, invalid grants, scoped asset/range and allowed/denied routes. Required schemas name sender, response, bound and timeout.
