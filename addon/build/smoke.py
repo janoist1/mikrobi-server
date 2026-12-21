@@ -92,6 +92,24 @@ def check_wheel_notices(wheels: Iterable[metadata.Distribution], approvals: dict
     return checked
 
 
+def unowned_files(packages: Path) -> list[Path]:
+    """Installed files that no distribution records, such as a package that lost its metadata."""
+    owned = {
+        Path(str(wheel.locate_file(file))).resolve()
+        for wheel in metadata.distributions(path=[str(packages)])
+        for file in wheel.files or []
+    }
+    # uv adds the two _virtualenv files to every environment that it creates.
+    return [
+        path
+        for path in packages.resolve().rglob("*")
+        if path.is_file()
+        and path not in owned
+        and path.suffix != ".pyc"
+        and path.name not in {"_virtualenv.py", "_virtualenv.pth"}
+    ]
+
+
 def check_platform() -> dict[str, Any]:
     found = {
         "machine": platform.machine(),
@@ -106,6 +124,8 @@ def check_packages() -> dict[str, Any]:
     names = {dist.metadata["Name"].lower() for dist in metadata.distributions()}
     approvals = tomllib.loads(APPROVALS.read_text())["packages"]
     wheels = [dist for dist in metadata.distributions() if dist.name != "mikrobi"]
+    unowned = unowned_files(Path(import_module("numpy").__file__ or "").parents[1])
+    require(not unowned, f"{len(unowned)} installed files belong to no package")
     wheel_notices = check_wheel_notices(wheels, approvals)
     require(OPUS_NOTICE.is_file(), "libopus notice")
     notices = check_notices(NOTICES, approvals)

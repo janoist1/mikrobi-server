@@ -10,7 +10,7 @@ import pytest
 import yaml  # type: ignore[import-untyped]
 
 from addon.build import context
-from addon.build.smoke import check_notices, check_wheel_notices, stray_files
+from addon.build.smoke import check_notices, check_wheel_notices, stray_files, unowned_files
 from tools.gates.dependencies import NOTICE_DIRECTORY, digest, load, validate_bundled
 from tools.gates.inventory import ROOT
 
@@ -198,6 +198,21 @@ def test_image_must_hold_every_approved_wheel_notice(tmp_path: Path) -> None:
         with pytest.raises(SystemExit, match="missing or changed notice"):
             check_wheel_notices(wheels, approvals)
         notice.write_text(NOTICE)
+
+
+def test_a_package_without_metadata_is_found(tmp_path: Path) -> None:
+    folder = tmp_path / "part-1.dist-info"
+    folder.mkdir()
+    for name, text in (("part.py", ""), ("_virtualenv.py", ""), ("part-1.dist-info/METADATA", "")):
+        (tmp_path / name).write_text(text)
+    (folder / "RECORD").write_text(
+        "part.py,,\npart-1.dist-info/METADATA,,\npart-1.dist-info/RECORD,,\n"
+    )
+    assert unowned_files(tmp_path) == []
+    for file in folder.iterdir():
+        file.unlink()
+    folder.rmdir()
+    assert unowned_files(tmp_path) == [(tmp_path / "part.py").resolve()]
 
 
 def test_hosted_image_job_builds_and_publishes_nothing() -> None:
