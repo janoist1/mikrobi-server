@@ -37,7 +37,7 @@ PROCESS_GRANTS = """
 PROCESS_GRANTS.extend(f"asyncio.{name}" for name in LOOP_PROCESS)
 # Raw descriptors, and whole modules whose process-wide hooks one file replaces.
 PROCESS_STATE_GRANTS = """
-    logging os.O_WRONLY os.dup os.dup2 os.open os.write sys threading
+    logging os.O_WRONLY os.close os.dup os.dup2 os.open os.write sys threading
 """.split()
 ADAPTER_STDLIB = (
     NETWORK_GRANTS
@@ -110,6 +110,8 @@ def check_import_forms(
             source = resolve_name("." * node.level + (node.module or ""), package)
             source = source.removesuffix(".__init__")
             names = {alias.name for alias in node.names}
+            if "*" in names:  # Also copies submodules that are already loaded.
+                names |= {name.rpartition(".")[2] for name in capabilities}
             if names & capabilities.get(source, set()) or any(
                 f"{source}.{name}".removesuffix(".__init__") in capabilities for name in names
             ):

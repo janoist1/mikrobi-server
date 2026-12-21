@@ -61,6 +61,7 @@ def test_process_state_is_granted_to_one_file_each() -> None:
         "src/mikrobi/runtime/diagnostics.py": [
             "logging",
             "os.O_WRONLY",
+            "os.close",
             "os.dup",
             "os.dup2",
             "os.open",
@@ -104,6 +105,8 @@ def test_the_owning_file_can_import_its_capability(tmp_path: Path, line: str) ->
         # A module object exposes the capability as an attribute.
         ("service.py", "from . import diagnostics as d"),
         ("service.py", "from mikrobi.runtime import diagnostics"),
+        ("service.py", "from mikrobi.runtime import *"),
+        ("service.py", "from . import *"),
         ("service.py", "import mikrobi.runtime.diagnostics as d"),
         # Binds aiohttp, which includes the client.
         ("health.py", "import aiohttp.web"),

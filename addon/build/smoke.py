@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import platform
+import re
 import subprocess
 import sys
 import tempfile
@@ -20,7 +21,7 @@ import urllib.error
 import urllib.request
 import warnings
 import weakref
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Iterable
 from hashlib import sha256
 from importlib import import_module, metadata
 from importlib.util import find_spec
@@ -67,6 +68,30 @@ def check_notices(directory: Path, approvals: dict[str, Any]) -> int:
     return len(found)
 
 
+def check_wheel_notices(wheels: Iterable[metadata.Distribution], approvals: dict[str, Any]) -> int:
+    """Every notice approved for a wheel on Linux is installed unchanged."""
+    checked = 0
+    for wheel in wheels:
+        name = re.sub(r"[-_.]+", "-", wheel.name.lower())
+        require(name in approvals, f"package without approval: {name}")
+        folder = next(f.parent for f in wheel.files or [] if f.match("*.dist-info/METADATA"))
+        notices = {
+            key.removeprefix("linux:"): digests
+            for key, digests in approvals[name]["notices"].items()
+            if ":" not in key or key.startswith("linux:")
+        }
+        require(bool(notices), f"{name}: no notice for Linux")
+        for notice, digests in notices.items():
+            inside = notice.startswith(("LICENSE", "licenses/"))
+            file = Path(str(wheel.locate_file(folder / notice if inside else notice)))
+            require(
+                file.is_file() and sha256(file.read_bytes()).hexdigest() in digests,
+                f"{name}: missing or changed notice {notice}",
+            )
+            checked += 1
+    return checked
+
+
 def check_platform() -> dict[str, Any]:
     found = {
         "machine": platform.machine(),
@@ -79,19 +104,15 @@ def check_platform() -> dict[str, Any]:
 
 def check_packages() -> dict[str, Any]:
     names = {dist.metadata["Name"].lower() for dist in metadata.distributions()}
-    without_notice = sorted(
-        dist.metadata["Name"]
-        for dist in metadata.distributions()
-        if dist.metadata["Name"] != "mikrobi"
-        and not any("LICENSE" in file.name.upper() for file in dist.files or [])
-    )
-    require(not without_notice, f"packages without a license file: {without_notice}")
+    approvals = tomllib.loads(APPROVALS.read_text())["packages"]
+    wheels = [dist for dist in metadata.distributions() if dist.name != "mikrobi"]
+    wheel_notices = check_wheel_notices(wheels, approvals)
     require(OPUS_NOTICE.is_file(), "libopus notice")
-    notices = check_notices(NOTICES, tomllib.loads(APPROVALS.read_text())["packages"])
+    notices = check_notices(NOTICES, approvals)
     require(not names & {"pytest", "mypy", "ruff", "uv-build"}, "development packages present")
     stray = stray_files(Path(import_module("mikrobi").__file__ or "").parent)
     require(not stray, f"{len(stray)} files in the package are not Python")
-    return {"packages": len(names), "without_notice": 0, "bundled_notices": notices}
+    return {"packages": len(names), "wheel_notices": wheel_notices, "bundled_notices": notices}
 
 
 def check_speech_sdk() -> str:
@@ -297,6 +318,19 @@ def check_contained_output() -> dict[str, Any]:
     return results
 
 
+def check_absent_descriptors() -> dict[str, Any]:
+    """The parent started the process with a standard descriptor closed."""
+    results = {}
+    for closed in ("0", "1", "2"):
+        shell = ["/bin/sh", "-c", f'exec "$@" {closed}>&-', "sh", *ENTRY, "/nonexistent"]
+        child = subprocess.run(shell, capture_output=True, text=True, timeout=20)
+        reported = '"event": "config_rejected"' in child.stdout
+        require(child.returncode == 2 and not child.stderr, f"closed {closed}: {child.returncode}")
+        require(reported == (closed != "1"), f"closed {closed}: report {reported}")
+        results[f"closed_{closed}"] = child.returncode
+    return results
+
+
 def check_work_calls_exit() -> dict[str, Any]:
     status, _, output = stop(start([sys.executable, "-I", __file__, "calls_exit"], ADMITTED))
     require(status == 0 and '"error": "SystemExit"' in output, f"work calls exit: {status}")
@@ -395,6 +429,7 @@ def main() -> None:
         "closed_log": check_closed_log(),
         "full_log": check_full_log(),
         "contained_output": check_contained_output(),
+        "absent_descriptors": check_absent_descriptors(),
         "work_calls_exit": check_work_calls_exit(),
         "nested_exit": check_nested_exit(),
         "stubborn_work": check_hard_exit("stubborn"),

@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 
 from mikrobi.runtime import __main__ as entry
+from mikrobi.runtime import diagnostics
 from mikrobi.runtime.config import ConfigError, RuntimeConfig, load
 from mikrobi.runtime.diagnostics import error_name, report
 from mikrobi.runtime.service import EXIT_CLEAN, EXIT_CONFIG, EXIT_FAILED, Service
@@ -186,6 +187,27 @@ def test_only_reports_leave_the_process(
     captured = capfd.readouterr()
     assert captured.err == ""
     assert [json.loads(line) for line in captured.out.splitlines()] == expected
+
+
+@pytest.mark.parametrize(("closed", "reports"), [((1,), 0), ((2,), 1), ((1, 2), 0)])
+def test_a_closed_standard_descriptor_changes_no_status(
+    closed: tuple[int, ...], reports: int, events: Events, tmp_path: Path
+) -> None:
+    for descriptor in closed:
+        os.close(descriptor)
+    assert entry.main([str(tmp_path / "missing.json")]) == EXIT_CONFIG
+    assert diagnostics._output > 2
+    assert len(events()) == reports
+
+
+def test_containment_keeps_one_descriptor() -> None:
+    diagnostics.contain_output()
+    before = os.dup(0)
+    os.close(before)
+    diagnostics.contain_output()
+    after = os.dup(0)
+    os.close(after)
+    assert before == after
 
 
 def test_only_approved_exception_classes_are_named(monkeypatch: pytest.MonkeyPatch) -> None:

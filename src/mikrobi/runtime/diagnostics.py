@@ -4,7 +4,7 @@ import logging
 import sys
 import threading
 from json import dumps
-from os import O_WRONLY, dup, dup2, write
+from os import O_WRONLY, close, dup, dup2, write
 from os import open as open_descriptor
 
 from mikrobi.runtime.config import ConfigError
@@ -38,11 +38,14 @@ def contain_output() -> None:
     to descriptors 1 and 2, where no Python hook sees their text. Native abort messages are lost.
     """
     global _output
+    null = open_descriptor("/dev/null", O_WRONLY)
+    while null <= STDERR:  # The parent closed a standard descriptor. Fill the gap and go on.
+        null = dup(null)
     if _output == STDOUT:
         _output = dup(STDOUT)
-    null = open_descriptor("/dev/null", O_WRONLY)
     dup2(null, STDOUT)
     dup2(null, STDERR)
+    close(null)
 
 
 def report(event: str, **fields: str | int) -> None:

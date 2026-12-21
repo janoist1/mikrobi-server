@@ -3,13 +3,14 @@
 import io
 import re
 import tarfile
+from importlib.metadata import Distribution
 from pathlib import Path
 
 import pytest
 import yaml  # type: ignore[import-untyped]
 
 from addon.build import context
-from addon.build.smoke import check_notices, stray_files
+from addon.build.smoke import check_notices, check_wheel_notices, stray_files
 from tools.gates.dependencies import NOTICE_DIRECTORY, digest, load, validate_bundled
 from tools.gates.inventory import ROOT
 
@@ -168,6 +169,35 @@ def test_image_must_hold_every_recorded_notice(tmp_path: Path) -> None:
     (tmp_path / "part.txt").write_text("changed")
     with pytest.raises(SystemExit, match="bundled notices"):
         check_notices(tmp_path, approvals)
+
+
+def test_image_must_hold_every_approved_wheel_notice(tmp_path: Path) -> None:
+    folder = tmp_path / "fixture-1.dist-info"
+    folder.mkdir()
+    (folder / "METADATA").write_text("Metadata-Version: 2.1\nName: Fixture_Part\nVersion: 1\n")
+    (folder / "LICENSE").write_text(NOTICE)
+    (tmp_path / "Third.txt").write_text(NOTICE)
+    (folder / "RECORD").write_text(
+        "fixture-1.dist-info/METADATA,,\nfixture-1.dist-info/LICENSE,,\nThird.txt,,\n"
+    )
+    digests = [RECORD["sha256"]]
+    notices = {"LICENSE": digests, "linux:Third.txt": digests, "mac:Other.txt": digests}
+    approvals = {"fixture-part": {"notices": notices}}
+    wheels = [Distribution.at(folder)]
+    assert check_wheel_notices(wheels, approvals) == 2
+    with pytest.raises(SystemExit, match="without approval"):
+        check_wheel_notices(wheels, {})
+    with pytest.raises(SystemExit, match="no notice for Linux"):
+        check_wheel_notices(wheels, {"fixture-part": {"notices": {"mac:Other.txt": digests}}})
+    # RECORD still lists the files.
+    for notice in (tmp_path / "Third.txt", folder / "LICENSE"):
+        notice.write_text("changed")
+        with pytest.raises(SystemExit, match="missing or changed notice"):
+            check_wheel_notices(wheels, approvals)
+        notice.unlink()
+        with pytest.raises(SystemExit, match="missing or changed notice"):
+            check_wheel_notices(wheels, approvals)
+        notice.write_text(NOTICE)
 
 
 def test_hosted_image_job_builds_and_publishes_nothing() -> None:
