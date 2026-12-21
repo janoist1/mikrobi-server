@@ -1,0 +1,14 @@
+{
+  "contract_revision": "v1.0-rc1",
+  "vector_revision": "vectors-v1.0-rc1",
+  "files": {
+    "lifecycle.md": "e8289ada7285af9f71dcc40cf065c2f3c3fd783498a20095442c1b615f3735a3",
+    "vectors/admission.json": "b9ca2c7db8ac214b3b0f6486d3aa4c544e244604058d60863299a7266dcf4d3a",
+    "vectors/envelope.json": "7450f0f62b9ad6e675470e125f622949dd2ce281aca5645c5bdd34a4abc05342",
+    "vectors/hello.json": "8ef3958af88903ac9f852bb2d9281176d6e657d93981388d2c6c2a778f2e3967",
+    "vectors/lifecycle.json": "e359b9c08b6763ddc676eab72eb53a0221c718966292a77d7031fb4043832546",
+    "vectors/media_down.json": "82f1bf06d92e9419471888429208ff9a4fdbc1c4cedfd6dcde86755b7b0ad454",
+    "vectors/media_up.json": "bc1eff39c3b6c856f060dc9e76f0fdbe9a179764083881354e0ee84102686b24"
+  },
+  "digest": "c82b628a81bb7419810485edaa8cc19873951372ae0747993553509130402081"
+}

@@ -130,6 +130,8 @@ Build the shared importer, percentile report and same-recording acoustic onset p
 
 **Own** `docs/PROTOCOL.md`, `contracts/v1/`
 
+**Status** Implemented in W0, see [evidence](evidence/PR-005.md).
+
 Freeze v1 voice envelope, negotiation, binary streams, capture finalization, abort, timeout, scope, resume, telemetry and robot, sim and demo profiles. PR-016 owns companion-service fixtures within the negotiated envelope.
 
 - **Accept** Cover both directions at mandatory 20/60 ms and any offered 40 ms, final trim, downgrade, unsupported major, forged/expired principal, duplicate/gap/wrap, crossed close, cancelled writer, disabled overlap and wrong-route or wrong-profile denial.

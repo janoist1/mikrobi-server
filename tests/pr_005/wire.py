@@ -1,0 +1,280 @@
+"""Minimal byte-level decoder for the v1 vectors, written from PROTOCOL.md alone.
+
+It covers the voice envelope. PR-016 owns the shapes of the device service messages.
+"""
+
+import json
+import re
+from typing import Any, NoReturn
+
+from tests.pr_005.model import RATE, Message, Outcome, fatal_unless
+
+HEADER = 16
+TEXT_LIMIT, DEPTH_LIMIT, ARRAY_LIMIT, STRING_LIMIT = 8192, 8, 64, 2048
+OPAQUE = re.compile(r"[A-Za-z0-9_-]{1,64}", re.ASCII)
+
+U32 = range(2**32)
+ID = range(1, 2**32)
+OPTIONAL = "?"
+# Field rules: a range, a tuple of enum values, a Python type, or OPAQUE. "name?" is optional.
+STREAM = {"turn": ID, "stream": ID}
+CLOSE = {**STREAM, "packets": U32, "samples": U32}
+CANCEL_REASONS = ("button", "superseded", "timeout", "backpressure", "media_gap", "shutdown")
+ERROR_CODES = (
+    *("unsupported_profile", "invalid_control", "invalid_media", "policy", "too_large", "overload"),
+    *("busy", "expired", "device_offline", "unsupported_tool", "invalid_argument", "media_gap"),
+    *("provider_timeout", "retry_capture"),
+)
+ROLES = ("answer", "filler", "greeting", "notice", "story")
+OFFER = {"minor": U32, "max_payload": U32, "caps": list}
+EITHER: dict[str, dict[str, Any]] = {
+    "error": {"code": ERROR_CODES, "fatal": bool, "turn?": ID, "stream?": ID, "retry_ms?": U32},
+    "goodbye": {"reason": ("idle", "sleep", "shutdown", "update", "reconnect")},
+    "cancel": {"turn": ID, "reason": CANCEL_REASONS, "stream?": ID},
+    "cancelled": {"turn": ID, "playback_stream?": ID, "played?": U32},
+}
+FROM_DEVICE: dict[str, dict[str, Any]] = {
+    "hello": {**OFFER, "board": str, "build": OPAQUE, "up": list, "down": list, "resume?": dict},
+    "wake_event": {"turn": ID, "source": ("model_a", "model_b", "button"), "greeting": bool},
+    "listen_open": {
+        **STREAM,
+        "origin": ("wake", "button", "resume"),
+        "mode": ("auto", "manual"),
+        "pre_samples": range(8001),
+    },
+    "speech_start": {**STREAM, "sample": U32},
+    "speech_progress": {**STREAM, "sample": U32, "voiced": bool},
+    "speech_end": {**STREAM, "sample": U32},
+    "silence": {**STREAM, "sample": U32, "samples": U32},
+    "listen_close": {**CLOSE, "reason": ("stop", "limit")},
+    "playout": {
+        **STREAM,
+        **{"accepted": U32, "played": U32, "queued_ms": U32, "underruns": U32, "drained": bool},
+    },
+    "health": {"uptime_ms": range(2**53), "counters": dict},
+    "timing": {"turn": ID, "marks": dict},
+}
+FROM_SERVER: dict[str, dict[str, Any]] = {
+    "hello_ack": {
+        **{**OFFER, "sid": OPAQUE, "up": U32, "down": U32, "utc_ms": range(2**53)},
+        "resume_state": ("fresh", "context", "expired"),
+    },
+    "listen_close": {**CLOSE, "reason": ("endpoint", "timeout")},
+    "transcript": {"turn": ID, "text": str, "final": bool},
+    "reply_begin": {"turn": ID, "kind": ("answer", "greeting", "notice", "story")},
+    "media_begin": {**STREAM, "role": ROLES},
+    "cue": {**STREAM, "sample": U32, "emotion": OPAQUE, "caption?": str},
+    "media_end": CLOSE,
+    "turn_end": {
+        "turn": ID,
+        "outcome": ("ok", "empty", "failed", "busy", "expired"),
+        "next": ("listen", "idle", "sleep"),
+    },
+    "call": {"id": OPAQUE, "name": OPAQUE, "args": dict, "ttl_ms": range(1, 30001), "turn?": ID},
+}
+TYPES = {"D": EITHER | FROM_DEVICE, "S": EITHER | FROM_SERVER}
+GATES = {"silence": "silence", "cue": "expressions", "call": "tools"}
+
+
+def malformed(rule: str) -> NoReturn:
+    raise Outcome("fatal", rule, "invalid_control", 1002)
+
+
+def _members(pairs: list[tuple[str, Any]]) -> Message:
+    if len({name for name, _ in pairs}) != len(pairs):
+        malformed("ENV-3")
+    return dict(pairs)
+
+
+def _finite(literal: str) -> float:
+    value = float(literal)
+    if value in (float("inf"), float("-inf")):
+        malformed("ENV-3")
+    return value
+
+
+def _check_bounds(value: Any, depth: int) -> None:
+    within = True
+    if isinstance(value, str):
+        try:
+            within = len(value.encode()) <= STRING_LIMIT
+        except UnicodeEncodeError:  # An escaped lone surrogate has no UTF-8 form.
+            malformed("ENV-3")
+    elif isinstance(value, dict | list):
+        within = depth <= DEPTH_LIMIT and (isinstance(value, dict) or len(value) <= ARRAY_LIMIT)
+    fatal_unless(within, "ENV-1", "too_large", 1009)
+    if isinstance(value, dict | list):
+        for item in [*value, *value.values()] if isinstance(value, dict) else value:
+            _check_bounds(item, depth + 1)
+
+
+def parse_text(raw: bytes) -> Message:
+    fatal_unless(len(raw) <= TEXT_LIMIT, "ENV-1", "too_large", 1009)
+    try:
+        message = json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=_members,
+            parse_float=_finite,
+            parse_int=lambda literal: -0.0 if literal == "-0" else int(literal),
+            parse_constant=lambda _: malformed("ENV-3"),
+        )
+    except UnicodeDecodeError:
+        raise Outcome("fatal", "ENV-2", "invalid_control", 1007) from None
+    except ValueError:
+        malformed("ENV-3")
+    except RecursionError:
+        raise Outcome("fatal", "ENV-1", "too_large", 1009) from None
+    _check_bounds(message, 1)
+    if not isinstance(message, dict):
+        malformed("ENV-3")
+    return message
+
+
+def _matches(value: Any, expected: Any) -> bool:
+    if isinstance(expected, range):
+        return type(value) is int and value in expected
+    if isinstance(expected, tuple):
+        return isinstance(value, str) and value in expected
+    if isinstance(expected, re.Pattern):
+        return isinstance(value, str) and expected.fullmatch(value) is not None
+    return type(value) is expected
+
+
+def check_control(m: Message, sender: str, sid: str, caps: tuple[str, ...]) -> None:
+    kind = m.get("type")
+    fields = TYPES[sender].get(kind) if isinstance(kind, str) else None
+    if type(m.get("v")) is not int or fields is None:
+        malformed("ENV-4")
+    fatal_unless(m["v"] == 1, "NEG-2", "unsupported_profile")
+    for name, expected in fields.items():
+        key = name.removesuffix(OPTIONAL)
+        if key in m or key == name:
+            fatal_unless(_matches(m.get(key), expected), "ENV-4")
+    if sid and kind not in {"hello", "hello_ack"}:
+        fatal_unless(m.get("sid") == sid, "ENV-4")
+        fatal_unless(kind not in GATES or GATES[str(kind)] in caps, "ENV-5")
+    if kind == "hello" and "resume" in m:
+        resume, fields = m["resume"], {"sid": OPAQUE, "turn": U32, "jobs": list}
+        fatal_unless(all(_matches(resume.get(k), rule) for k, rule in fields.items()), "ENV-4")
+
+
+# Opus packet inspection, RFC 6716 section 3. Durations are in units of 0.1 ms.
+
+
+def frame_tenths(toc: int) -> int:
+    config = toc >> 3
+    if config < 12:
+        return (100, 200, 400, 600)[config % 4]
+    return (100, 200)[config % 2] if config < 16 else (25, 50, 100, 200)[config % 4]
+
+
+def _length(data: bytes) -> tuple[int, bytes]:
+    """Decode one frame length of one or two bytes."""
+    if not data or (data[0] >= 252 and len(data) < 2):
+        raise ValueError("truncated frame length")
+    return (data[0], data[1:]) if data[0] < 252 else (data[0] + 4 * data[1], data[2:])
+
+
+def _split_many(body: bytes) -> list[int]:
+    """Frame sizes of a code 3 packet: count byte, optional padding, equal or listed lengths."""
+    if not body or not body[0] & 63:
+        raise ValueError("missing frame count")
+    count, body, variable, padded = body[0] & 63, body[1:], body[0] & 0x80, body[0] & 0x40
+    padding = 0
+    while padded:
+        if not body:
+            raise ValueError("truncated padding")
+        padding, padded, body = padding + min(body[0], 254), body[0] == 255, body[1:]
+    sizes: list[int] = []
+    for _ in range(count - 1 if variable else 0):
+        size, body = _length(body)
+        sizes.append(size)
+    rest = len(body) - padding - sum(sizes)
+    if variable:
+        return [*sizes, rest]
+    if rest % count:
+        raise ValueError("unequal frames")
+    return [rest // count] * count
+
+
+def inspect_opus(packet: bytes) -> tuple[bool, int]:
+    """Return (stereo, total duration in 0.1 ms) or raise ValueError for a malformed packet."""
+    toc, body = packet[0], packet[1:]
+    match toc & 3:
+        case 0:
+            sizes = [len(body)]
+        case 1:
+            if len(body) % 2:
+                raise ValueError("unequal frames")
+            sizes = [len(body) // 2] * 2
+        case 2:
+            first, rest = _length(body)
+            sizes = [first, len(rest) - first]
+        case _:
+            sizes = _split_many(body)
+    total = len(sizes) * frame_tenths(toc)
+    if min(sizes) < 0 or max(sizes) > 1275 or total > 1200:
+        raise ValueError("frame sizes")
+    return bool(toc & 4), total
+
+
+def decode_media(raw: bytes, way: str, frame_ms: int, max_payload: int) -> Message:
+    """Check the header. A payload fault is reported in `fault`, since a retired ID wins."""
+    fatal_unless(len(raw) <= HEADER + max_payload, "ENV-1", "too_large", 1009)
+    whole = len(raw) >= HEADER and raw[0] == 1 and raw[1] in (0, 1) and raw[2:4] == b"\0\0"
+    fatal_unless(whole, "MED-1", "invalid_media")
+    stream, seq, sample = (int.from_bytes(raw[at : at + 4], "big") for at in (4, 8, 12))
+    payload = raw[HEADER:]
+    try:
+        stereo, tenths = inspect_opus(payload)
+        fault = stereo or tenths != frame_ms * 10
+    except (ValueError, IndexError):
+        fault = True
+    m = {"type": "media", "stream": stream, "seq": seq, "sample": sample, "final": raw[1] == 1}
+    samples = frame_ms * RATE[way] // 1000
+    return m | {"payload": payload.hex(), "samples": samples, "fault": fault}
+
+
+# Admission before the upgrade
+
+
+def admit(given: Message, request: Message) -> tuple[int, str]:
+    """HTTP status and deciding rule. Checks run in the order of rule ADM-1."""
+    route = f"{request['method']} {request['path'].partition('?')[0]}"
+    socket = {"device": "GET /mikrobi/v1/", "demo": "GET /mikrobi/v1/demo/"}[given["listener"]]
+    grant_route = given["listener"] == "demo" and route == "POST /mikrobi/v1/demo/session"
+    if route != socket and not grant_route:
+        return 404, "ADM-1"
+    if "?" in request["path"]:
+        return 400, "ADM-1"
+    headers = request["headers"]
+    if not grant_route:
+        offered = headers.get("sec-websocket-protocol", "").split(", ")
+        if headers.get("upgrade") != "websocket" or "mikrobi.v1" not in offered:
+            return 426, "ADM-1"
+    if given["listener"] == "demo":
+        return _admit_demo(given, request, grant_route)
+    scheme, _, token = headers.get("authorization", "").partition(" ")
+    known = given["credentials"].get(token) if scheme == "Bearer" else None
+    now = given["now_ms"]
+    if known is None or known.get("revoked") or not known["from_ms"] <= now < known["until_ms"]:
+        return 401, "ADM-2"
+    if known["profile"] not in given["profiles"]:
+        return 403, "ADM-3"
+    if known.get("bindings", 1) != 1:
+        return 409, "ADM-5"
+    return (101, "ADM-5") if given.get("free_slots", 1) else (503, "ADM-5")
+
+
+def _admit_demo(given: Message, request: Message, grant_route: bool) -> tuple[int, str]:
+    headers = request["headers"]
+    if headers.get("origin") != given["origin"]:
+        return 403, "ADM-4"
+    if grant_route:
+        return (204 if request.get("challenge_passed") else 403), "ADM-4"
+    name, _, grant = headers.get("cookie", "").partition("=")
+    known = given["grants"].get(grant) if name == "mikrobi_demo" else None
+    if known is None or known["used"] or given["now_ms"] >= known["until_ms"]:
+        return 401, "ADM-4"
+    known["used"] = True
+    return (101, "ADM-5") if given.get("free_slots", 1) else (503, "ADM-5")
