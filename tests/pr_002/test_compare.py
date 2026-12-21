@@ -253,6 +253,7 @@ def test_cli_numeric_and_redacted(tmp_path: Path, capsys: pytest.CaptureFixture[
     assert main([*args, "--baseline", str(baseline), "--markdown"]) == 0
     table = capsys.readouterr().out
     assert UPLINK in table and "90000" in table and "p95" in table
+    assert "scope" in table and "gate_pass" in table and table.count(UPLINK) == 2
     assert "unpaired_attempts" in table and "server|0|0|0|1|0" in table
     for invalid in [
         json.dumps([trace("device", counters={"synthetic_extra": 1})]),
@@ -441,3 +442,90 @@ def test_indexed_numeric_errors(tmp_path: Path, capsys: pytest.CaptureFixture[st
     server.write_text(json.dumps([invalid]))
     assert main(args) == 2
     assert json.loads(capsys.readouterr().err) == {"error": 3, "source": 2, "index": 1}
+
+
+def mixed_block(values: list[int], *, clipped: bool = False) -> JsonObject:
+    devices, acoustic = [], []
+    for i, duration in enumerate(values, 1):
+        device = trace("device", i)
+        device["environment"]["fixture_id"] = (3, 4, 6, 7, 8)[(i - 1) % 5]
+        peer = trace("recorder", i, environment=device["environment"])
+        peer["markers"]["recorder"]["recorder_first_audible_answer"] = 21 + duration
+        devices.append(device)
+        acoustic.append(peer)
+    if clipped:
+        devices[0]["counters"]["clipped_prefixes"] = 1
+    return report(join(devices, [], acoustic), [AUDIBLE])
+
+
+def test_pooled_mixed_fixture_gate() -> None:
+    values = [1000000] * 10 + [2000000] * 8 + [2500000, 4000000]
+    result = mixed_block(values)
+    pooled = result["pooled"]["warm/wake"]
+    assert len(pooled) == 1
+    score = pooled[0]["intervals"][AUDIBLE]
+    assert score["scope"] == 2 and score["attempts"] == score["observed"] == 20
+    assert score["median_us"] == 1500000 and score["p95_us"] == 2500000
+    assert score["gate_pass"] == 1
+    fixtures = result["blocks"]["warm/wake/ordinary"]
+    assert len(fixtures) == 5
+    for fixture in fixtures:
+        row_data = fixture["intervals"][AUDIBLE]
+        assert row_data["scope"] == 1 and row_data["attempts"] == 4
+        assert row_data["delta"]["median_us"] is None
+        assert row_data["gate_pass"] is None
+
+
+@pytest.mark.parametrize(
+    "values,expected",
+    [
+        ([1000000] * 19, None),
+        ([1500001] * 20, 0),
+        ([1000000] * 18 + [2500001] * 2, 0),
+    ],
+)
+def test_pooled_limits(values: list[int], expected: int | None) -> None:
+    score = mixed_block(values)["pooled"]["warm/wake"][0]["intervals"][AUDIBLE]
+    assert score["gate_pass"] == expected
+
+
+def test_pooled_wake_phrase_and_block_boundaries() -> None:
+    devices = block(40)
+    for i, device in enumerate(devices):
+        device["environment"].update(block=1 + i // 20, wake_phrase_id=23 + i % 2)
+    pooled = report(join(devices, [], []), [UPLINK, WRITE])["pooled"]["warm/wake"]
+    assert sorted(
+        (b["environment"]["block"], r["wake_phrase_id"], r["attempts"])
+        for b in pooled
+        if (r := b["intervals"].get(UPLINK))
+    ) == [(1, 23, 10), (1, 24, 10), (2, 23, 10), (2, 24, 10)]
+    assert [b["intervals"][WRITE]["attempts"] for b in pooled if WRITE in b["intervals"]] == [
+        20,
+        20,
+    ]
+
+
+def test_pooled_failure_and_missing_observation() -> None:
+    devices = block(20)
+    devices[0]["outcome"] = "failed"
+    failed = report(join(devices, [], []), [UPLINK])["pooled"]["warm/wake"][0]["intervals"][UPLINK]
+    assert failed["observed"] == 20 and failed["gate_pass"] == 0
+    devices[0]["outcome"] = "ok"
+    devices[0]["markers"]["device"]["device_first_uplink_write"] = None
+    missing = report(join(devices, [], []), [UPLINK])["pooled"]["warm/wake"][0]["intervals"][UPLINK]
+    assert missing["missing"] == 1 and missing["gate_pass"] is None
+
+
+def test_pooled_clipped_answer_fails() -> None:
+    result = mixed_block([1000000] * 20, clipped=True)
+    assert result["pooled"]["warm/wake"][0]["intervals"][AUDIBLE]["gate_pass"] == 0
+
+
+def test_pooled_wake_p95_is_strict() -> None:
+    devices = block(20)
+    for device in devices[-2:]:
+        device["markers"]["device"]["device_first_uplink_write"] = 400001
+    result = report(join(devices, [], []), [UPLINK])
+    score = result["pooled"]["warm/wake"][0]["intervals"][UPLINK]
+    assert score["p95_us"] == 200000
+    assert score["gate_pass"] == 0

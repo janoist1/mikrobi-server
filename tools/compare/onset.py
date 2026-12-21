@@ -6,6 +6,9 @@ from typing import BinaryIO
 
 from tools.compare.join import REGISTRY
 
+WINDOW_MS = 5
+OVERRUN_US = WINDOW_MS * 1000
+
 
 def _power(samples: tuple[int, ...]) -> float:
     mean = sum(samples) / len(samples)
@@ -19,7 +22,7 @@ def _energies(source: BinaryIO) -> tuple[int, list[float], list[float]]:
             "sample_ranges"
         ]["rates_hz"]["recorder"]:
             raise ValueError("unsupported format")
-        window = rate // 200
+        window = rate * WINDOW_MS // 1000
         powers = []
         fine: list[float] = []
         ms = rate // 1000
@@ -56,13 +59,15 @@ def _bursts(powers: list[float], fine: list[float]) -> list[tuple[int, int]]:
                 start = bursts.pop()[0]
             bursts.append((start, end))
         start = end + 1
-    return [_refine(fine, start * 5, end * 5, threshold) for start, end in bursts]
+    return [_refine(fine, start * WINDOW_MS, end * WINDOW_MS, threshold) for start, end in bursts]
 
 
 def _refine(fine: list[float], start: int, end: int, threshold: float) -> tuple[int, int]:
     """Trim quiet edges within each 5 ms detection window before testing the boundary."""
-    first = next((i for i in range(start, start + 5) if fine[i] >= threshold), start)
-    last = next((i for i in range(end - 1, end - 6, -1) if fine[i] >= threshold), end - 1)
+    first = next((i for i in range(start, start + WINDOW_MS) if fine[i] >= threshold), start)
+    last = next(
+        (i for i in range(end - 1, end - 1 - WINDOW_MS, -1) if fine[i] >= threshold), end - 1
+    )
     return first, last + 1
 
 
@@ -70,7 +75,8 @@ def onset(source: BinaryIO, *, reference_us: int) -> dict[str, int | None]:
     """Require a single mono S16 WAV. Return ordered PR-001 recorder offsets.
 
     Require a positive duration from initial acoustic onset to the stimulus boundary.
-    Never assign a reply to an internal pause. Reject a straddling burst.
+    Never assign a reply to an internal pause. Allow one analysis window of overrun.
+    Preserve the measured end, rejecting any larger overlap.
     Require 15 ms quiet after a final event. An unresolved answer or censored
     tail stays null. Never retain samples.
     """
@@ -97,7 +103,7 @@ def onset(source: BinaryIO, *, reference_us: int) -> dict[str, int | None]:
             if len(fine) - bursts[-1][1] >= 15:
                 marks[tail] = last_sample(bursts[-1][1])
             break
-        if end * 1000 > boundary:
+        if end * 1000 > boundary + OVERRUN_US:
             return marks
         speech_end = end
     if len(fine) - speech_end >= 15:

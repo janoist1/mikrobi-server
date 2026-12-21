@@ -17,6 +17,10 @@ BUILD_FIELDS = {
 }
 WAKE = REGISTRY["aggregation"]["wake_phrase"]
 PHRASE = WAKE["environment_field"]
+FIXTURE_SCOPE = 1
+BLOCK_SCOPE = 2
+type PoolKey = tuple[str, int, int]
+type Pools = dict[PoolKey, dict[str, list[JsonObject]]]
 
 
 def _context(turn: JsonObject) -> JsonObject:
@@ -96,8 +100,36 @@ def _observations(
     return observations, failed_observed
 
 
+def _gate_pass(name: str, row: JsonObject, turns: list[JsonObject]) -> int | None:
+    """Decide block timing only. Missing evidence and relative M0 rules stay open."""
+    interval = REGISTRY["intervals"][name]
+    limits = interval["gate"]
+    if not limits or row["attempts"] < row["minimum_attempts"]:
+        return None
+    if row["failed"]:
+        return 0
+    if interval["scorecard_row"] == "audible_answer" and any(
+        t["outcome"] != "ok" or t.get("counters", {}).get("clipped_prefixes") for t in turns
+    ):
+        return 0
+    if row["missing"]:
+        return None
+    decision: int | None = 1
+    for stat, rule in limits.items():
+        value = row[f"{stat}_us"]
+        if "lte_us" in rule:
+            if value > rule["lte_us"]:
+                return 0
+        elif "lt_us" in rule:
+            if value >= rule["lt_us"]:
+                return 0
+        else:
+            decision = None
+    return decision
+
+
 def _score(
-    name: str, turns: list[JsonObject], failed_observed: int, reference: JsonObject
+    name: str, turns: list[JsonObject], failed_observed: int, reference: JsonObject | None
 ) -> JsonObject:
     score = metrics.derive_row(REGISTRY, name, turns, corpus=CORPUS)
     valid = score["valid"] - failed_observed
@@ -107,7 +139,7 @@ def _score(
     minimum = (
         10 if turns[0]["cohort"] in {"abort", "boot_known_network", "boot_unreachable"} else 20
     )
-    return {
+    row: JsonObject = {
         "attempts": score["attempted"],
         "valid_not_failed": valid,
         "missing": missing,
@@ -116,6 +148,12 @@ def _score(
         "outcomes": score["outcomes"],
         **{key: score[key] for key in [*STATS, PHRASE] if key in score},
         "minimum_attempts": minimum,
+    }
+    if reference is None:
+        return row | {"scope": BLOCK_SCOPE, "gate_pass": _gate_pass(name, row, turns)}
+    return row | {
+        "scope": FIXTURE_SCOPE,
+        "gate_pass": None,
         "baseline_attempts": reference.get("attempts", 0),
         "delta": _delta(score, reference, minimum),
     }
@@ -155,10 +193,26 @@ def _groups(joined: Joined) -> dict[tuple[str, int, int, int, int], list[JsonObj
     return groups
 
 
+def _pooled(joined: Joined, pools: Pools, explicit: bool) -> JsonObject:
+    """Re-score individual eligible attempts. Each wake phrase owns a separate row."""
+    result: JsonObject = {}
+    for (label, block_id, phrase), intervals in sorted(pools.items()):
+        env = {"block": block_id}
+        if phrase:
+            env[PHRASE] = phrase
+        rows = {}
+        for name, turns in intervals.items():
+            interval = REGISTRY["intervals"][name]
+            records, completed = _observations(joined, turns, interval, explicit)
+            rows[name] = _score(name, records, completed, None)
+        result.setdefault(label, []).append({"environment": env, "intervals": rows})
+    return result
+
+
 def report(
     joined: Joined, intervals: list[str] | None = None, baseline: JsonObject | None = None
 ) -> JsonObject:
-    """Require one joined attempt per identity. Never pool fixtures or borrow endpoints.
+    """Require one joined attempt per identity. Pool applicable turns only within a block.
 
     Every eligible attempt contributes to one of valid_not_failed, missing, failed.
     Completed failures contribute to the observed distribution. Only compare unique
@@ -169,6 +223,7 @@ def report(
         raise ValueError("incompatible reference")
     references = {} if baseline is None else baseline["blocks"]
     blocks: JsonObject = {}
+    pools: Pools = defaultdict(lambda: defaultdict(list))
     for (label, *_), turns in sorted(_groups(joined).items()):
         block = _context(turns[0])
         metadata = metrics.block_metadata(REGISTRY["aggregation"], turns[0])
@@ -177,8 +232,19 @@ def report(
                 raise RecordError(3, "device", joined.index(turn, "device"), "incompatible block")
         reference, diagnostics = _reference(label, block, references)
         block.update(_intervals(joined, turns, intervals, reference, diagnostics))
+        for name, row in block["intervals"].items():
+            group = label.rsplit("/", 1)[0]
+            key = group, block["environment"]["block"], row.get(PHRASE, 0)
+            pools[key][name].extend(turns)
         totals = Counter(t["outcome"] for t in turns)
         block["outcomes"] = {name: totals[name] for name in REGISTRY["outcomes"]}
         blocks.setdefault(label, []).append(block)
     skipped = {} if blocks else dict.fromkeys(intervals or [], 2)
-    return {"join": joined.counts, "blocks": blocks, "skipped": skipped, revision: 1}
+    pooled = _pooled(joined, pools, intervals is not None)
+    return {
+        "join": joined.counts,
+        "blocks": blocks,
+        "pooled": pooled,
+        "skipped": skipped,
+        revision: 1,
+    }

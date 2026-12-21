@@ -50,8 +50,31 @@ def _records(path: Path | None) -> list[JsonObject]:
     return data
 
 
+def _table_rows(result: JsonObject, fields: list[str]) -> list[str]:
+    rows = []
+    for section in ("pooled", "blocks"):
+        for label, blocks in result[section].items():
+            for block in blocks:
+                env = block["environment"]
+                for name, row in block["intervals"].items():
+                    cells = [
+                        label,
+                        env["block"],
+                        env.get("fixture_id"),
+                        env.get(PHRASE),
+                        block.get("planned"),
+                        name,
+                        *(row.get(k) for k in fields),
+                        *(row.get("delta", {}).get(k) for k in STATS),
+                    ]
+                    rows.append("|".join("null" if v is None else str(v) for v in cells))
+    return rows
+
+
 def _markdown(result: JsonObject) -> str:
     fields = [
+        "scope",
+        "gate_pass",
         "attempts",
         "valid_not_failed",
         "missing",
@@ -67,14 +90,12 @@ def _markdown(result: JsonObject) -> str:
     context = ["cohort/origin/reply", "block", "fixture_id", PHRASE, "planned", "interval"]
     headers = [*context, *fields, *("Δ" + k for k in STATS)]
     lines = ["|".join(headers), "|".join(["---"] * len(headers))]
+    lines.extend(_table_rows(result, fields))
     skipped = [f"null|null|null|null|null|{k}|{v}" for k, v in result["skipped"].items()]
     for label, blocks in result["blocks"].items():
         for block in blocks:
             env = block["environment"]
             prefix = f"{label}|{env['block']}|{env['fixture_id']}|{env.get(PHRASE, 'null')}|{block['planned']}"
-            for name, row in block["intervals"].items():
-                cells = [prefix, name, *(row[k] for k in fields), *row["delta"].values()]
-                lines.append("|".join("null" if v is None else str(v) for v in cells))
             skipped.extend(f"{prefix}|{k}|{v}" for k, v in block["skipped"].items())
     if skipped:
         lines += [

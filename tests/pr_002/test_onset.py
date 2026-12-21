@@ -8,7 +8,7 @@ from io import BytesIO
 import pytest
 
 from tools.compare.__main__ import main
-from tools.compare.onset import onset
+from tools.compare.onset import OVERRUN_US, onset
 
 SPEECH = "recorder_speech_end"
 ANSWER = "recorder_first_audible_answer"
@@ -24,22 +24,27 @@ def recording(
     delay: int = 100,
     gap: int = 0,
     dc: int = 0,
+    extra_us: int = 0,
+    decay_ms: int = 0,
 ) -> BytesIO:
     rng = random.Random(101)
+    reference_end = 203 + gap + extra_us / 1000
     audio = BytesIO()
     with wave.open(audio, "wb") as file:
         file.setparams((channels, width, rate, 0, "NONE", "NONE"))
         for index in range(rate * end_ms // 1000):
             ms = index * 1000 / rate
-            reply_ms = ms - 203 - gap - delay
+            reply_ms = ms - reference_end - delay
             amplitude = 0
             if (
                 63 <= ms < 133
-                or 133 + gap <= ms < 203 + gap
+                or 133 + gap <= ms < reference_end
                 or 0 <= reply_ms < 85
                 or 130 <= reply_ms < 190
             ):
                 amplitude = 9000
+            if reference_end <= ms < reference_end + decay_ms:
+                amplitude = int(9000 * math.exp(-2 * (ms - reference_end) / decay_ms))
             if 190 <= reply_ms < 214:
                 amplitude = 3000
             value = int(amplitude * math.sin(2 * math.pi * 500 * ms / 1000))
@@ -57,7 +62,7 @@ def test_delay_and_final_tail(rate: int, noise: int) -> None:
     marks = onset(recording(rate, noise), reference_us=140000)
     start, answer, tail = marks[SPEECH], marks[ANSWER], marks[TAIL]
     assert start is not None and answer is not None and tail is not None
-    assert abs(answer - start - 100000) <= 10000
+    assert abs(answer - start - 100000) + OVERRUN_US <= 10000
     assert abs(start - 203001) <= 5000
     assert abs(answer - 303001) <= 5000
     assert abs(tail - 517001) <= 5000
@@ -135,3 +140,23 @@ def test_cli_requires_reference(
         monkeypatch.setattr("sys.stdin", type("Input", (), {"buffer": recording(24000)})())
         assert main(["onset", "-", *args]) == 2
         assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("rate", [16000, 24000, 48000])
+@pytest.mark.parametrize("extra_us,decay_ms", [(500, 0), (0, 5)])
+def test_reference_overrun(rate: int, extra_us: int, decay_ms: int) -> None:
+    audio = recording(rate, extra_us=extra_us, decay_ms=decay_ms)
+    marks = onset(audio, reference_us=140000 + extra_us)
+    speech, answer = marks[SPEECH], marks[ANSWER]
+    assert speech is not None and answer is not None
+    # Charge the entire tolerance against the original 10 ms calibration budget.
+    assert OVERRUN_US == 5000
+    assert abs(answer - speech - 100000) + OVERRUN_US <= 10000
+    assert speech > 203000
+    if decay_ms:
+        assert speech > 205000
+
+
+def test_overrun_beyond_one_window_is_unknown() -> None:
+    assert onset(recording(16000), reference_us=135000)[ANSWER] is not None
+    assert set(onset(recording(16000), reference_us=134999).values()) == {None}
