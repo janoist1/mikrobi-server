@@ -206,7 +206,8 @@
         "resume_state": {"enum": ["fresh", "context", "expired"]},
         "utc_ms": {"$ref": "#/$defs/clock"}
       },
-      "required": ["type", "v", "sid", "minor", "max_payload", "up", "down", "caps", "resume_state", "utc_ms"]
+      "required": ["type", "v", "sid", "minor", "max_payload", "up", "down", "caps", "resume_state", "utc_ms"],
+      "anyOf": [{"properties": {"resume_state": {"const": "fresh"}}}, {"properties": {"caps": {"contains": {"const": "resume"}}}}]
     },
     "error": {
       "type": "object",
@@ -333,7 +334,8 @@
         "packets": {"$ref": "#/$defs/uint"},
         "samples": {"$ref": "#/$defs/uint"}
       },
-      "required": ["type", "v", "sid", "turn", "stream", "reason", "packets", "samples"]
+      "required": ["type", "v", "sid", "turn", "stream", "reason", "packets", "samples"],
+      "anyOf": [{"properties": {"packets": {"const": 0}}}, {"properties": {"samples": {"minimum": 1}}}]
     },
     "S_listen_close": {
       "type": "object",
@@ -345,9 +347,10 @@
         "stream": {"$ref": "#/$defs/upload"},
         "reason": {"enum": ["endpoint", "timeout"]},
         "packets": {"$ref": "#/$defs/uint"},
-        "samples": {"$ref": "#/$defs/uint"}
+        "samples": {"type": "integer", "minimum": 0, "maximum": 4294967295, "multipleOf": 320}
       },
-      "required": ["type", "v", "sid", "turn", "stream", "reason", "packets", "samples"]
+      "required": ["type", "v", "sid", "turn", "stream", "reason", "packets", "samples"],
+      "anyOf": [{"properties": {"packets": {"const": 0}}}, {"properties": {"samples": {"minimum": 320}}}]
     },
     "transcript": {
       "type": "object",

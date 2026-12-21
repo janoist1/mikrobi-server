@@ -19,6 +19,8 @@ EXCEPTIONS = {
     "outcome-empty-next-sleep": "shape",
     "playout-drained-with-queue": "shape",
     "playout-beyond-accepted": "shape",
+    "close-packet-without-samples": "shape",
+    "close-inside-frame": "shape",
     "up-silence-too-long": "shape",
     "up-silence-partial-frame": "shape",
     "report-half": "shape",

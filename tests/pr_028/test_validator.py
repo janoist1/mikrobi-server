@@ -139,9 +139,30 @@ def test_service_fields() -> None:
         assert not schema.matches(job | {"progress": 101}, sender)
 
 
+MANDATORY_CAPS = ["half_duplex", "cancel", "playout"]
+ACK = dict(
+    type="hello_ack",
+    minor=0,
+    up=20,
+    down=20,
+    max_payload=512,
+    caps=MANDATORY_CAPS,
+    resume_state="fresh",
+    utc_ms=0,
+)
+SERVER_CLOSE = dict(type="listen_close", stream=1, reason="endpoint", packets=1, samples=320)
+DEVICE_CLOSE = dict(type="listen_close", stream=1, reason="stop", packets=1, samples=1)
+
+
 @pytest.mark.parametrize(
     "message,change",
     [
+        (SERVER_CLOSE, dict(samples=0)),
+        (SERVER_CLOSE, dict(samples=200)),
+        (SERVER_CLOSE, dict(samples=321)),
+        (DEVICE_CLOSE, dict(samples=0)),
+        (ACK, dict(resume_state="context")),
+        (ACK, dict(resume_state="expired")),
         (dict(type="turn_end", outcome="empty", next="idle"), dict(next="sleep")),
         (
             dict(
@@ -185,9 +206,35 @@ def test_service_fields() -> None:
 )
 def test_context_free_denials(message: dict[str, Any], change: dict[str, Any]) -> None:
     schema = Schema(DOC)
-    valid = dict(v=1, sid="x", turn=1, **message)
+    valid = dict(v=1, sid="x", **message)
+    if message["type"] != "hello_ack":
+        valid["turn"] = 1
     assert schema.matches(valid)
     assert not schema.matches(valid | change)
+
+
+def test_close_and_resume_boundaries() -> None:
+    schema = Schema(DOC)
+    for sender, close in (("D", DEVICE_CLOSE), ("S", SERVER_CLOSE)):
+        silence = dict(close, v=1, sid="x", turn=1, packets=0, samples=320)
+        assert schema.matches(silence, sender)
+        assert schema.matches(silence | {"samples": 0}, sender)
+    for state in ("fresh", "context", "expired"):
+        ack = dict(ACK, v=1, sid="x", caps=[*MANDATORY_CAPS, "resume"], resume_state=state)
+        assert schema.matches(ack, "S")
+
+
+def test_message_conditions() -> None:
+    schema = Schema(DOC)
+    error = dict(type="error", v=1, code="invalid_control", fatal=True)
+    assert schema.matches(error, "S")
+    assert not schema.matches(error | {"turn": 1}, "S")
+    report = dict(type="cancelled", v=1, sid="x", turn=1, playback_stream=2)
+    assert not schema.matches(report, "D")
+    assert schema.matches(report | {"played": 0}, "D")
+    interim = dict(type="transcript", v=1, sid="x", turn=1, text="", final=False)
+    assert schema.matches(interim, "S")
+    assert not schema.matches(interim | {"final": True}, "S")
 
 
 def test_names_and_tools() -> None:

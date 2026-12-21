@@ -98,7 +98,10 @@ TABLE: dict[tuple[str, str], tuple[Fields, Fields]] = {
     ("D", "speech_end"): (SPEECH, {}),
     ("D", "silence"): (dict(SPEECH, samples=dict(integer(320, 4800), multipleOf=320)), {}),
     ("D", "listen_close"): (dict(CLOSE, reason=choices("stop limit")), {}),
-    ("S", "listen_close"): (dict(CLOSE, reason=choices("endpoint timeout")), {}),
+    ("S", "listen_close"): (
+        dict(CLOSE, reason=choices("endpoint timeout"), samples=dict(UINT, multipleOf=320)),
+        {},
+    ),
     ("S", "transcript"): (dict(TURN, text=TEXT, final=BOOL), {}),
     ("S", "reply_begin"): (dict(TURN, kind=choices("answer greeting notice story")), {}),
     ("S", "media_begin"): (dict(DOWN, role=choices("answer filler greeting notice story")), {}),

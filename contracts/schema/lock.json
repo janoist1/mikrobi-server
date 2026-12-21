@@ -1,6 +1,6 @@
 {
-  "schema_revision": "schema-v1.0-rc3.1",
+  "schema_revision": "schema-v1.0-rc3.2",
   "contract_revision": "v1.0-rc3",
   "vector_revision": "vectors-v1.0-rc3",
-  "digest": "2a3326934884143de52e30852fcd134958a58c12d3f586b4e3e75c1265329958"
+  "digest": "1f2d198daad641ce7a3f8df01c748bee82c9dcdde468f3662802a3fddf4d9bfd"
 }
