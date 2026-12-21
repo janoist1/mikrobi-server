@@ -20,7 +20,8 @@ The `rewrite` entries provide behavioral references for scoped v1 components.
 
 ## Holds and owner decisions
 
-- **Dependencies.** Legacy pins and host package metadata identify candidates.
+- **Dependencies.** Legacy pins, host metadata and coordinator-supplied PyPI
+  metadata identify candidates.
   SV-004 and the consumer tasks need exact Linux ARM64 artifacts, bundled
   notices and applicable distribution terms before shipping them. SV-047
   checks the release manifest. Native libopus has a locally verified
@@ -40,11 +41,16 @@ The `rewrite` entries provide behavioral references for scoped v1 components.
   generate synthetic sounds and use a system font stack. Clear any proposed
   third-party prompt text, media, fonts or UI assets individually.
 
-For Python distributions, `distribution` identifies the package by its
-normalized name. The package gate requires a verified, approved `use`
-record for each wheel reachable in the lock from runtime requirements and
-activated extras across platforms. Each record must match the locked version
-and canonical SPDX expression in the [wheel policy](../quality/dependencies.toml).
-`verified` applies to the evidence named in the record. `NOASSERTION`
-marks unresolved terms, and `pending-owner` marks an open owner decision.
-Code-only `port` decisions carry the notice and scope conditions above.
+The package gate follows runtime requirements and activated extras in the
+lock across platforms. Each direct runtime distribution needs a verified
+`use` record at the locked version with matching canonical SPDX terms.
+A transitive distribution can use the [wheel policy](../quality/dependencies.toml)
+when its entire license expression is permissive and it has no ledger record.
+An explicit hold blocks that fallback.
+
+`policy` covers MIT, BSD-2-Clause, BSD-3-Clause, 0BSD, Apache-2.0, ISC,
+Zlib, CC0-1.0 and PSF-2.0, including expressions made entirely of those
+licenses. Use requires verified terms and retained notices. `approved`
+records an owner decision and `pending-owner` records a decision still due.
+`NOASSERTION` marks unresolved terms. The six proposed wheel versions
+remain held pending SV-004 artifact and notice checks.

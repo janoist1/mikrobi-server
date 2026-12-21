@@ -50,7 +50,7 @@ def validate_ledger(ledger: dict[str, Any]) -> None:
             assert isinstance(values, list) and values, field
             assert all(isinstance(value, str) and value.strip() for value in values), field
         assert entry.get("disposition") in DISPOSITIONS, "disposition"
-        assert entry["approval"] in {"approved", "pending-owner", "not-required"}, "approval"
+        assert entry["approval"] in {"policy", "approved", "pending-owner"}, "approval"
         assert isinstance(entry.get("verified"), bool), "verified"
         if entry["disposition"] in {"hold", "replace"}:
             assert entry.get("replacement", "").strip(), "replacement"
@@ -62,6 +62,10 @@ def validate_ledger(ledger: dict[str, Any]) -> None:
         elif entry.get("license_kind") != "terms":
             assert entry.get("license_kind") == "spdx", "license kind"
             canonicalize_license_expression(entry["license"])
+        if entry["approval"] == "policy":
+            assert entry["license_kind"] == "spdx", "policy license kind"
+            terms = canonicalize_license_expression(entry["license"])
+            assert dependencies.is_permissive_license(terms), "policy license"
     validate_inventory(ledger["candidate"], seen)
 
 
@@ -116,6 +120,28 @@ def test_arm64_verification_follows_sv004_runtime(name: str) -> None:
     assert not re.search(r"CPython \d+\.\d+", step)
 
 
+@pytest.mark.parametrize(
+    ("name", "version", "license", "approval"),
+    [
+        ("aiohttp", "3.14.5", "Apache-2.0 AND MIT", "policy"),
+        ("websockets", "17.4", "BSD-3-Clause", "policy"),
+        ("onnxruntime", "1.32.0", "MIT", "policy"),
+        ("numpy", "2.5.5", "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0", "policy"),
+        ("opuslib-next", "1.3.2", "BSD-3-Clause", "policy"),
+        ("azure-speech-sdk", "1.53.2", "NOASSERTION", "pending-owner"),
+    ],
+)
+def test_coordinator_wheel_candidates_await_sv004_verification(
+    name: str, version: str, license: str, approval: str
+) -> None:
+    candidates = {entry["id"]: entry for entry in dependencies.load(LEDGER)["candidate"]}
+    entry = candidates[name]
+    assert (entry["revision"], entry["license"], entry["approval"]) == (version, license, approval)
+    if not entry["verified"]:
+        assert entry["disposition"] == "hold"
+        assert "SV-004" in entry["verification_step"] and "notices" in entry["verification_step"]
+
+
 @pytest.fixture
 def candidate() -> dict[str, Any]:
     return {
@@ -127,7 +153,7 @@ def candidate() -> dict[str, Any]:
         "license_kind": "spdx",
         "permitted_use": "Synthetic test data",
         "notice_duty": "Keep the MIT notice",
-        "approval": "not-required",
+        "approval": "policy",
         "consumers": ["SV-003"],
         "evidence": ["fixture.py:1"],
         "disposition": "port",
@@ -213,6 +239,8 @@ def set_package_inputs(
         ("optional-unlisted", []),
         ("conflicting-license", [{"license": "MIT"}]),
         ("canonical-license", [{"license": "apache-2.0   or  bsd-2-clause"}]),
+        ("policy-approved", [{"approval": "policy"}]),
+        ("policy-unverified", [{"approval": "policy", "verified": False}]),
     ],
 )
 def test_package_gate_requires_verified_runtime_use(
@@ -234,30 +262,47 @@ def test_package_gate_requires_verified_runtime_use(
         [approved | patch for patch in record],
         dependencies.load("uv.lock"),
     )
-    if outcome in {"approved", "optional-approved", "canonical-license"}:
+    if outcome in {"approved", "optional-approved", "canonical-license", "policy-approved"}:
         dependencies.main()
     else:
         with pytest.raises(ValueError, match="runtime provenance for packaging"):
             dependencies.main()
 
 
-@pytest.mark.parametrize("held", [False, True])
+@pytest.mark.parametrize("held", [None, "pluggy", "colorama"])
 def test_package_gate_checks_locked_transitives(
-    monkeypatch: pytest.MonkeyPatch, held: bool
+    monkeypatch: pytest.MonkeyPatch, held: str | None
 ) -> None:
     project = dependencies.load(dependencies.PROJECT)
     project["project"]["dependencies"] = ["pytest==9.0.2"]
     policy = dependencies.load("docs/quality/dependencies.toml")
-    names = ("pytest", "colorama", "iniconfig", "packaging", "pluggy", "pygments")
-    records = [runtime_record(name, policy) for name in names]
+    records = [runtime_record("pytest", policy)]
     if held:
-        pluggy = next(record for record in records if record["distribution"] == "pluggy")
-        pluggy.update(disposition="hold", verified=False, license="NOASSERTION")
+        records.append(
+            runtime_record(held, policy)
+            | {"disposition": "hold", "verified": False, "license": "NOASSERTION"}
+        )
     set_package_inputs(monkeypatch, project, policy, records, dependencies.load("uv.lock"))
     if held:
-        with pytest.raises(ValueError, match="runtime provenance for pluggy"):
+        with pytest.raises(ValueError, match=f"runtime provenance for {held}"):
             dependencies.main()
     else:
+        dependencies.main()
+
+
+@pytest.mark.parametrize("direct", [True, False])
+def test_nonpermissive_wheel_terms_require_owner_approval(
+    monkeypatch: pytest.MonkeyPatch, direct: bool
+) -> None:
+    project = dependencies.load(dependencies.PROJECT)
+    project["project"]["dependencies"] = ["pluggy" if direct else "pytest"]
+    policy = dependencies.load("docs/quality/dependencies.toml")
+    policy["packages"]["pluggy"]["license"] = "MIT OR MPL-2.0"
+    records = [runtime_record("pluggy" if direct else "pytest", policy)]
+    if direct:
+        records[0]["approval"] = "policy"
+    set_package_inputs(monkeypatch, project, policy, records, dependencies.load("uv.lock"))
+    with pytest.raises(ValueError, match="runtime provenance for pluggy"):
         dependencies.main()
 
 
@@ -277,6 +322,7 @@ def test_package_gate_checks_activated_transitive_extras(
     pytest_wheel["dependencies"] = [edge]
     packaging_wheel["optional-dependencies"] = {"fixture": [{"name": "pluggy"}]}
     records = [runtime_record(name, policy) for name in ("packaging", "pytest")]
+    records.append(runtime_record("pluggy", policy) | {"disposition": "hold"})
     set_package_inputs(monkeypatch, project, policy, records, lock)
     if requested:
         with pytest.raises(ValueError, match="runtime provenance for pluggy"):

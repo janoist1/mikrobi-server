@@ -16,6 +16,10 @@ HEX = re.compile(r"[0-9a-f]{64}")
 ACTION_SHA = re.compile(r"[0-9a-f]{40}")
 NOTICE_PLATFORMS = {"mac": "darwin", "linux": "linux", "windows": "win32"}
 PROJECT = "pyproject.toml"
+SPDX_TOKEN = re.compile(r"[^()\s]+")
+PERMISSIVE_LICENSES = frozenset(
+    "MIT BSD-2-Clause BSD-3-Clause 0BSD Apache-2.0 ISC Zlib CC0-1.0 PSF-2.0".split()
+)
 
 
 def load(path: str) -> dict[str, Any]:
@@ -86,19 +90,22 @@ def validate_terms(name: str, entry: dict[str, Any]) -> None:
         raise ValueError(f"{name}: unapproved license expression") from None
     if expression and license_terms not in {expression, f"{expression} AND PSF-2.0"}:
         raise ValueError(f"{name}: declared license disagrees with wheel SPDX terms")
-    approved = set(
-        "Apache-2.0 BSD-2-Clause BSD-3-Clause MIT MPL-2.0 PSF-2.0 LLVM-exception OR AND WITH".split()
-    )
-    if set(re.findall(r"[^()\s]+", license_terms)) - approved or not entry["notices"]:
+    approved = PERMISSIVE_LICENSES | {"MPL-2.0", "LLVM-exception", "OR", "AND", "WITH"}
+    if set(SPDX_TOKEN.findall(license_terms)) - approved or not entry["notices"]:
         raise ValueError(f"{name}: unapproved license expression or missing notice declarations")
     for notice in entry["notices"]:
         notice_selector(name, notice)
 
 
-def locked_runtime_versions(
+def is_permissive_license(expression: str) -> bool:
+    """Check that a canonical SPDX expression uses only the permissive set."""
+    return set(SPDX_TOKEN.findall(expression)) <= PERMISSIVE_LICENSES | {"AND", "OR"}
+
+
+def locked_runtime_graph(
     project: dict[str, Any], locked: list[dict[str, Any]]
-) -> dict[str, str]:
-    """Find locked runtime wheels across platforms, including extras activated by requirements."""
+) -> tuple[set[str], dict[str, str]]:
+    """Return the runtime roots and all locked wheel versions they reach across platforms."""
     from packaging.requirements import Requirement
     from packaging.utils import canonicalize_name
 
@@ -106,9 +113,11 @@ def locked_runtime_versions(
         *project.get("dependencies", []),
         *(item for extra in project.get("optional-dependencies", {}).values() for item in extra),
     ]
+    roots: set[str] = set()
     pending: list[tuple[str, str]] = []
     for requirement in map(Requirement, requirements):
         root_name = canonicalize_name(requirement.name)
+        roots.add(root_name)
         pending.append((root_name, ""))
         pending.extend(
             (root_name, canonicalize_name(extra)) for extra in sorted(requirement.extras)
@@ -133,7 +142,7 @@ def locked_runtime_versions(
         for edge in edges:
             pending.append((edge["name"], ""))
             pending.extend((edge["name"], requested) for requested in edge.get("extra", []))
-    return versions
+    return roots, versions
 
 
 def validate_runtime_provenance(
@@ -142,7 +151,7 @@ def validate_runtime_provenance(
     packages: dict[str, Any],
     locked: list[dict[str, Any]],
 ) -> None:
-    """Require verified use and matching SPDX terms for every reachable locked wheel."""
+    """Require verified use at runtime roots and allow permissive wheel approvals for transitives."""
     from packaging.licenses import InvalidLicenseExpression, canonicalize_license_expression
     from packaging.utils import canonicalize_name
 
@@ -155,28 +164,41 @@ def validate_runtime_provenance(
             raise ValueError(f"runtime provenance for {distribution}: duplicate distribution")
         by_name[distribution] = candidate
 
-    for name, version in locked_runtime_versions(project, locked).items():
-        candidate = by_name.get(name, {})
+    roots, versions = locked_runtime_graph(project, locked)
+    for name, version in versions.items():
         package = packages.get(name)
-        if (
-            candidate.get("disposition") != "use"
-            or candidate.get("verified") is not True
-            or candidate.get("approval") != "approved"
-            or candidate.get("license", "").strip() in {"", "NOASSERTION"}
-            or not package
-            or candidate.get("revision") != version
-            or package["version"] != version
-        ):
+        if not package or package["version"] != version:
             raise ValueError(
-                f"runtime provenance for {name}: expected verified use at locked version"
+                f"runtime provenance for {name}: missing wheel approval at locked version"
             )
         try:
-            declared = canonicalize_license_expression(candidate["license"])
             approved = canonicalize_license_expression(package["license"])
+            permissive = is_permissive_license(approved)
+            record = by_name.get(name)
+            if record is None and name not in roots and permissive:
+                continue
+            validate_runtime_use(name, version, record, approved, permissive)
         except InvalidLicenseExpression:
             raise ValueError(f"runtime provenance for {name}: invalid license expression") from None
-        if declared != approved:
-            raise ValueError(f"runtime provenance for {name}: license differs from wheel approval")
+
+
+def validate_runtime_use(
+    name: str, version: str, candidate: dict[str, Any] | None, approved: str, permissive: bool
+) -> None:
+    from packaging.licenses import canonicalize_license_expression
+
+    if (
+        candidate is None
+        or candidate.get("disposition") != "use"
+        or candidate.get("verified") is not True
+        or candidate.get("revision") != version
+        or candidate.get("approval") not in {"approved", "policy"}
+    ):
+        raise ValueError(f"runtime provenance for {name}: expected verified use at locked version")
+    if canonicalize_license_expression(candidate.get("license", "")) != approved:
+        raise ValueError(f"runtime provenance for {name}: license differs from wheel approval")
+    if candidate["approval"] == "policy" and not permissive:
+        raise ValueError(f"runtime provenance for {name}: license needs owner approval")
 
 
 def notice_selector(name: str, notice: str) -> tuple[str | None, str]:

@@ -15,7 +15,7 @@ disposition = "port"
 consumers = ["SV-013", "SV-053"]
 evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/asr/turn_end.py:68"]
 verified = true
-approval = "not-required"
+approval = "policy"
 
 [[candidate]]
 id = "asr-phrase-rules"
@@ -30,7 +30,7 @@ disposition = "port"
 consumers = ["SV-012", "SV-060"]
 evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/asr/phrases.py:30"]
 verified = true
-approval = "not-required"
+approval = "policy"
 
 [[candidate]]
 id = "phrase-learning"
@@ -45,7 +45,7 @@ disposition = "port"
 consumers = ["SV-060"]
 evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/core/utils/phrase_learning.py:38"]
 verified = true
-approval = "not-required"
+approval = "policy"
 
 [[candidate]]
 id = "tts-segmentation"
@@ -60,7 +60,7 @@ disposition = "port"
 consumers = ["SV-015", "SV-053"]
 evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/tts/base.py:33"]
 verified = true
-approval = "not-required"
+approval = "policy"
 
 [[candidate]]
 id = "tts-robot-effects"
@@ -75,7 +75,7 @@ disposition = "port"
 consumers = ["SV-015"]
 evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/tts/robot_fx.py:12"]
 verified = true
-approval = "not-required"
+approval = "policy"
 
 [[candidate]]
 id = "tts-ssml"
@@ -90,7 +90,7 @@ disposition = "port"
 consumers = ["SV-015", "SV-054"]
 evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/tts/azure.py:64"]
 verified = true
-approval = "not-required"
+approval = "policy"
 
 [[candidate]]
 id = "story-policy"
@@ -105,7 +105,7 @@ disposition = "port"
 consumers = ["SV-031"]
 evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/core/utils/story_mode.py:49"]
 verified = true
-approval = "not-required"
+approval = "policy"
 
 [[candidate]]
 id = "dialogue-exit-rules"
@@ -120,7 +120,7 @@ disposition = "port"
 consumers = ["SV-017"]
 evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/core/utils/exit_phrases.py:7"]
 verified = true
-approval = "not-required"
+approval = "policy"
 
 [[candidate]]
 id = "home-control-formatting"
@@ -135,7 +135,7 @@ disposition = "port"
 consumers = ["SV-032"]
 evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/plugins_func/functions/home_control_core.py:44"]
 verified = true
-approval = "not-required"
+approval = "policy"
 
 [[candidate]]
 id = "departures-formatting"
@@ -150,7 +150,7 @@ disposition = "port"
 consumers = ["SV-035"]
 evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/plugins_func/functions/departures_core.py:24"]
 verified = true
-approval = "not-required"
+approval = "policy"
 
 [[candidate]]
 id = "speaker-decisions"
@@ -169,7 +169,7 @@ evidence = [
     "server/xiaozhi-esp32-server/main/xiaozhi-server/core/voiceid/tracker.py:9",
 ]
 verified = true
-approval = "not-required"
+approval = "policy"
 
 [[candidate]]
 id = "speaker-enrollment-decisions"
@@ -188,7 +188,7 @@ evidence = [
     "server/xiaozhi-esp32-server/main/xiaozhi-server/core/voiceid/cluster.py:15",
 ]
 verified = true
-approval = "not-required"
+approval = "policy"
 
 [[candidate]]
 id = "legacy-runtime"
@@ -212,7 +212,7 @@ evidence = [
     "server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/vad/silero.py:8",
 ]
 verified = true
-approval = "not-required"
+approval = "policy"
 
 [[candidate]]
 id = "legacy-timing"
@@ -227,7 +227,7 @@ disposition = "rewrite"
 consumers = ["SV-001", "SV-006", "SV-058"]
 evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/core/utils/turn_timing.py:20"]
 verified = true
-approval = "not-required"
+approval = "policy"
 
 [[candidate]]
 id = "legacy-asr-adapter"
@@ -242,7 +242,7 @@ disposition = "rewrite"
 consumers = ["SV-012", "SV-054"]
 evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/asr/azure_stream.py:61"]
 verified = true
-approval = "not-required"
+approval = "policy"
 
 [[candidate]]
 id = "legacy-gateway-adapter"
@@ -262,7 +262,7 @@ evidence = [
     "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_prompt_cache_split.py:1",
 ]
 verified = true
-approval = "not-required"
+approval = "policy"
 
 [[candidate]]
 id = "legacy-storage"
@@ -283,7 +283,7 @@ evidence = [
     "server/xiaozhi-esp32-server/main/xiaozhi-server/core/voiceid/archive.py:18",
 ]
 verified = true
-approval = "not-required"
+approval = "policy"
 
 [[candidate]]
 id = "legacy-admin-service"
@@ -303,7 +303,7 @@ evidence = [
     "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_admin_api.py:18",
 ]
 verified = true
-approval = "not-required"
+approval = "policy"
 
 [[candidate]]
 id = "endpoint-tests"
@@ -318,7 +318,7 @@ disposition = "port"
 consumers = ["SV-013", "SV-053"]
 evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_asr_turn_end.py:12"]
 verified = true
-approval = "not-required"
+approval = "policy"
 
 [[candidate]]
 id = "asr-stream-tests"
@@ -333,7 +333,7 @@ disposition = "port"
 consumers = ["SV-012", "SV-054"]
 evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_azure_stream_turns.py:18"]
 verified = true
-approval = "not-required"
+approval = "policy"
 
 [[candidate]]
 id = "phrase-learning-tests"
@@ -348,7 +348,7 @@ disposition = "port"
 consumers = ["SV-060"]
 evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_phrase_learning.py:24"]
 verified = true
-approval = "not-required"
+approval = "policy"
 
 [[candidate]]
 id = "tts-tests"
@@ -368,7 +368,7 @@ evidence = [
     "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_tts_azure_abort.py:15",
 ]
 verified = true
-approval = "not-required"
+approval = "policy"
 
 [[candidate]]
 id = "story-tests"
@@ -383,7 +383,7 @@ disposition = "port"
 consumers = ["SV-031"]
 evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_story_mode.py:14"]
 verified = true
-approval = "not-required"
+approval = "policy"
 
 [[candidate]]
 id = "turn-timing-tests"
@@ -398,7 +398,7 @@ disposition = "port"
 consumers = ["SV-001", "SV-058", "SV-046"]
 evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_turn_timing.py:17"]
 verified = true
-approval = "not-required"
+approval = "policy"
 
 [[candidate]]
 id = "home-control-tests"
@@ -413,7 +413,7 @@ disposition = "port"
 consumers = ["SV-032"]
 evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_home_control.py:34"]
 verified = true
-approval = "not-required"
+approval = "policy"
 
 [[candidate]]
 id = "departures-tests"
@@ -428,7 +428,7 @@ disposition = "port"
 consumers = ["SV-035"]
 evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_departures.py:23"]
 verified = true
-approval = "not-required"
+approval = "policy"
 
 [[candidate]]
 id = "speaker-tests"
@@ -447,7 +447,7 @@ evidence = [
     "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_voiceid_review.py:26",
 ]
 verified = true
-approval = "not-required"
+approval = "policy"
 
 [[candidate]]
 id = "redaction-tests"
@@ -462,7 +462,7 @@ disposition = "port"
 consumers = ["SV-005", "SV-058"]
 evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_log_redact.py:11"]
 verified = true
-approval = "not-required"
+approval = "policy"
 
 [[candidate]]
 id = "demo-admission"
@@ -532,8 +532,8 @@ verification_step = "Confirm rights for branch-specific contributions and embedd
 
 [[candidate]]
 id = "azure-speech-sdk"
-source = "PyPI azure-cognitiveservices-speech via the legacy streaming ASR import"
-revision = "v1 wheel version unselected"
+source = "PyPI azure-cognitiveservices-speech via the legacy streaming ASR import; coordinator metadata reports proprietary Microsoft terms and no SPDX identifier"
+revision = "1.53.2"
 owner = "Microsoft (publisher); component rights to verify"
 license = "NOASSERTION"
 license_kind = "unresolved"
@@ -541,65 +541,65 @@ permitted_use = "Offline reference and synthetic doubles while held."
 notice_duty = "No distribution under this record. Record all applicable notices before approval."
 disposition = "hold"
 consumers = ["SV-004", "SV-012", "SV-047"]
-evidence = ["server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/asr/azure_stream.py:37", "docs/ARCHITECTURE.md:20"]
+evidence = ["server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/asr/azure_stream.py:37", "docs/ARCHITECTURE.md:20", "docs/evidence/SV-003.md:7"]
 verified = false
 approval = "pending-owner"
 replacement = "Use the deterministic recognizer double until a permitted SDK or owner-approved service adapter is selected."
-verification_step = "Pin the Linux ARM64 SDK wheel for the interpreter and ABI selected by SV-004. Audit SDK terms, bundled libraries and notices."
+verification_step = "Qualify the Linux ARM64 SDK wheel for the interpreter and ABI selected by SV-004. Inspect the exact Microsoft SDK terms, redistribution rights, bundled libraries and notices for owner approval."
 distribution = "azure-cognitiveservices-speech"
 
 [[candidate]]
 id = "aiohttp"
-source = "PyPI aiohttp named in the legacy requirements"
-revision = "legacy 3.14.5; v1 wheel version unselected"
+source = "PyPI aiohttp; legacy pin also 3.14.5"
+revision = "3.14.5"
 owner = "aiohttp project; wheel copyright unverified"
-license = "NOASSERTION"
-license_kind = "unresolved"
+license = "Apache-2.0 AND MIT"
+license_kind = "spdx"
 permitted_use = "Offline reference and synthetic doubles while held."
 notice_duty = "No distribution under this record. Record all applicable notices before approval."
 disposition = "hold"
 consumers = ["SV-004", "SV-015", "SV-026", "SV-051"]
-evidence = ["server/xiaozhi-esp32-server/main/xiaozhi-server/requirements.txt:20"]
+evidence = ["server/xiaozhi-esp32-server/main/xiaozhi-server/requirements.txt:20", "docs/evidence/SV-003.md:7"]
 verified = false
-approval = "pending-owner"
+approval = "policy"
 replacement = "Use injected HTTP doubles and review an allowed HTTP stack before packaging."
-verification_step = "Pin Linux ARM64 artifacts for the interpreter and ABI selected by SV-004. Review the exact wheel and HTTP transitives."
+verification_step = "Qualify the Linux ARM64 wheel for the interpreter and ABI selected by SV-004. Inspect Apache and MIT notices in the exact wheel and review HTTP transitives."
 distribution = "aiohttp"
 
 [[candidate]]
 id = "websockets"
-source = "PyPI websockets named in the legacy requirements"
-revision = "legacy 14.2; v1 wheel version unselected"
+source = "PyPI websockets; legacy pin 14.2"
+revision = "17.4"
 owner = "websockets project; wheel copyright unverified"
-license = "NOASSERTION"
-license_kind = "unresolved"
+license = "BSD-3-Clause"
+license_kind = "spdx"
 permitted_use = "Offline reference and synthetic doubles while held."
 notice_duty = "No distribution under this record. Record all applicable notices before approval."
 disposition = "hold"
 consumers = ["SV-004", "SV-019", "SV-041", "SV-051", "SV-058"]
-evidence = ["server/xiaozhi-esp32-server/main/xiaozhi-server/requirements.txt:7"]
+evidence = ["server/xiaozhi-esp32-server/main/xiaozhi-server/requirements.txt:7", "docs/evidence/SV-003.md:7"]
 verified = false
-approval = "pending-owner"
+approval = "policy"
 replacement = "Use synthetic transport doubles pending selection of an approved asyncio WebSocket implementation."
-verification_step = "Pin Linux ARM64 artifacts for the interpreter and ABI selected by SV-004. Confirm the v1 WebSocket implementation and wheel notices."
+verification_step = "Qualify the Linux ARM64 wheel for the interpreter and ABI selected by SV-004. Confirm the v1 WebSocket implementation and inspect the shipped BSD notices."
 distribution = "websockets"
 
 [[candidate]]
 id = "opuslib-next"
-source = "PyPI opuslib-next named in the legacy requirements"
-revision = "legacy 1.3.1; v1 wheel version unselected"
+source = "PyPI opuslib-next, a pure-Python ctypes wrapper that requires system libopus; legacy pin 1.3.1"
+revision = "1.3.2"
 owner = "opuslib-next project; wrapper copyright unverified"
-license = "NOASSERTION"
-license_kind = "unresolved"
+license = "BSD-3-Clause"
+license_kind = "spdx"
 permitted_use = "Offline reference and synthetic doubles while held."
 notice_duty = "No distribution under this record. Record all applicable notices before approval."
 disposition = "hold"
 consumers = ["SV-004", "SV-011", "SV-016", "SV-020"]
-evidence = ["server/xiaozhi-esp32-server/main/xiaozhi-server/requirements.txt:11"]
+evidence = ["server/xiaozhi-esp32-server/main/xiaozhi-server/requirements.txt:11", "docs/evidence/SV-003.md:7"]
 verified = false
-approval = "pending-owner"
+approval = "policy"
 replacement = "Use fake codec interfaces until a verified wrapper or an original thin binding is selected."
-verification_step = "Pin Linux ARM64 artifacts for the interpreter and ABI selected by SV-004. Audit the wrapper license and test linking to the selected libopus."
+verification_step = "Inspect the pure-Python wheel's BSD notices. For the interpreter and ABI selected by SV-004, test ctypes loading of the separately qualified Linux ARM64 system libopus."
 distribution = "opuslib-next"
 
 [[candidate]]
@@ -621,11 +621,11 @@ verification_step = "Pin the Linux ARM64 native build and review its accompanyin
 
 [[candidate]]
 id = "onnxruntime"
-source = "PyPI onnxruntime; the local native library is a separate host reference"
-revision = "v1 wheel version unselected; native host reference 1.29.0"
+source = "PyPI onnxruntime; separate native host reference 1.29.0"
+revision = "1.32.0"
 owner = "Microsoft Corporation (native LICENSE); wheel contents to verify"
-license = "NOASSERTION"
-license_kind = "unresolved"
+license = "MIT"
+license_kind = "spdx"
 permitted_use = "Offline reference and synthetic doubles while held."
 notice_duty = "No distribution under this record. Record all applicable notices before approval."
 disposition = "hold"
@@ -634,20 +634,21 @@ evidence = [
     "server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/vad/silero.py:8",
     "/opt/homebrew/opt/onnxruntime/.brew/onnxruntime.rb:4-6",
     "/opt/homebrew/opt/onnxruntime/LICENSE:1-3",
+    "docs/evidence/SV-003.md:7",
 ]
 verified = false
-approval = "pending-owner"
+approval = "policy"
 replacement = "Use a deterministic VAD or embedding double until a permitted runtime is qualified."
-verification_step = "Audit the chosen wheel and its bundled third-party notices. The local native MIT license covers the host reference."
+verification_step = "Qualify the Linux ARM64 wheel for the interpreter and ABI selected by SV-004. Inspect the wheel's MIT text and bundled third-party notices."
 distribution = "onnxruntime"
 
 [[candidate]]
 id = "numpy"
-source = "PyPI numpy; local Homebrew metadata provides a host-only reference"
-revision = "legacy 1.26.4; host reference 2.2.4; v1 wheel version unselected"
+source = "PyPI numpy; legacy pin 1.26.4 and separate Homebrew host reference 2.2.4"
+revision = "2.5.5"
 owner = "NumPy Developers (host notice); wheel subcomponents to verify"
-license = "NOASSERTION"
-license_kind = "unresolved"
+license = "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0"
+license_kind = "spdx"
 permitted_use = "Offline reference and synthetic doubles while held."
 notice_duty = "No distribution under this record. Record all applicable notices before approval."
 disposition = "hold"
@@ -656,11 +657,12 @@ evidence = [
     "server/xiaozhi-esp32-server/main/xiaozhi-server/requirements.txt:5",
     "/opt/homebrew/opt/numpy@1.26/lib/python3.12/site-packages/numpy-2.2.4.dist-info/METADATA:2-3",
     "/opt/homebrew/opt/numpy@1.26/lib/python3.12/site-packages/numpy-2.2.4.dist-info/LICENSE.txt:1-22",
+    "docs/evidence/SV-003.md:7",
 ]
 verified = false
-approval = "pending-owner"
+approval = "policy"
 replacement = "Use buffers and pure Python in synthetic tests while the wheel is reviewed."
-verification_step = "Identify the exact wheel and verify NumPy and bundled math-library notices; the local core notice uses BSD-3-Clause terms."
+verification_step = "Qualify the Linux ARM64 wheel for the interpreter and ABI selected by SV-004. Inspect each declared license and the notices for bundled math libraries."
 distribution = "numpy"
 
 [[candidate]]
