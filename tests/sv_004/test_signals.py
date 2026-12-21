@@ -9,7 +9,8 @@ from contextlib import asynccontextmanager
 import pytest
 
 from mikrobi.runtime.config import RuntimeConfig
-from mikrobi.runtime.service import EXIT_CLEAN, EXIT_CUT_SHORT, AdmissionClosed, Service
+from mikrobi.runtime.lifecycle import AdmissionClosed
+from mikrobi.runtime.service import EXIT_CLEAN, EXIT_CUT_SHORT, Service
 from mikrobi.runtime.signals import StopRelay
 
 from .conftest import Events, RunVirtual, VirtualLoop
@@ -55,6 +56,23 @@ def test_signals_before_the_loop_are_delivered_once_connected(
     os.kill(os.getpid(), signal.SIGTERM)  # The loop is closed now.
     assert len(delivered) == 3
     assert armed == [7]
+
+
+def test_receipt_is_the_time_before_the_timer_is_armed(virtual: RunVirtual) -> None:
+    clock = [10.0]
+
+    def arm_slowly(_seconds: float) -> None:
+        clock[0] += 0.07
+
+    relay = StopRelay(arm_slowly, 7, lambda: clock[0])
+    relay.receive(signal.SIGTERM, None)
+    delivered: list[float] = []
+
+    async def scenario() -> None:
+        relay.connect(delivered.append)
+
+    virtual(scenario())
+    assert delivered == [10.0]
 
 
 def test_pending_signal_closes_admission_before_the_loop_sees_it(

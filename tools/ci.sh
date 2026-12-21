@@ -52,7 +52,7 @@ gate 'Dependency versions and notices' python3.12 -I tools/gates/dependencies.py
 gate 'Locked wheel environment' uv sync --locked --no-build --no-install-project --inexact
 gate 'Editable package build' uv sync --locked --offline --no-build-isolation
 py=.venv/bin/python
-gate 'Installed wheel notices and workflow actions' "$py" -I tools/gates/dependencies.py --installed
+gate 'Installed wheel notices and workflow actions' "$py" -m tools.gates.dependencies --installed
 
 gate 'Source inventory, import boundaries and coverage exclusions' "$py" -m tools.gates.source
 gate 'Ruff inventory checks' "$py" -m tools.gates.python_checks lint

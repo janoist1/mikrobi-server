@@ -226,6 +226,9 @@ def set_package_inputs(
         "uv.lock": lock,
     }
     monkeypatch.setattr(dependencies, "load", inputs.__getitem__)
+    monkeypatch.setattr(
+        "addon.build.context.tracked", lambda _root: ["docs/provenance/notices/utf8_range.txt"]
+    )
     monkeypatch.setattr(sys, "argv", ["dependencies.py", "--installed"])
 
 

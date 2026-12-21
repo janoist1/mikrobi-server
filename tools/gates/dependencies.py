@@ -98,12 +98,14 @@ def validate_terms(name: str, entry: dict[str, Any]) -> None:
         notice_selector(name, notice)
 
 
-def validate_bundled(packages: dict[str, Any], root: Path = ROOT) -> None:
+def validate_bundled(packages: dict[str, Any], shipped: set[str], root: Path = ROOT) -> None:
     """Check notices kept in this repository for bundled code whose wheel ships none.
 
-    The image takes the whole notice directory, so every file in it needs a record.
+    `shipped` names the notices in the image context. They must be exactly the recorded ones.
     """
     from packaging.licenses import InvalidLicenseExpression, canonicalize_license_expression
+
+    from tools.gates.inventory import regular_file
 
     recorded = set()
     for name, entry in packages.items():
@@ -120,15 +122,12 @@ def validate_bundled(packages: dict[str, Any], root: Path = ROOT) -> None:
             notice = Path(record["notice"])
             if notice.parent != NOTICE_DIRECTORY or notice.suffix != ".txt":
                 raise ValueError(f"{label} needs a .txt notice in {NOTICE_DIRECTORY}")
-            file = root / notice
-            if file.is_symlink() or not file.is_file():
-                raise ValueError(f"{label} has no notice file")
-            data = file.read_bytes()
+            data = regular_file(root, notice).read_bytes()
             if not data.strip() or digest(data) != record["sha256"]:
                 raise ValueError(f"{label} has an empty or changed notice")
-            recorded.add(file)
-    if recorded != set((root / NOTICE_DIRECTORY).iterdir()):
-        raise ValueError(f"{NOTICE_DIRECTORY} holds files without a bundled record")
+            recorded.add(notice.as_posix())
+    if recorded != shipped:
+        raise ValueError(f"tracked and recorded notices differ: {sorted(recorded ^ shipped)}")
 
 
 def is_permissive_license(expression: str) -> bool:
@@ -355,6 +354,8 @@ def main() -> None:
     args = parser.parse_args()
     policy = load("docs/quality/dependencies.toml")
     if args.installed:
+        from addon.build.context import tracked
+
         project = load(PROJECT)["project"]
         validate_runtime_provenance(
             project,
@@ -364,7 +365,9 @@ def main() -> None:
         )
         for name, entry in policy["packages"].items():
             validate_terms(name, entry)
-        validate_bundled(policy["packages"])
+        prefix = f"{NOTICE_DIRECTORY}/"
+        shipped = {name for name in tracked(ROOT) if name.startswith(prefix)}
+        validate_bundled(policy["packages"], shipped)
         # Server is editable. Its own metadata is checked by the separate build gate.
         validate_installation(policy, list(distributions()), project["name"], sys.platform)
         workflow_dir = ROOT / ".github/workflows"

@@ -36,7 +36,9 @@ PROCESS_GRANTS = """
 """.split()
 PROCESS_GRANTS.extend(f"asyncio.{name}" for name in LOOP_PROCESS)
 # Raw descriptors, and whole modules whose process-wide hooks one file replaces.
-PROCESS_STATE_GRANTS = "logging os.O_WRONLY os.open os.write sys threading".split()
+PROCESS_STATE_GRANTS = """
+    logging os.O_WRONLY os.dup os.dup2 os.open os.write sys threading
+""".split()
 ADAPTER_STDLIB = (
     NETWORK_GRANTS
     + PROCESS_GRANTS
@@ -88,23 +90,31 @@ def granted_names(tree: ast.AST, allowed: list[str]) -> set[str]:
 
 
 def check_import_forms(
-    path: Path, tree: ast.AST, package: str, allowed: list[str], capabilities: dict[str, set[str]]
+    path: Path, tree: ast.AST, package: str, capabilities: dict[str, set[str]]
 ) -> None:
-    """Reject forms that give a file more than the module or member it names."""
+    """Reject forms that give a file more than the module or member it names.
+
+    A module with a grant is imported by member, because its module object exposes the grant.
+    """
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                if "." in alias.name and not alias.asname and alias.name not in allowed:
+                if alias.name.removesuffix(".__init__") in capabilities:
+                    raise ValueError(f"{path}:{node.lineno}: forbidden import of {alias.name}")
+                if "." in alias.name and not alias.asname:
                     raise ValueError(
                         f"{path}:{node.lineno}: forbidden import {alias.name} binds the whole "
                         f"package {alias.name.split('.')[0]}"
                     )
         elif isinstance(node, ast.ImportFrom):
             source = resolve_name("." * node.level + (node.module or ""), package)
-            taken = capabilities.get(source, set()) & {alias.name for alias in node.names}
-            if taken:
+            source = source.removesuffix(".__init__")
+            names = {alias.name for alias in node.names}
+            if names & capabilities.get(source, set()) or any(
+                f"{source}.{name}".removesuffix(".__init__") in capabilities for name in names
+            ):
                 raise ValueError(
-                    f"{path}:{node.lineno}: forbidden import of a capability granted to {source}"
+                    f"{path}:{node.lineno}: forbidden import of a capability granted in {source}"
                 )
 
 
@@ -144,7 +154,9 @@ def check_edges(
     known = {prefix for name in modules.values() for prefix in module_prefixes(name)}
     graph: dict[str, set[str]] = {prefix: set() for prefix in rules}
     capabilities = {
-        modules[file]: granted_names(ast.parse((root / file).read_bytes()), entries)
+        modules[file].removesuffix(".__init__"): granted_names(
+            ast.parse((root / file).read_bytes()), entries
+        )
         for file, entries in grants.items()
     }
     for path in paths:
@@ -181,7 +193,7 @@ def check_edges(
             )
             if not ordinary and target not in allowed:
                 raise ValueError(f"{path}:{line}: forbidden import {target} from {owner}")
-        check_import_forms(path, tree, name.rpartition(".")[0], allowed, capabilities)
+        check_import_forms(path, tree, name.rpartition(".")[0], capabilities)
     try:
         tuple(TopologicalSorter(graph).static_order())
     except CycleError as error:

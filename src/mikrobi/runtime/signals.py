@@ -35,12 +35,13 @@ class StopRelay:
             signal(signum, self.receive)
 
     def receive(self, _signum: int, _frame: object) -> None:
+        received = self._clock()  # First, because arming the timer takes time.
         # Armed here and not on the loop, which may be blocked. Python runs this handler only
         # between bytecodes. A native call that never returns needs the container's SIGKILL.
         if not self._armed:
             self._armed = True
             self._arm_hard_exit(self.hard_exit_seconds)
-        self._received.append(self._clock())
+        self._received.append(received)
         if self._loop is not None and not self._loop.is_closed():
             self._loop.call_soon_threadsafe(self._flush)
 

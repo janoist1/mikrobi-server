@@ -144,11 +144,11 @@ Freeze v1 voice envelope, negotiation, binary streams, capture finalization, abo
 
 **Own** `addon/build/`, `pyproject.toml`, `src/mikrobi/runtime/`, `uv.lock`
 
-**Status** Implemented in W0. Acceptance is pending owner decisions on the Azure SDK terms, the libgfortran exception and Eigen under MPL-2.0. [Evidence](evidence/SV-004.md)
+**Status** Implemented in W0. Acceptance is pending the first hosted image smoke and owner decisions on the libgfortran exception and Eigen under MPL-2.0. [Evidence](evidence/SV-004.md)
 
 Build a clean Python package, locked environment and base ARM64 image. Provide synthetic config, health and graceful shutdown. SV-051 owns the Supervisor manifest and ingress transport, and SV-050 owns routing.
 
-- **Accept** Cold process starts with no fork import. Pinned native Opus, speech SDK and ONNX imports pass on ARM64. Base image defaults to no public listeners.
+- **Accept** Cold process starts with no fork import. Pinned native Opus and ONNX imports pass on ARM64. Base image defaults to no public listeners.
 - **Verify** Build from a clean context, smoke-test startup and shutdown, inspect manifest and port allowlist.
 - **Source** `H/ha-addons/ai_robot_server/Dockerfile`, `S/app.py`
 
@@ -292,7 +292,7 @@ Decode mono Opus, reblock to 512-sample Silero windows, carry recurrent state pe
 
 Start one recognizer per turn with bounded PCM, callbacks, partial freshness, per-scope phrases and eligible empty-result retry.
 
-- **Accept** An eligible empty stream retries once. Late final is fenced, recognizer closes on error and no phrase set crosses scopes.
+- **Accept** An eligible empty stream retries once. Late final is fenced, recognizer closes on error and no phrase set crosses scopes. After the owner approves the speech SDK (`azure-speech-sdk` in the provenance ledger), its pinned ARM64 import smoke passes. Until then the recognizer double is the only adapter.
 - **Verify** Use deterministic callback ordering, reconnect and stalled SDK tests plus an approved provider smoke in PR-023.
 - **Source** `S/core/providers/asr/azure_stream.py`, `S/core/providers/asr/phrases.py`, `S/tests/test_azure_stream_turns.py`
 

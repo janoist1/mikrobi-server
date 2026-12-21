@@ -18,7 +18,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-python3.12 -I addon/build/context.py | DOCKER_BUILDKIT=1 docker build --platform "$platform" \
+python3.12 -E -s -m addon.build.context | DOCKER_BUILDKIT=1 docker build --platform "$platform" \
     --file addon/build/Dockerfile --iidfile "$scratch/image" --tag mikrobi-w0-runtime:local -
 image=$(<"$scratch/image")
 
@@ -34,6 +34,7 @@ printf 'Image size: %s bytes\n' "$(docker image inspect "$image" --format '{{.Si
 
 docker run --rm "${sandbox[@]}" \
     --mount "type=bind,src=$PWD/addon/build/smoke.py,dst=/smoke.py,readonly" \
+    --mount "type=bind,src=$PWD/docs/quality/dependencies.toml,dst=/dependencies.toml,readonly" \
     "$image" python -I /smoke.py
 
 # The default command as PID 1, where signals without a handler are ignored.
@@ -47,7 +48,7 @@ for _ in {1..50}; do
     fi
     sleep 0.2
 done
-docker stop --time 10 "$container" >/dev/null
+docker stop -t 10 "$container" >/dev/null
 status=$(docker inspect "$container" --format '{{.State.ExitCode}}')
 if [[ "$ready" != yes || "$status" != 0 ]]; then
     printf 'FAIL docker stop: ready=%s exit %s\n' "$ready" "$status" >&2

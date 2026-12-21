@@ -1,40 +1,60 @@
-"""Allowlisted process output: one JSON object per line on stdout."""
+"""Allowlisted process output: one JSON object per line, on the stdout the process began with."""
 
 import logging
 import sys
 import threading
 from json import dumps
-from os import write
+from os import O_WRONLY, dup, dup2, write
+from os import open as open_descriptor
 
-STDOUT = 1
+from mikrobi.runtime.config import ConfigError
+from mikrobi.runtime.lifecycle import AdmissionClosed, InvalidTransition
+
+STDOUT, STDERR = 1, 2
 # Loggers can be named at run time, so an unknown name is reported as "other".
 KNOWN_LOGGERS = frozenset(
-    "asyncio aiohttp.access aiohttp.client aiohttp.internal aiohttp.server aiohttp.web py.warnings".split()
+    "asyncio aiohttp.access aiohttp.client aiohttp.internal aiohttp.server aiohttp.web".split()
 )
+# Exception classes can be created, named and renamed at run time. Only these classes are named.
+ERROR_NAMES: dict[type[BaseException], str] = {
+    error: error.__name__
+    for error in (
+        *(AdmissionClosed, ConfigError, InvalidTransition),
+        *(ArithmeticError, AssertionError, AttributeError, BrokenPipeError, ConnectionError),
+        *(ConnectionRefusedError, ConnectionResetError, EOFError, ExceptionGroup, ImportError),
+        *(FileNotFoundError, IndexError, KeyboardInterrupt, KeyError, LookupError, MemoryError),
+        *(NotImplementedError, OSError, PermissionError, RecursionError, RuntimeError),
+        *(SystemError, SystemExit, TimeoutError, TypeError, UnicodeError, ValueError),
+    )
+}
+
+_output = STDOUT
+
+
+def contain_output() -> None:
+    """Keep stdout for report() alone and discard everything else that is printed.
+
+    Native libraries, handlers of other loggers and the interpreter while it shuts down write
+    to descriptors 1 and 2, where no Python hook sees their text. Native abort messages are lost.
+    """
+    global _output
+    if _output == STDOUT:
+        _output = dup(STDOUT)
+    null = open_descriptor("/dev/null", O_WRONLY)
+    dup2(null, STDOUT)
+    dup2(null, STDERR)
 
 
 def report(event: str, **fields: str | int) -> None:
-    """Pass only state names, counts and type names. Exception text can quote payloads.
-
-    Unbuffered, because Python flushes a buffered stream again at exit and turns a closed
-    log pipe into exit status 120.
-    """
+    """Pass only state names, counts and type names. Exception text can quote payloads."""
     try:
-        write(STDOUT, (dumps({"event": event, **fields}) + "\n").encode())
+        write(_output, (dumps({"event": event, **fields}) + "\n").encode())
     except OSError:
         return  # A closed log pipe must not change how the process shuts down.
 
 
 def error_name(error: type[BaseException]) -> str:
-    """The name of a built-in exception or of one that a mikrobi module defines, else "other".
-
-    An exception class can be created and named at run time. Such a class is not the one that
-    its module holds under that name.
-    """
-    module = error.__module__
-    fixed = module == "builtins" or module.startswith("mikrobi.")
-    holder = sys.modules.get(module) if fixed else None
-    return error.__name__ if getattr(holder, error.__name__, None) is error else "other"
+    return ERROR_NAMES.get(error, "other")
 
 
 class LibraryLogs(logging.Handler):
@@ -54,11 +74,9 @@ def report_uncaught(details: "sys.UnraisableHookArgs | threading.ExceptHookArgs"
     report("uncaught", error=error_name(details.exc_type))
 
 
-def redact_library_output() -> None:
-    """Replace every place where Python itself would print a message or a traceback."""
-    handler = LibraryLogs()
-    logging.basicConfig(handlers=[handler], force=True)
-    logging.lastResort = handler  # For a logger that neither propagates nor has a handler.
-    logging.captureWarnings(True)
+def report_failures() -> None:
+    """Record what contain_output() would otherwise discard without a trace."""
+    logging.basicConfig(handlers=[LibraryLogs()], force=True)
+    sys.excepthook = lambda kind, _error, _trace: report("uncaught", error=error_name(kind))
     sys.unraisablehook = report_uncaught
     threading.excepthook = report_uncaught

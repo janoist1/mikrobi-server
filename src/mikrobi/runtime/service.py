@@ -7,7 +7,7 @@ from typing import Any
 from mikrobi.runtime.config import RuntimeConfig
 from mikrobi.runtime.diagnostics import error_name, report
 from mikrobi.runtime.health import listening
-from mikrobi.runtime.lifecycle import Lifecycle, State
+from mikrobi.runtime.lifecycle import AdmissionClosed, Lifecycle, State
 
 EXIT_CLEAN = 0
 EXIT_FAILED = 1  # The service itself failed, or the hard exit in __main__ ended the process.
@@ -15,10 +15,6 @@ EXIT_CONFIG = 2
 EXIT_CUT_SHORT = 3
 
 Work = Callable[[], Coroutine[Any, Any, None]]
-
-
-class AdmissionClosed(RuntimeError):
-    pass
 
 
 class Service:

@@ -6,9 +6,10 @@ import tarfile
 from pathlib import Path
 
 import pytest
+import yaml  # type: ignore[import-untyped]
 
 from addon.build import context
-from addon.build.smoke import stray_files
+from addon.build.smoke import check_notices, stray_files
 from tools.gates.dependencies import NOTICE_DIRECTORY, digest, load, validate_bundled
 from tools.gates.inventory import ROOT
 
@@ -39,17 +40,32 @@ def test_build_context_takes_tracked_files_only(
         assert {(entry.uid, entry.uname) for entry in archive} == {(0, "")}
 
 
-def test_build_context_rejects_a_symlink(tmp_path: Path) -> None:
-    (tmp_path / "linked.py").symlink_to(tmp_path / "elsewhere")
-    with pytest.raises(ValueError, match="only regular files"):
-        context.write(tmp_path, ["linked.py"], io.BytesIO())
+def link_parent(root: Path, name: str) -> None:
+    """Move the directory of `name` out of the repository and leave a link in its place."""
+    outside = root.with_name(f"{root.name}-outside")
+    (root / name).parent.rename(outside)
+    (root / name).parent.symlink_to(outside)
+
+
+@pytest.mark.parametrize("name", ["linked.py", "runtime/service.py", "../service.py", "absent.py"])
+def test_build_context_reads_only_regular_files_inside(tmp_path: Path, name: str) -> None:
+    root = tmp_path / "repository"
+    (root / "runtime").mkdir(parents=True)
+    (tmp_path / "service.py").write_text("outside")
+    (root / "linked.py").symlink_to(tmp_path / "service.py")
+    (root / "runtime/service.py").write_text("inside")
+    context.write(root, ["runtime/service.py"], io.BytesIO())
+    link_parent(root, "runtime/service.py")
+    with pytest.raises(ValueError, match="reached without links"):
+        context.write(root, [name], io.BytesIO())
 
 
 def test_build_uses_only_that_context() -> None:
     script = (ROOT / "addon/build/build.sh").read_text().replace("\\\n", " ")
     builds = [line.split() for line in script.splitlines() if "docker build" in line]
     assert len(builds) == 1
-    assert builds[0][:4] == ["python3.12", "-I", "addon/build/context.py", "|"]
+    assert builds[0][:4] == ["python3.12", "-E", "-s", "-m"]
+    assert builds[0][4:6] == ["addon.build.context", "|"]
     assert builds[0][-1] == "-"
 
 
@@ -80,8 +96,8 @@ def test_every_file_that_is_not_python_is_stray(tmp_path: Path) -> None:
 
 def test_utf8_range_notice_is_recorded() -> None:
     packages = load("docs/quality/dependencies.toml")["packages"]
-    assert "utf8_range" in packages["protobuf"]["bundled"]
-    validate_bundled(packages)
+    notice = packages["protobuf"]["bundled"]["utf8_range"]["notice"]
+    validate_bundled(packages, {notice})
 
 
 NOTICE = "synthetic notice"
@@ -95,7 +111,8 @@ RECORD = {
 def check_record(root: Path, change: dict[str, str]) -> None:
     (root / NOTICE_DIRECTORY).mkdir(parents=True, exist_ok=True)
     (root / NOTICE_DIRECTORY / "part.txt").write_text(NOTICE)
-    validate_bundled({"fixture": {"bundled": {"part": RECORD | change}}}, root)
+    record = RECORD | change
+    validate_bundled({"fixture": {"bundled": {"part": record}}}, {record["notice"]}, root)
 
 
 @pytest.mark.parametrize(
@@ -105,8 +122,8 @@ def check_record(root: Path, change: dict[str, str]) -> None:
         ({"license": "MIT OR"}, "invalid license"),
         ({"license": "MPL-2.0"}, "needs owner approval"),
         ({"license": "MIT AND MPL-2.0"}, "needs owner approval"),
-        ({"notice": f"{NOTICE_DIRECTORY}/absent.txt"}, "no notice file"),
-        ({"notice": f"{NOTICE_DIRECTORY}/linked.txt"}, "no notice file"),
+        ({"notice": f"{NOTICE_DIRECTORY}/absent.txt"}, "reached without links"),
+        ({"notice": f"{NOTICE_DIRECTORY}/linked.txt"}, "reached without links"),
         ({"notice": "README.md"}, "needs a .txt notice in"),
         ({"notice": f"{NOTICE_DIRECTORY}/../part.txt"}, "needs a .txt notice in"),
         ({"notice": f"{NOTICE_DIRECTORY}/empty.txt", "sha256": digest(b"")}, "empty or changed"),
@@ -124,8 +141,44 @@ def test_bundled_code_needs_its_notice(
         check_record(tmp_path, change)
 
 
-def test_notice_directory_holds_only_recorded_files(tmp_path: Path) -> None:
+def test_notice_behind_a_linked_directory_is_refused(tmp_path: Path) -> None:
+    root = tmp_path / "repository"
+    check_record(root, {})
+    link_parent(root, RECORD["notice"])
+    with pytest.raises(ValueError, match="reached without links"):
+        check_record(root, {})
+
+
+@pytest.mark.parametrize("shipped", [set(), {RECORD["notice"], f"{NOTICE_DIRECTORY}/extra.txt"}])
+def test_recorded_notices_are_exactly_the_shipped_ones(tmp_path: Path, shipped: set[str]) -> None:
+    """An untracked notice does not reach the image, and an unrecorded one must not."""
     check_record(tmp_path, {})
-    (tmp_path / NOTICE_DIRECTORY / ".env.txt").write_text("planted")
-    with pytest.raises(ValueError, match="without a bundled record"):
-        check_record(tmp_path, {})
+    with pytest.raises(ValueError, match="tracked and recorded notices differ"):
+        validate_bundled({"fixture": {"bundled": {"part": RECORD}}}, shipped, tmp_path)
+
+
+def test_image_must_hold_every_recorded_notice(tmp_path: Path) -> None:
+    approvals = {"fixture": {"bundled": {"part": RECORD}}}
+    (tmp_path / "part.txt").write_text(NOTICE)
+    assert check_notices(tmp_path, approvals) == 1
+    (tmp_path / "extra.txt").write_text(NOTICE)
+    with pytest.raises(SystemExit, match="bundled notices"):
+        check_notices(tmp_path, approvals)
+    (tmp_path / "extra.txt").unlink()
+    (tmp_path / "part.txt").write_text("changed")
+    with pytest.raises(SystemExit, match="bundled notices"):
+        check_notices(tmp_path, approvals)
+
+
+def test_hosted_image_job_builds_and_publishes_nothing() -> None:
+    workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
+    job = workflow["jobs"]["image"]
+    assert workflow["permissions"] == {"contents": "read"}
+    assert "permissions" not in job
+    assert job["runs-on"] == "ubuntu-24.04-arm"
+    assert job["timeout-minutes"] <= 20
+    checkout, python, build = job["steps"]
+    assert [checkout, python] == workflow["jobs"]["server"]["steps"][:2]
+    assert checkout["with"] == {"persist-credentials": False}
+    assert build["run"] == "addon/build/build.sh"
+    assert "docker push" not in (ROOT / "addon/build/build.sh").read_text()

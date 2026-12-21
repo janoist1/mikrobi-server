@@ -11,11 +11,11 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from mikrobi.runtime.config import RuntimeConfig
+from mikrobi.runtime.lifecycle import AdmissionClosed
 from mikrobi.runtime.service import (
     EXIT_CLEAN,
     EXIT_CUT_SHORT,
     EXIT_FAILED,
-    AdmissionClosed,
     Service,
 )
 

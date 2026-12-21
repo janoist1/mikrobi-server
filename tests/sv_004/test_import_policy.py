@@ -58,8 +58,16 @@ def check_runtime(tmp_path: Path, name: str, line: str) -> None:
 
 def test_process_state_is_granted_to_one_file_each() -> None:
     assert GRANTS == {
-        "src/mikrobi/runtime/__main__.py": ["os.O_WRONLY", "os.open"],
-        "src/mikrobi/runtime/diagnostics.py": ["logging", "os.write", "sys", "threading"],
+        "src/mikrobi/runtime/diagnostics.py": [
+            "logging",
+            "os.O_WRONLY",
+            "os.dup",
+            "os.dup2",
+            "os.open",
+            "os.write",
+            "sys",
+            "threading",
+        ],
     }
 
 
@@ -71,15 +79,9 @@ def test_a_component_cannot_declare_process_state(tmp_path: Path, target: str) -
         check(tmp_path, "service.py", source, RULES | {"mikrobi.runtime": [target]})
 
 
-@pytest.mark.parametrize(
-    ("name", "line"),
-    [
-        ("__main__.py", "from os import O_WRONLY, open as descriptor"),
-        ("diagnostics.py", "from os import write as emit"),
-    ],
-)
-def test_the_owning_file_can_import_its_capability(tmp_path: Path, name: str, line: str) -> None:
-    check_runtime(tmp_path, name, line)
+@pytest.mark.parametrize("line", ["from os import O_WRONLY, open as descriptor", "import sys as s"])
+def test_the_owning_file_can_import_its_capability(tmp_path: Path, line: str) -> None:
+    check_runtime(tmp_path, "diagnostics.py", line)
 
 
 @pytest.mark.parametrize(
@@ -92,13 +94,17 @@ def test_the_owning_file_can_import_its_capability(tmp_path: Path, name: str, li
         ("service.py", "import os.path"),
         ("service.py", "import logging as log"),
         ("service.py", "def late():\n    from os import write"),
-        ("diagnostics.py", "from os import open"),
+        ("diagnostics.py", "from os import remove"),
         ("__main__.py", "from os import write"),
         # Taking the capability from its owner is the same import by another route.
         ("service.py", "from mikrobi.runtime.diagnostics import write"),
         ("service.py", "from .diagnostics import sys as state"),
         ("service.py", "from mikrobi.runtime.diagnostics import *"),
-        ("service.py", "from mikrobi.runtime.__main__ import open_descriptor"),
+        ("__main__.py", "from mikrobi.runtime.diagnostics import open_descriptor"),
+        # A module object exposes the capability as an attribute.
+        ("service.py", "from . import diagnostics as d"),
+        ("service.py", "from mikrobi.runtime import diagnostics"),
+        ("service.py", "import mikrobi.runtime.diagnostics as d"),
         # Binds aiohttp, which includes the client.
         ("health.py", "import aiohttp.web"),
     ],
@@ -106,3 +112,41 @@ def test_the_owning_file_can_import_its_capability(tmp_path: Path, name: str, li
 def test_every_import_form_needs_the_grant(tmp_path: Path, name: str, line: str) -> None:
     with pytest.raises(ValueError, match="forbidden import"):
         check_runtime(tmp_path, name, line)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "from . import write",
+        "from . import *",
+        "from .__init__ import write",
+        "from mikrobi.runtime import write",
+        "from mikrobi.runtime import *",
+        "from mikrobi.runtime.__init__ import write as emit",
+        "from mikrobi import runtime",
+        "import mikrobi.runtime as r",
+        "import mikrobi.runtime.__init__ as r",
+    ],
+)
+def test_a_grant_to_a_package_initializer_stays_there(tmp_path: Path, line: str) -> None:
+    initializer, service = RUNTIME / "__init__.py", RUNTIME / "service.py"
+    (tmp_path / RUNTIME).mkdir(parents=True)
+    (tmp_path / initializer).write_text("from os import write\n")
+    (tmp_path / service).write_text("")
+    grants = {initializer.as_posix(): ["os.write"]}
+    check_edges(tmp_path, [initializer, service], RULES, grants)
+    (tmp_path / service).write_text(f"{line}\n")
+    with pytest.raises(ValueError, match="forbidden import"):
+        check_edges(tmp_path, [initializer, service], RULES, grants)
+
+
+def test_a_dotted_import_needs_an_alias_also_with_a_grant(tmp_path: Path) -> None:
+    path = RUNTIME / "service.py"
+    grants = {path.as_posix(): ["asyncio.subprocess"]}
+    (tmp_path / RUNTIME).mkdir(parents=True)
+    for line in ("import asyncio.subprocess as processes", "from asyncio import subprocess"):
+        (tmp_path / path).write_text(f"{line}\n")
+        check_edges(tmp_path, [path], RULES, grants)
+    (tmp_path / path).write_text("import asyncio.subprocess\n")
+    with pytest.raises(ValueError, match="binds the whole package asyncio"):
+        check_edges(tmp_path, [path], RULES, grants)

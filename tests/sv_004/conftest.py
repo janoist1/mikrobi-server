@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import os
 import selectors
 import signal
 import sys
@@ -13,6 +14,7 @@ from typing import Any
 import pytest
 
 from mikrobi.runtime import __main__ as entry
+from mikrobi.runtime import diagnostics
 
 Events = Callable[[], list[dict[str, Any]]]
 RunVirtual = Callable[[Coroutine[Any, Any, Any]], Any]
@@ -56,7 +58,7 @@ def events(capfd: pytest.CaptureFixture[str]) -> Events:
 
 @pytest.fixture(autouse=True)
 def process_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """main() changes process-wide hooks and signal handlers and can arm a real process exit."""
+    """main() changes descriptors, process-wide hooks and signal handlers, and can arm a real process exit."""
 
     def forbidden(seconds: float, *, file: int, exit: bool) -> None:
         raise AssertionError("a test armed the real hard exit")
@@ -64,13 +66,19 @@ def process_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setattr(entry, "dump_traceback_later", forbidden)
     monkeypatch.setattr(logging.root, "handlers", [])
     for owner, hook in (
-        (logging, "lastResort"),
+        (sys, "excepthook"),
         (sys, "unraisablehook"),
         (threading, "excepthook"),
     ):
         monkeypatch.setattr(owner, hook, getattr(owner, hook))
     previous = {signum: signal.getsignal(signum) for signum in (signal.SIGTERM, signal.SIGINT)}
+    saved = {descriptor: os.dup(descriptor) for descriptor in (1, 2)}
     yield
-    logging.captureWarnings(False)
+    for descriptor, copy in saved.items():
+        os.dup2(copy, descriptor)
+        os.close(copy)
+    if diagnostics._output != diagnostics.STDOUT:
+        os.close(diagnostics._output)
+        diagnostics._output = diagnostics.STDOUT
     for signum, handler in previous.items():
         signal.signal(signum, handler)

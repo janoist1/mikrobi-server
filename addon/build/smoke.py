@@ -8,15 +8,20 @@ import asyncio
 import contextlib
 import faulthandler
 import json
+import logging
 import os
 import platform
 import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 import urllib.error
 import urllib.request
+import warnings
+import weakref
 from collections.abc import Callable, Coroutine
+from hashlib import sha256
 from importlib import import_module, metadata
 from importlib.util import find_spec
 from pathlib import Path
@@ -25,9 +30,11 @@ from typing import Any
 HEALTH_PORT = 8099
 HEALTH_CONFIG = {"health_port": HEALTH_PORT}
 SECRET = "synthetic-secret"
-ADMITTED = "work admitted"
+ADMITTED = '"event": "admitted"'
 STATE_LISTEN = "0A"
-NOTICES = [Path("/usr/share/doc/libopus0/copyright"), Path("/app/notices/utf8_range.txt")]
+OPUS_NOTICE = Path("/usr/share/doc/libopus0/copyright")
+NOTICES = Path("/app/notices")
+APPROVALS = Path("/dependencies.toml")  # Mounted by build.sh.
 STDLIB = Path(os.__file__).parent
 ENTRY = [sys.executable, "-I", "-m", "mikrobi.runtime"]
 
@@ -46,6 +53,18 @@ def stray_files(package: Path) -> list[Path]:
         and path.suffix != ".py"
         and not (path.suffix == ".pyc" and path.parent.name == "__pycache__")
     ]
+
+
+def check_notices(directory: Path, approvals: dict[str, Any]) -> int:
+    """The directory holds exactly the recorded notices of bundled code, unchanged."""
+    recorded = {
+        Path(record["notice"]).name: record["sha256"]
+        for entry in approvals.values()
+        for record in entry.get("bundled", {}).values()
+    }
+    found = {path.name: sha256(path.read_bytes()).hexdigest() for path in directory.iterdir()}
+    require(bool(recorded) and found == recorded, f"bundled notices {sorted(found)}")
+    return len(found)
 
 
 def check_platform() -> dict[str, Any]:
@@ -67,12 +86,12 @@ def check_packages() -> dict[str, Any]:
         and not any("LICENSE" in file.name.upper() for file in dist.files or [])
     )
     require(not without_notice, f"packages without a license file: {without_notice}")
-    missing = [str(notice) for notice in NOTICES if not notice.is_file()]
-    require(not missing, f"missing notices {missing}")
+    require(OPUS_NOTICE.is_file(), "libopus notice")
+    notices = check_notices(NOTICES, tomllib.loads(APPROVALS.read_text())["packages"])
     require(not names & {"pytest", "mypy", "ruff", "uv-build"}, "development packages present")
     stray = stray_files(Path(import_module("mikrobi").__file__ or "").parent)
     require(not stray, f"{len(stray)} files in the package are not Python")
-    return {"packages": len(names), "without_notice": 0}
+    return {"packages": len(names), "without_notice": 0, "bundled_notices": notices}
 
 
 def check_speech_sdk() -> str:
@@ -260,6 +279,24 @@ def check_nested_exit() -> dict[str, Any]:
     return {"exit": status, "leaks": 0}
 
 
+def check_contained_output() -> dict[str, Any]:
+    """Text that bypasses every logging hook, also while the interpreter shuts down."""
+    results = {}
+    for mode, expected in (("leaks", 0), ("unhandled", 1)):
+        child = subprocess.run(
+            [sys.executable, "-I", __file__, mode],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=20,
+        )
+        require(SECRET not in child.stdout, f"{mode}: text was printed")
+        require('{"event": "uncaught", "error": "ValueError"}' in child.stdout, f"{mode}: record")
+        require(child.returncode == expected, f"{mode}: exit {child.returncode}")
+        results[mode] = child.returncode
+    return results
+
+
 def check_work_calls_exit() -> dict[str, Any]:
     status, _, output = stop(start([sys.executable, "-I", __file__, "calls_exit"], ADMITTED))
     require(status == 0 and '"error": "SystemExit"' in output, f"work calls exit: {status}")
@@ -307,11 +344,41 @@ def run_with(work: Callable[[], Coroutine[Any, Any, None]]) -> int:
             running = asyncio.create_task(super().run())
             await asyncio.sleep(0)
             self.admit(work)
-            print(ADMITTED, flush=True)
+            entry.report("admitted")
             return int(await running)
 
     entry.Service = WithWork
     return int(entry.main([written({"drain_seconds": 0.5})]))
+
+
+class WarnsAtShutdown:
+    def __del__(self) -> None:
+        warnings.warn(SECRET, RuntimeWarning, stacklevel=1)
+
+
+def fail() -> None:
+    raise ValueError(SECRET)
+
+
+def leaks() -> int:
+    entry: Any = import_module("mikrobi.runtime.__main__")
+    entry.main(["/nonexistent"])
+    logger = logging.getLogger("synthetic.isolated")
+    logger.propagate = False
+    logger.addHandler(logging.StreamHandler())
+    logger.warning(SECRET)
+    for descriptor in (1, 2):
+        os.write(descriptor, SECRET.encode())
+    weakref.finalize(logger, fail)
+    sys.modules["kept_until_shutdown"] = WarnsAtShutdown()  # type: ignore[assignment]
+    return 0
+
+
+def unhandled() -> int:
+    """A failure before the entry point has its own handler."""
+    entry: Any = import_module("mikrobi.runtime.__main__")
+    entry.StopRelay = lambda *_: fail()
+    return int(entry.main([]))
 
 
 def main() -> None:
@@ -327,6 +394,7 @@ def main() -> None:
         "health_process": check_health_process(),
         "closed_log": check_closed_log(),
         "full_log": check_full_log(),
+        "contained_output": check_contained_output(),
         "work_calls_exit": check_work_calls_exit(),
         "nested_exit": check_nested_exit(),
         "stubborn_work": check_hard_exit("stubborn"),
@@ -339,5 +407,7 @@ def main() -> None:
 
 if __name__ == "__main__":
     if len(sys.argv) == 2:
-        sys.exit(run_with(WORK[sys.argv[1]]))
+        mode = sys.argv[1]
+        child = {"leaks": leaks, "unhandled": unhandled}.get(mode)
+        sys.exit(child() if child else run_with(WORK[mode]))
     main()

@@ -9,7 +9,6 @@ import runpy
 import signal
 import sys
 import threading
-import warnings
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -138,50 +137,70 @@ def raise_in_finalizer() -> None:
     Broken()
 
 
-def log_without_propagation() -> None:
+def log_to_an_own_handler() -> None:
     logger = logging.getLogger("synthetic.isolated")
     logger.propagate = False
+    handler = logging.StreamHandler()
+    logger.addHandler(handler)
     logger.warning(SECRET)
+    logger.removeHandler(handler)
+    logger.warning(SECRET)  # Now through logging.lastResort.
+
+
+def write_like_a_native_library() -> None:
+    for descriptor in (1, 2):
+        os.write(descriptor, SECRET.encode())
+
+
+UNCAUGHT = {"event": "uncaught", "error": "ValueError"}
 
 
 @pytest.mark.parametrize(
     ("leak", "expected"),
     [
-        (raise_in_thread, {"event": "uncaught", "error": "ValueError"}),
-        (raise_in_finalizer, {"event": "uncaught", "error": "ValueError"}),
-        (
-            log_without_propagation,
-            {"event": "library_log", "logger": "other", "level": 30, "error": "none"},
-        ),
-        (
-            lambda: warnings.warn(SECRET, RuntimeWarning, stacklevel=1),
-            {"event": "library_log", "logger": "py.warnings", "level": 30, "error": "none"},
-        ),
+        (raise_in_thread, [UNCAUGHT]),
+        (raise_in_finalizer, [UNCAUGHT]),
+        # As weakref.finalize does for a callback that fails at exit.
+        (lambda: sys.excepthook(ValueError, ValueError(SECRET), None), [UNCAUGHT]),
+        (log_to_an_own_handler, []),
+        (write_like_a_native_library, []),
     ],
 )
-def test_text_that_python_prints_to_stderr_is_redacted(
+def test_only_reports_leave_the_process(
     leak: Callable[[], None],
-    expected: dict[str, Any],
+    expected: list[dict[str, Any]],
     capfd: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
+    """The image smoke repeats this with real processes, also during interpreter shutdown."""
     assert entry.main([str(tmp_path / "missing.json")]) == EXIT_CONFIG
     capfd.readouterr()
-    with warnings.catch_warnings():
-        warnings.simplefilter("always")
+    # pytest gives Python its own streams. A real process has them on descriptors 1 and 2.
+    with (
+        open(2, "w", closefd=False) as stderr,
+        monkeypatch.context() as patch,
+    ):
+        patch.setattr(sys, "stderr", stderr)
         leak()
     captured = capfd.readouterr()
     assert captured.err == ""
-    assert [json.loads(line) for line in captured.out.splitlines()] == [expected]
+    assert [json.loads(line) for line in captured.out.splitlines()] == expected
 
 
-def test_only_exception_names_fixed_in_source_are_reported() -> None:
+def test_only_approved_exception_classes_are_named(monkeypatch: pytest.MonkeyPatch) -> None:
     assert error_name(ConfigError) == "ConfigError"
     assert error_name(OSError) == "OSError"
     assert error_name(json.JSONDecodeError) == "other"
-    for module in ("builtins", "mikrobi.runtime.config", "mikrobi.absent", "synthetic"):
-        assert error_name(type(SECRET, (ValueError,), {"__module__": module})) == "other"
-        assert error_name(type("ConfigError", (ValueError,), {"__module__": module})) == "other"
+    named = type(SECRET, (ValueError,), {"__module__": "mikrobi.runtime.service"})
+    monkeypatch.setattr(f"mikrobi.runtime.service.{SECRET}", named, raising=False)
+    assert error_name(named) == "other"
+    assert error_name(type("ConfigError", (ValueError,), {})) == "other"
+    try:
+        ConfigError.__name__ = SECRET
+        assert error_name(ConfigError) == "ConfigError"
+    finally:
+        ConfigError.__name__ = "ConfigError"
 
 
 def test_run_time_exception_names_are_redacted_on_every_path(

@@ -22,10 +22,21 @@ def git_paths(root: Path = ROOT) -> list[Path]:
     )
     paths = sorted({Path(name.decode("utf-8")) for name in result.split(b"\0") if name})
     for path in paths:
-        candidate = root / path
-        if candidate.is_symlink() or not candidate.is_file():
-            raise ValueError(f"{path}: inventory requires a regular file")
+        regular_file(root, path)
     return paths
+
+
+def regular_file(root: Path, path: Path) -> Path:
+    """Locate a repository file. A link at any level could lead out of the repository."""
+    levels = [root / level for level in (path, *path.parents[:-1])]
+    if (
+        path.is_absolute()
+        or ".." in path.parts
+        or any(level.is_symlink() for level in levels)
+        or not levels[0].is_file()
+    ):
+        raise ValueError(f"{path}: inventory requires a regular file, reached without links")
+    return levels[0]
 
 
 def is_authored(root: Path, path: Path) -> bool:

@@ -24,6 +24,10 @@ class InvalidTransition(RuntimeError):
     pass
 
 
+class AdmissionClosed(RuntimeError):
+    pass
+
+
 class Lifecycle:
     """Holds the state.
 

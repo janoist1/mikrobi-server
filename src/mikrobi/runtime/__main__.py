@@ -1,26 +1,29 @@
 """Entry point: python -m mikrobi.runtime [config.json]"""
 
 from asyncio import run
-from collections.abc import Callable
 from faulthandler import dump_traceback_later
-from os import O_WRONLY
-from os import open as open_descriptor
 from sys import argv
 
 from mikrobi.runtime.config import ConfigError, RuntimeConfig, load
-from mikrobi.runtime.diagnostics import error_name, redact_library_output, report
+from mikrobi.runtime.diagnostics import (
+    STDERR,
+    contain_output,
+    error_name,
+    report,
+    report_failures,
+)
 from mikrobi.runtime.service import EXIT_CONFIG, EXIT_FAILED, Service
 from mikrobi.runtime.signals import StopRelay
 
 
-def hard_exit(null: int) -> Callable[[float], None]:
-    """Return a function that makes the process exit with status 1 after the given seconds.
+def arm_hard_exit(seconds: float) -> None:
+    """Make the process exit with status 1 after the given seconds.
 
     The timer is a C thread. It works while Python is blocked, during interpreter shutdown
-    and as PID 1, where the kernel ignores a default SIGALRM. It writes a traceback first.
-    That goes to `null`, an open /dev/null, because a full stderr pipe would block the exit.
+    and as PID 1, where the kernel ignores a default SIGALRM. It writes a traceback first,
+    which a full pipe would block. contain_output() has pointed stderr at /dev/null.
     """
-    return lambda seconds: dump_traceback_later(seconds, file=null, exit=True)
+    dump_traceback_later(seconds, file=STDERR, exit=True)
 
 
 async def serve(config: RuntimeConfig, relay: StopRelay) -> int:
@@ -30,9 +33,9 @@ async def serve(config: RuntimeConfig, relay: StopRelay) -> int:
 
 
 def main(args: list[str]) -> int:
-    redact_library_output()
-    null = open_descriptor("/dev/null", O_WRONLY)  # Stays open, as the timer may fire last.
-    relay = StopRelay(hard_exit(null), RuntimeConfig().hard_exit_seconds)
+    contain_output()
+    report_failures()
+    relay = StopRelay(arm_hard_exit, RuntimeConfig().hard_exit_seconds)
     relay.install()
     try:
         if len(args) > 1:

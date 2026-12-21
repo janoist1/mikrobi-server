@@ -7,10 +7,12 @@ Untracked and ignored files cannot enter, whatever their name. A new file enters
 import subprocess
 import sys
 import tarfile
+from io import BytesIO
 from pathlib import Path
 from typing import IO
 
-ROOT = Path(__file__).resolve().parents[2]
+from tools.gates.inventory import ROOT, regular_file
+
 PATHSPECS = [
     "addon/build/Dockerfile",
     "docs/quality/uv-bootstrap.txt",
@@ -26,18 +28,13 @@ def tracked(root: Path) -> list[str]:
     return subprocess.check_output(command, cwd=root).decode().split("\0")[:-1]
 
 
-def without_owner(entry: tarfile.TarInfo) -> tarfile.TarInfo:
-    if not entry.isreg():
-        raise ValueError(f"{entry.name}: the build context takes only regular files")
-    entry.uid = entry.gid = 0
-    entry.uname = entry.gname = ""
-    return entry
-
-
 def write(root: Path, names: list[str], output: IO[bytes]) -> None:
     with tarfile.open(fileobj=output, mode="w|") as context:
         for name in names:
-            context.add(root / name, name, recursive=False, filter=without_owner)
+            data = regular_file(root, Path(name)).read_bytes()
+            entry = tarfile.TarInfo(name)  # A plain file without owner or time.
+            entry.size = len(data)
+            context.addfile(entry, BytesIO(data))
 
 
 if __name__ == "__main__":
