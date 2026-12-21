@@ -114,6 +114,8 @@ Create a numeric importer for legacy stage observations and synthetic tests for 
 
 **Own** `tools/compare/`
 
+**Status** Implemented in W0, see [evidence](evidence/PR-002.md).
+
 Build the shared importer, percentile report and same-recording acoustic onset procedure for nonprivate Hungarian stimuli. Keep fixture media outside reports.
 
 - **Accept** Injected 100 ms delay recovered within 10 ms, mismatched IDs rejected, missing and failed turns counted. Legacy unmatched spans stay unknown.
