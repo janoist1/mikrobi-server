@@ -1,11 +1,11 @@
 """Run loop: owns the lifecycle, the admitted work and the bounded drain."""
 
-from asyncio import CancelledError, Event, Task, TaskGroup, get_running_loop
+from asyncio import CancelledError, Event, Task, get_running_loop
 from collections.abc import Callable, Coroutine
 from typing import Any
 
 from mikrobi.runtime.config import RuntimeConfig
-from mikrobi.runtime.diagnostics import report
+from mikrobi.runtime.diagnostics import error_name, report
 from mikrobi.runtime.health import listening
 from mikrobi.runtime.lifecycle import Lifecycle, State
 
@@ -24,13 +24,11 @@ class AdmissionClosed(RuntimeError):
 class Service:
     """Runs admitted work until a stop request, then drains it.
 
-    Invariants: work is admitted only in READY and never while a stop signal is pending.
-    A drain cancels admitted work at most once, so its cleanup is not interrupted again.
+    Invariants: work is admitted only in READY and never while a stop signal is pending. Only
+    _cancel_work cancels admitted work, and at most once, so its cleanup is not interrupted.
     A failing item never stops its siblings and does not change the exit status.
     All methods run on the event loop thread.
     """
-
-    _group: TaskGroup
 
     def __init__(
         self, config: RuntimeConfig, stop_pending: Callable[[], bool] = lambda: False
@@ -40,7 +38,7 @@ class Service:
         self._stop_pending = stop_pending
         self._lifecycle = Lifecycle(lambda state: report("state", state=state))
         self._tasks: set[Task[None]] = set()
-        self._stopping = Event()
+        self._drained = Event()
         self._cut_short = False
 
     @property
@@ -48,23 +46,35 @@ class Service:
         return self._lifecycle.state is State.READY and not self._stop_pending()
 
     def admit(self, work: Work) -> None:
-        """Start `work` in the task group. Raises AdmissionClosed outside READY."""
+        """Start `work`. Raises AdmissionClosed outside READY.
+
+        `work` must not raise SystemExit or KeyboardInterrupt in a task that it creates.
+        asyncio raises both out of the event loop, which ends the process with status 1.
+        """
+        # A signal received before this check refuses the work. A later one drains it.
         if not self.ready:
             raise AdmissionClosed(self._lifecycle.state)
-        task = self._group.create_task(self._contain(work))
+        task = get_running_loop().create_task(self._contain(work))
         self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        task.add_done_callback(self._forget)
 
-    def request_stop(self) -> None:
-        """First call: close admission and start the drain deadline. Next call: cancel now."""
+    def request_stop(self, received: float | None = None) -> None:
+        """First call: close admission and start the drain deadline. Next call: cancel now.
+
+        The deadline counts from `received`, the loop time at which the signal arrived.
+        """
         if self._lifecycle.state is State.STOPPED:
             return
         if self._lifecycle.state is State.DRAINING:
-            self._cancel_leftovers()
+            self._cancel_work()
             return
-        self._lifecycle.advance(State.DRAINING)
-        self._stopping.set()
-        get_running_loop().call_later(self._config.drain_seconds, self._cancel_leftovers)
+        self._close_admission()
+        loop = get_running_loop()
+        deadline = (loop.time() if received is None else received) + self._config.drain_seconds
+        if deadline <= loop.time():
+            self._cancel_work()  # A timer would let work that is due now finish first.
+        else:
+            loop.call_at(deadline, self._cancel_work)
 
     async def run(self) -> int:
         """Return the exit status once every admitted task and the listener are gone.
@@ -76,7 +86,7 @@ class Service:
             async with listening(self._config.health_port, lambda: self.ready):
                 await self._serve()
         except Exception as error:
-            report("failed", error=type(error).__name__)
+            report("failed", error=error_name(type(error)))
             return EXIT_FAILED
         finally:
             self._close_admission()
@@ -84,19 +94,30 @@ class Service:
         return EXIT_CUT_SHORT if self._cut_short else EXIT_CLEAN
 
     async def _serve(self) -> None:
-        async with TaskGroup() as self._group:
-            if not self._stopping.is_set() and not self._stop_pending():
-                self._lifecycle.advance(State.READY)
+        """Wait for the drain. Cancelling run() cancels the work, waits for it and re-raises."""
+        if self._lifecycle.state is State.STARTING and not self._stop_pending():
+            self._lifecycle.advance(State.READY)
+        cancelled: CancelledError | None = None
+        while not self._drained.is_set():
             try:
-                await self._stopping.wait()
-            finally:
-                # When run() is cancelled, the group cancels the work next.
+                await self._drained.wait()
+            except CancelledError as error:
+                cancelled = error
                 self._close_admission()
-            # Leaving the group waits for the admitted work.
+                self._cancel_work()
+        if cancelled:
+            raise cancelled
 
     def _close_admission(self) -> None:
         if self._lifecycle.state is not State.DRAINING:
             self._lifecycle.advance(State.DRAINING)
+        if not self._tasks:
+            self._drained.set()
+
+    def _forget(self, task: Task[None]) -> None:
+        self._tasks.discard(task)
+        if self._lifecycle.state is State.DRAINING and not self._tasks:
+            self._drained.set()
 
     async def _contain(self, work: Work) -> None:
         try:
@@ -105,9 +126,9 @@ class Service:
             raise
         except BaseException as error:
             # Includes SystemExit, which asyncio would raise out of the loop with its text.
-            report("work_failed", error=type(error).__name__)
+            report("work_failed", error=error_name(type(error)))
 
-    def _cancel_leftovers(self) -> None:
+    def _cancel_work(self) -> None:
         if self._cut_short:
             return
         # A finished task stays in the set until its callback runs, and cancel() returns False.

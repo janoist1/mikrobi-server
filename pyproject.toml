@@ -97,7 +97,6 @@ critical_patterns = [
     "asyncio.CancelledError",
     "asyncio.Event",
     "asyncio.Task",
-    "asyncio.TaskGroup",
     "asyncio.get_running_loop",
     "asyncio.run",
     "collections.abc.Callable",
@@ -109,18 +108,13 @@ critical_patterns = [
     "faulthandler.dump_traceback_later",
     "json.dumps",
     "json.loads",
-    "logging.Handler",
-    "logging.LogRecord",
-    "logging.basicConfig",
     "mikrobi.__init__",
     "mikrobi.runtime.health",
-    "os.O_WRONLY",
-    "os.open",
-    "os.write",
     "signal.SIGINT",
     "signal.SIGTERM",
     "signal.signal",
     "sys.argv",
+    "time.monotonic",
     "typing.Any",
 ]
 # Its own component, so that the rest of the runtime cannot open a listener.
@@ -151,3 +145,5 @@ critical_patterns = [
 
 [tool.mikrobi.quality.adapter_imports]
 # Exact repository file paths and exact imported modules or members.
+"src/mikrobi/runtime/__main__.py" = ["os.O_WRONLY", "os.open"]
+"src/mikrobi/runtime/diagnostics.py" = ["logging", "os.write", "sys", "threading"]

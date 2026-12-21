@@ -16,6 +16,7 @@ HEX = re.compile(r"[0-9a-f]{64}")
 ACTION_SHA = re.compile(r"[0-9a-f]{40}")
 NOTICE_PLATFORMS = {"mac": "darwin", "linux": "linux", "windows": "win32"}
 PROJECT = "pyproject.toml"
+NOTICE_DIRECTORY = Path("docs/provenance/notices")
 SPDX_TOKEN = re.compile(r"[^()\s]+")
 PERMISSIVE_LICENSES = frozenset(
     "MIT BSD-2-Clause BSD-3-Clause 0BSD Apache-2.0 ISC Zlib CC0-1.0 PSF-2.0".split()
@@ -97,14 +98,37 @@ def validate_terms(name: str, entry: dict[str, Any]) -> None:
         notice_selector(name, notice)
 
 
-def validate_bundled(name: str, entry: dict[str, Any], root: Path = ROOT) -> None:
-    """Check notices kept in this repository for bundled code whose wheel ships none."""
-    for component, record in entry.get("bundled", {}).items():
-        notice = root / record["notice"]
-        if not notice.is_file() or digest(notice.read_bytes()) != record["sha256"]:
-            raise ValueError(f"{name}: missing or changed notice for bundled {component}")
-        if not is_permissive_license(record["license"]):
-            raise ValueError(f"{name}: bundled {component} needs owner approval")
+def validate_bundled(packages: dict[str, Any], root: Path = ROOT) -> None:
+    """Check notices kept in this repository for bundled code whose wheel ships none.
+
+    The image takes the whole notice directory, so every file in it needs a record.
+    """
+    from packaging.licenses import InvalidLicenseExpression, canonicalize_license_expression
+
+    recorded = set()
+    for name, entry in packages.items():
+        for component, record in entry.get("bundled", {}).items():
+            label = f"{name}: bundled {component}"
+            try:
+                permissive = is_permissive_license(
+                    canonicalize_license_expression(record["license"])
+                )
+            except InvalidLicenseExpression:
+                raise ValueError(f"{label} has an invalid license expression") from None
+            if not permissive:
+                raise ValueError(f"{label} needs owner approval")
+            notice = Path(record["notice"])
+            if notice.parent != NOTICE_DIRECTORY or notice.suffix != ".txt":
+                raise ValueError(f"{label} needs a .txt notice in {NOTICE_DIRECTORY}")
+            file = root / notice
+            if file.is_symlink() or not file.is_file():
+                raise ValueError(f"{label} has no notice file")
+            data = file.read_bytes()
+            if not data.strip() or digest(data) != record["sha256"]:
+                raise ValueError(f"{label} has an empty or changed notice")
+            recorded.add(file)
+    if recorded != set((root / NOTICE_DIRECTORY).iterdir()):
+        raise ValueError(f"{NOTICE_DIRECTORY} holds files without a bundled record")
 
 
 def is_permissive_license(expression: str) -> bool:
@@ -340,7 +364,7 @@ def main() -> None:
         )
         for name, entry in policy["packages"].items():
             validate_terms(name, entry)
-            validate_bundled(name, entry)
+        validate_bundled(policy["packages"])
         # Server is editable. Its own metadata is checked by the separate build gate.
         validate_installation(policy, list(distributions()), project["name"], sys.platform)
         workflow_dir = ROOT / ".github/workflows"

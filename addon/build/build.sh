@@ -18,8 +18,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-DOCKER_BUILDKIT=1 docker build --platform "$platform" --file addon/build/Dockerfile \
-    --iidfile "$scratch/image" --tag mikrobi-w0-runtime:local .
+python3.12 -I addon/build/context.py | DOCKER_BUILDKIT=1 docker build --platform "$platform" \
+    --file addon/build/Dockerfile --iidfile "$scratch/image" --tag mikrobi-w0-runtime:local -
 image=$(<"$scratch/image")
 
 config=$(docker image inspect "$image" --format \

@@ -8,7 +8,7 @@ from os import open as open_descriptor
 from sys import argv
 
 from mikrobi.runtime.config import ConfigError, RuntimeConfig, load
-from mikrobi.runtime.diagnostics import redact_library_logs, report
+from mikrobi.runtime.diagnostics import error_name, redact_library_output, report
 from mikrobi.runtime.service import EXIT_CONFIG, EXIT_FAILED, Service
 from mikrobi.runtime.signals import StopRelay
 
@@ -30,22 +30,21 @@ async def serve(config: RuntimeConfig, relay: StopRelay) -> int:
 
 
 def main(args: list[str]) -> int:
+    redact_library_output()
     null = open_descriptor("/dev/null", O_WRONLY)  # Stays open, as the timer may fire last.
     relay = StopRelay(hard_exit(null), RuntimeConfig().hard_exit_seconds)
     relay.install()
-    redact_library_logs()
     try:
         if len(args) > 1:
             raise ConfigError("expected at most one config path")
         config = load(args[0]) if args else RuntimeConfig()
+        relay.hard_exit_seconds = config.hard_exit_seconds
+        return run(serve(config, relay))
     except ConfigError as error:
         report("config_rejected", reason=str(error))
         return EXIT_CONFIG
-    relay.hard_exit_seconds = config.hard_exit_seconds
-    try:
-        return run(serve(config, relay))
     except BaseException as error:  # Python would print the text of anything that escapes.
-        report("failed", error=type(error).__name__)
+        report("failed", error=error_name(type(error)))
         return EXIT_FAILED
 
 

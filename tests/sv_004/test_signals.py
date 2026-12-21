@@ -12,7 +12,7 @@ from mikrobi.runtime.config import RuntimeConfig
 from mikrobi.runtime.service import EXIT_CLEAN, EXIT_CUT_SHORT, AdmissionClosed, Service
 from mikrobi.runtime.signals import StopRelay
 
-from .conftest import Events, RunVirtual
+from .conftest import Events, RunVirtual, VirtualLoop
 
 
 @pytest.fixture
@@ -20,9 +20,16 @@ def armed() -> list[float]:
     return []
 
 
+def loop_clock() -> float:
+    try:
+        return asyncio.get_running_loop().time()
+    except RuntimeError:
+        return 0.0  # Virtual time starts with the loop.
+
+
 @pytest.fixture
 def relay(armed: list[float]) -> StopRelay:
-    relay = StopRelay(armed.append, 7)
+    relay = StopRelay(armed.append, 7, loop_clock)
     relay.install()
     return relay
 
@@ -30,19 +37,19 @@ def relay(armed: list[float]) -> StopRelay:
 def test_signals_before_the_loop_are_delivered_once_connected(
     relay: StopRelay, armed: list[float], virtual: RunVirtual
 ) -> None:
-    delivered: list[None] = []
+    delivered: list[float] = []
     os.kill(os.getpid(), signal.SIGTERM)
     os.kill(os.getpid(), signal.SIGINT)
     assert armed == [7]  # At once and only for the first signal, with no loop running.
 
     async def scenario() -> None:
-        relay.connect(lambda: delivered.append(None))
+        relay.connect(delivered.append)
         assert len(delivered) == 2
         await asyncio.sleep(1)
         assert len(delivered) == 2
         os.kill(os.getpid(), signal.SIGTERM)
         await asyncio.sleep(1)
-        assert len(delivered) == 3
+        assert delivered == [0, 0, 1]  # The times of receipt.
 
     virtual(scenario())
     os.kill(os.getpid(), signal.SIGTERM)  # The loop is closed now.
@@ -70,6 +77,42 @@ def test_pending_signal_closes_admission_before_the_loop_sees_it(
         return await running
 
     assert virtual(scenario()) == EXIT_CLEAN
+
+
+@pytest.mark.parametrize(
+    ("stall", "cut_at"),
+    [
+        (0.03, 0.05),  # The deadline counts from the signal and not from its delivery.
+        (0.08, 0.08),  # Overdue at delivery.
+        (0.12, 0.12),  # The work was due as well, but after the deadline.
+    ],
+)
+def test_loop_stall_does_not_extend_the_drain(
+    relay: StopRelay, virtual: RunVirtual, stall: float, cut_at: float
+) -> None:
+    ended: list[float] = []
+
+    async def work() -> None:
+        try:
+            await asyncio.sleep(0.1)
+        finally:
+            ended.append(loop_clock())
+
+    async def scenario() -> int:
+        service = Service(RuntimeConfig(drain_seconds=0.05), relay.pending)
+        relay.connect(service.request_stop)
+        running = asyncio.create_task(service.run())
+        await asyncio.sleep(0)
+        service.admit(work)
+        await asyncio.sleep(0)
+        os.kill(os.getpid(), signal.SIGTERM)
+        loop = asyncio.get_running_loop()
+        assert isinstance(loop, VirtualLoop)
+        loop.clock.now += stall
+        return await running
+
+    assert virtual(scenario()) == EXIT_CUT_SHORT
+    assert ended == [pytest.approx(cut_at)]
 
 
 def test_signal_during_listener_startup_never_reports_ready(

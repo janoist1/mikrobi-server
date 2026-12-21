@@ -1,9 +1,0 @@
-# Allowlist. Everything else stays out of the build context. Name each package directory, so
-# that no other file below src can enter. tests/sv_004/test_packaging.py finds a missing one.
-*
-!docs/quality/uv-bootstrap.txt
-!docs/provenance/notices/*.txt
-!pyproject.toml
-!uv.lock
-!src/mikrobi/*.py
-!src/mikrobi/runtime/*.py

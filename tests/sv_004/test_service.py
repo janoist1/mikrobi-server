@@ -32,6 +32,10 @@ def at(when: float, action: Callable[[], None]) -> None:
     asyncio.get_running_loop().call_at(when, action)
 
 
+def void(_result: object) -> None:
+    pass
+
+
 async def idle() -> None:
     await asyncio.sleep(0)
 
@@ -221,7 +225,44 @@ def test_external_cancellation_closes_admission_first(virtual: RunVirtual, event
 
     virtual(scenario())
     assert seen == ["closed"]
-    assert [event.get("state") for event in events()] == ["ready", "draining", "stopped"]
+    states = [event["state"] for event in events() if event["event"] == "state"]
+    assert states == ["ready", "draining", "stopped"]
+
+
+@pytest.mark.parametrize("cancelled_first", [True, False])
+def test_stop_and_external_cancellation_cancel_the_work_once(
+    virtual: RunVirtual, cancelled_first: bool
+) -> None:
+    cleaned: list[float] = []
+
+    async def work() -> None:
+        try:
+            await asyncio.sleep(99)
+        finally:
+            await asyncio.sleep(1.5)
+            cleaned.append(now())
+
+    async def scenario() -> None:
+        service = Service(RuntimeConfig(drain_seconds=2))
+        running = asyncio.create_task(service.run())
+        await idle()
+        service.admit(work)
+        await idle()
+        if cancelled_first:
+            running.cancel()
+        else:
+            service.request_stop()
+            service.request_stop()
+        # All of these fall into the cleanup.
+        at(0.5, service.request_stop)
+        at(0.7, lambda: void(running.cancel()))
+        at(0.9, service.request_stop)
+        at(1.1, lambda: void(running.cancel()))
+        with pytest.raises(asyncio.CancelledError):
+            await running
+
+    virtual(scenario())
+    assert cleaned == [pytest.approx(1.5)]
 
 
 def test_stop_after_the_end_is_ignored(virtual: RunVirtual, events: Events) -> None:

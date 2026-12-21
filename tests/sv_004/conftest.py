@@ -5,6 +5,8 @@ import json
 import logging
 import selectors
 import signal
+import sys
+import threading
 from collections.abc import Callable, Coroutine, Iterator
 from typing import Any
 
@@ -54,14 +56,21 @@ def events(capfd: pytest.CaptureFixture[str]) -> Events:
 
 @pytest.fixture(autouse=True)
 def process_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """main() changes signal handlers and root logging and can arm a real process exit."""
+    """main() changes process-wide hooks and signal handlers and can arm a real process exit."""
 
     def forbidden(seconds: float, *, file: int, exit: bool) -> None:
         raise AssertionError("a test armed the real hard exit")
 
     monkeypatch.setattr(entry, "dump_traceback_later", forbidden)
     monkeypatch.setattr(logging.root, "handlers", [])
+    for owner, hook in (
+        (logging, "lastResort"),
+        (sys, "unraisablehook"),
+        (threading, "excepthook"),
+    ):
+        monkeypatch.setattr(owner, hook, getattr(owner, hook))
     previous = {signum: signal.getsignal(signum) for signum in (signal.SIGTERM, signal.SIGINT)}
     yield
+    logging.captureWarnings(False)
     for signum, handler in previous.items():
         signal.signal(signum, handler)

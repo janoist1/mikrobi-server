@@ -17,8 +17,7 @@ COMPONENT_STDLIB = """
     asyncio.sleep asyncio.timeout collections.deque collections.abc.AsyncIterator
     collections.abc.Callable collections.abc.Coroutine collections.abc.Iterable
     collections.abc.Mapping contextlib.asynccontextmanager dataclasses.dataclass enum.Enum
-    enum.StrEnum faulthandler.dump_traceback_later json.dumps json.loads logging.Handler
-    logging.LogRecord logging.basicConfig math.isfinite os.O_WRONLY os.open os.write
+    enum.StrEnum faulthandler.dump_traceback_later json.dumps json.loads math.isfinite
     signal.SIGINT signal.SIGTERM signal.signal sys.argv time.monotonic time.monotonic_ns typing.Any typing.Protocol typing.TypedDict
 """.split()
 LOOP_NETWORK = """
@@ -36,8 +35,13 @@ PROCESS_GRANTS = """
     multiprocessing os.execv os.spawnv subprocess
 """.split()
 PROCESS_GRANTS.extend(f"asyncio.{name}" for name in LOOP_PROCESS)
+# Raw descriptors, and whole modules whose process-wide hooks one file replaces.
+PROCESS_STATE_GRANTS = "logging os.O_WRONLY os.open os.write sys threading".split()
 ADAPTER_STDLIB = (
-    NETWORK_GRANTS + PROCESS_GRANTS + ["ctypes", "importlib", "importlib.import_module", "runpy"]
+    NETWORK_GRANTS
+    + PROCESS_GRANTS
+    + PROCESS_STATE_GRANTS
+    + ["ctypes", "importlib", "importlib.import_module", "runpy"]
 )
 LOOP_CAPABILITIES = set(LOOP_NETWORK + LOOP_PROCESS)
 
@@ -66,6 +70,42 @@ def imported_modules(tree: ast.AST, package: str, known: set[str]) -> Iterator[t
                 if child not in known and target in known:
                     child = target
                 yield node.lineno, child
+
+
+def granted_names(tree: ast.AST, allowed: list[str]) -> set[str]:
+    """Names that a file binds to its granted capabilities. A star import would copy them."""
+    names = {"*"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names |= {(alias.asname or alias.name.split(".")[0]) for alias in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            names |= {
+                alias.asname or alias.name
+                for alias in node.names
+                if not {node.module, f"{node.module}.{alias.name}"}.isdisjoint(allowed)
+            }
+    return names
+
+
+def check_import_forms(
+    path: Path, tree: ast.AST, package: str, allowed: list[str], capabilities: dict[str, set[str]]
+) -> None:
+    """Reject forms that give a file more than the module or member it names."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if "." in alias.name and not alias.asname and alias.name not in allowed:
+                    raise ValueError(
+                        f"{path}:{node.lineno}: forbidden import {alias.name} binds the whole "
+                        f"package {alias.name.split('.')[0]}"
+                    )
+        elif isinstance(node, ast.ImportFrom):
+            source = resolve_name("." * node.level + (node.module or ""), package)
+            taken = capabilities.get(source, set()) & {alias.name for alias in node.names}
+            if taken:
+                raise ValueError(
+                    f"{path}:{node.lineno}: forbidden import of a capability granted to {source}"
+                )
 
 
 def module_prefixes(name: str) -> Iterator[str]:
@@ -103,6 +143,10 @@ def check_edges(
     }
     known = {prefix for name in modules.values() for prefix in module_prefixes(name)}
     graph: dict[str, set[str]] = {prefix: set() for prefix in rules}
+    capabilities = {
+        modules[file]: granted_names(ast.parse((root / file).read_bytes()), entries)
+        for file, entries in grants.items()
+    }
     for path in paths:
         name = modules[path.as_posix()]
         allowed = grants.get(path.as_posix(), [])
@@ -137,6 +181,7 @@ def check_edges(
             )
             if not ordinary and target not in allowed:
                 raise ValueError(f"{path}:{line}: forbidden import {target} from {owner}")
+        check_import_forms(path, tree, name.rpartition(".")[0], allowed, capabilities)
     try:
         tuple(TopologicalSorter(graph).static_order())
     except CycleError as error:

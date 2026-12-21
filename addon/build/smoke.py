@@ -250,6 +250,16 @@ def check_hard_exit(mode: str) -> dict[str, Any]:
     return {"exit": status, "stop_seconds": seconds}
 
 
+def check_nested_exit() -> dict[str, Any]:
+    """Work broke its contract: a task that it created raised SystemExit. No signal is sent."""
+    process = start([sys.executable, "-I", __file__, "nested_exit"], ADMITTED)
+    output = process.stdout.read() if process.stdout else ""
+    status = process.wait(timeout=20)
+    require(status == 1 and '"event": "failed"' in output, f"nested exit: {status}")
+    require(SECRET not in output, "exit text of a nested task was printed")
+    return {"exit": status, "leaks": 0}
+
+
 def check_work_calls_exit() -> dict[str, Any]:
     status, _, output = stop(start([sys.executable, "-I", __file__, "calls_exit"], ADMITTED))
     require(status == 0 and '"error": "SystemExit"' in output, f"work calls exit: {status}")
@@ -275,7 +285,17 @@ async def calls_exit() -> None:
     raise SystemExit(SECRET)
 
 
-WORK = {"stubborn": stubborn, "blocked": blocked, "calls_exit": calls_exit}
+async def nested_exit() -> None:
+    async with asyncio.TaskGroup() as group:
+        group.create_task(calls_exit())
+
+
+WORK = {
+    "stubborn": stubborn,
+    "blocked": blocked,
+    "calls_exit": calls_exit,
+    "nested_exit": nested_exit,
+}
 
 
 def run_with(work: Callable[[], Coroutine[Any, Any, None]]) -> int:
@@ -308,6 +328,7 @@ def main() -> None:
         "closed_log": check_closed_log(),
         "full_log": check_full_log(),
         "work_calls_exit": check_work_calls_exit(),
+        "nested_exit": check_nested_exit(),
         "stubborn_work": check_hard_exit("stubborn"),
         "blocked_loop": check_hard_exit("blocked"),
     }
