@@ -82,6 +82,8 @@ Record per-port source, revision, owner, notices, allowed use, model provenance 
 
 **Own** `docs/bench/reference.md`
 
+**Status** Implemented in W0, see [evidence](evidence/SV-002.md).
+
 Identify pinned add-on and gateway behavior, legacy routes, supported device features, storage categories and current household acceptance journeys. Record uncertainties by owner.
 
 - **Accept** Version-only manifest distinguishes the snapshot, actual service, optional demo branch and historical Pi notes. Each parity line has a trial and authority.
@@ -95,6 +97,8 @@ Identify pinned add-on and gateway behavior, legacy routes, supported device fea
 **Needs** PR-001 · **Lane** Trace
 
 **Own** `tools/legacy_timing/`
+
+**Status** Implemented in W0, see [evidence](evidence/SV-001.md).
 
 Create a numeric importer for legacy stage observations and synthetic tests for absent receive, PCM, endpoint, provider, send, queue and event-loop marks. Use existing filtered observations only.
 
