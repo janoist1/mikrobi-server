@@ -1,14 +1,16 @@
 """Offline replay of prefiltered, single-client server observations."""
 
-import json
 from pathlib import Path
 from typing import Any
 
+from tools.metrics.contract import load_registry, validate_cancel_dispatch
+
 type Record = dict[str, Any]
+type Readings = dict[str, int | None]
 
 
 _PATH = Path(__file__).resolve().parents[2] / "contracts/metrics/metrics.v1.json"
-_SPEC: Record = json.loads(_PATH.read_text(encoding="utf-8"))
+_SPEC: Record = load_registry(_PATH)
 _FIELDS = _SPEC["privacy"]["record"]["fields"]
 _TYPES = _SPEC["field_types"]
 _EVENTS = {
@@ -68,7 +70,7 @@ def _metadata(value: object, fields: Record) -> Record:
     return result
 
 
-def _observation(raw: object) -> tuple[int, str | None, int, dict[str, int]]:
+def _observation(raw: object) -> tuple[int, str, str | None, int, dict[str, int]]:
     if not isinstance(raw, dict):
         raise ValueError("invalid callback")
     required = {"attempt", "event", "elapsed_us"}
@@ -90,56 +92,147 @@ def _observation(raw: object) -> tuple[int, str | None, int, dict[str, int]]:
         raise ValueError("invalid counters")
     for key, value in counters.items():
         _integer(value, _TYPES[_FIELDS["counters"]["fields"][key]["ref"]])
-    return owner, event, elapsed, counters
+    return owner, name, event, elapsed, counters
 
 
-def _replay(record: Record, observations: list[object], closed: set[int]) -> None:
-    marks: dict[str, int | None] = dict.fromkeys(_EVENTS)
-    counters: dict[str, int | None] = dict.fromkeys(_COUNTERS)
+def _applicable_marks(groups: object) -> Readings:
+    """The abort group includes all provider cancellations and worker return."""
+    if not isinstance(groups, list):
+        raise ValueError("invalid exclusions")
+    excluded: set[str] = set()
+    for group in groups:
+        if (
+            type(group) is not str
+            or group in excluded
+            or group not in {"abort", "asr", "model", "tts", "tool"}
+        ):
+            raise ValueError("invalid exclusion")
+        excluded.add(group)
+    marks: Readings = {}
+    for key in _EVENTS:
+        if "abort" in excluded and (
+            key.startswith("server_abort_")
+            or "_cancel_" in key
+            or key == "server_workers_reclaimed"
+        ):
+            continue
+        if any(key.startswith(f"server_{provider}_cancel_") for provider in excluded):
+            continue
+        marks[key] = None
+    return marks
+
+
+def _clear_reversed(marks: Readings) -> int:
+    """Count all reversed intervals before clearing shared boundaries."""
+    pairs = []
+    for interval in _SPEC["intervals"].values():
+        start, end = interval["start"], interval["end"]
+        left, right = marks.get(start), marks.get(end)
+        if left is not None and right is not None and right < left:
+            pairs.append((start, end))
+    for start, end in pairs:
+        marks[start] = marks[end] = None
+    return len(pairs)
+
+
+def _keep_repeat(
+    name: str,
+    event: str,
+    seen: dict[str, str],
+    load: bool,
+    counters: Readings,
+    values: dict[str, int],
+) -> bool:
+    if event.startswith("server_first_"):
+        return False
+    if name == seen[event] == "eot" and "server_asr_final" not in seen:
+        return True
+    if event == "server_loop_sampled" and not load:
+        peak = counters["event_loop_lag_us"]
+        lag = values.get("event_loop_lag_us")
+        return lag is not None and (peak is None or lag > peak)
+    raise ValueError("repeated event")
+
+
+def _replay(record: Record, observations: list[object], closed: set[int], groups: object) -> int:
+    marks = _applicable_marks(groups)
+    counters: Readings = dict.fromkeys(_COUNTERS)
+    load = (
+        record["cohort"] in {"mixed_load", "isolated_load"}
+        or record["environment"]["load"] == "mixed"
+    )
+    seen: dict[str, str] = {}
     last = 0
     valid_clock = True
     for raw in observations:
-        owner, event, elapsed, values = _observation(raw)
+        owner, name, event, elapsed, values = _observation(raw)
         if owner in closed:
             continue
         if owner != record["attempt"]:
             raise ValueError("unknown attempt")
-        if elapsed < last:
+        if name == "speech_end":
+            continue
+        # Azure can deliver the earlier decision alongside a later ASR final.
+        if elapsed < last and name != "eot":
             valid_clock = False
-        last = elapsed
-        if valid_clock and event is not None and marks[event] is None:
+        last = max(last, elapsed)
+        if event is None:
+            continue
+        if event not in marks:
+            raise ValueError("inapplicable observation")
+        if event in seen and not _keep_repeat(name, event, seen, load, counters, values):
+            continue
+        seen[event] = name
+        if valid_clock:
             marks[event] = _integer(elapsed + 1, _TYPES[_FIELDS["markers"]["values_ref"]])
             counters.update(values)
-    for interval in _SPEC["intervals"].values():
-        start, end = marks.get(interval["start"]), marks.get(interval["end"])
-        if start is not None and end is not None and end < start:
-            raise ValueError("reversed stage order")
     record["markers"] = {"server": marks}
     record["counters"] = counters
+    reversed_pairs = _clear_reversed(marks)
+    try:
+        validate_cancel_dispatch(_SPEC, record)
+    except ValueError:
+        # Without every provider dispatch the legacy aggregate proves nothing.
+        marks[_SPEC["cancel_dispatch"]["aggregate_event"]] = None
+    return reversed_pairs
 
 
 def import_turns(data: object) -> list[Record]:
-    """Return one detached metrics record per attempt, or reject the batch.
+    """Return the records alone for callers that do not need the run count."""
+    return import_run(data)[0]
+
+
+def import_run(data: object) -> tuple[list[Record], int]:
+    """Return detached records and the number of reversed intervals, or reject.
 
     Pre: one run, increasing ordinals, fresh attempt aliases. Each callback
     carries its original attempt and whole microseconds from that attempt's
     monotonic origin. The caller has selected one reply stream per attempt.
 
-    Invariant: only the current attempt can set its first marks and counters.
-    Validate even late callbacks, but never let them advance the current clock.
-    Once time reverses, no later observation can complete a span in this turn.
+    Invariant: only the current attempt can set its applicable markers.
+    Validate late callbacks before discarding them. Only server_first_* keeps
+    the first reading. Legacy eot may be revised until ASR final. A discarded
+    speech_end and a backdated eot cannot rewind the observation clock.
+    Ordinary loop summaries retain the peak. Matched load requires one record
+    per sample. Reject other repeated events and contradictory exclusions.
 
-    Post: closing a turn freezes its observations. Unknown stages remain null.
-    Only a successful socket return establishes send. No implicit clock reads.
+    Post: preserve all attempts, omitting declared inapplicable groups.
+    Unobserved marks, both ends of a reversed interval and a cancel aggregate
+    without matching provider dispatches are null. A real
+    clock reversal invalidates the suffix. Only socket return establishes send.
     """
     if not isinstance(data, list) or not data:
         raise ValueError("expected attempts")
+    reversed_pairs = 0
     closed: set[int] = set()
     records: list[Record] = []
     for item in data:
         if not isinstance(item, dict) or not isinstance(item.get("observations"), list):
             raise ValueError("missing observations")
-        record = _metadata({k: v for k, v in item.items() if k != "observations"}, _METADATA)
+        metadata = item.copy()
+        observations = metadata.pop("observations")
+        groups = metadata.pop("inapplicable", [])
+        record = _metadata(metadata, _METADATA)
         if record["attempt"] in closed or (
             records
             and (record["run"] != records[0]["run"] or record["ordinal"] <= records[-1]["ordinal"])
@@ -148,7 +241,7 @@ def import_turns(data: object) -> list[Record]:
         conditions = _SPEC["cohort_environment"].get(record["cohort"], {})
         if any(record["environment"][key] != value for key, value in conditions.items()):
             raise ValueError("inconsistent cohort")
-        _replay(record, item["observations"], closed)
+        reversed_pairs += _replay(record, observations, closed, groups)
         closed.add(record["attempt"])
         records.append(record)
-    return records
+    return records, reversed_pairs

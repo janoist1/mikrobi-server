@@ -4,7 +4,7 @@ import json
 import sys
 from pathlib import Path
 
-from tools.legacy_timing import import_turns
+from tools.legacy_timing import import_run
 
 
 def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -19,10 +19,12 @@ def main(args: list[str]) -> int:
         return 2
     try:
         data = json.loads(Path(args[0]).read_text(encoding="utf-8"), object_pairs_hook=_unique)
-        records = import_turns(data)
+        records, reversed_pairs = import_run(data)
     except (ValueError, OSError, RecursionError):
         return 1
     print(json.dumps(records, allow_nan=False))
+    if reversed_pairs:
+        print(reversed_pairs, file=sys.stderr)
     return 0
 
 

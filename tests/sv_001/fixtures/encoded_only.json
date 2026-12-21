@@ -34,6 +34,7 @@
       "capture_state": "clean_eligible"
     },
     "reply_class": "ordinary",
+    "inapplicable": ["abort"],
     "observations": [
       {
         "attempt": 4,

@@ -17,15 +17,30 @@ W0 offline inventory for SV-002. Version references and behavior categories only
 
 The [architecture](../ARCHITECTURE.md#one-hungarian-turn) identifies Azure Hungarian speech and the Sonnet gateway. The pinned OpenAI-compatible adapter streams chat completions and function calls. Compare stable persona and scoped context, tool dispatch, direct answers and failure handling. Check `test_llm_guard`, `test_prompt_cache_split`, `test_azure_stream_turns`, `test_tts_azure_segments` and `test_tts_azure_abort`. The gateway operator and SV-014 must confirm actual adapter, upstream model revision, routing and limits before PR-003. SV-003 owns terms and retention clearance.
 
-| Legacy surface | Pinned handler evidence and scope |
+| Legacy surface | Comparison snapshot `d1aba69b` unless noted |
 |---|---|
 | Robot WSS `/xiaozhi/v1/` | Advertised voice path. `websocket_server` and hello, listen, abort, ping, IoT and MCP message handlers cover control and binary speech. Device tools depend on advertised capabilities. |
 | Standalone HTTP discovery and update | `http_server` registers `OTAHandler` for GET/POST/OPTIONS `/xiaozhi/ota/` and GET/OPTIONS `/xiaozhi/ota/download/{filename}`. |
 | Companion HTTP | `VisionHandler` serves GET/POST/OPTIONS `/mcp/vision/explain`. `DeparturesLineHandler` serves GET `/xiaozhi/departures/line`. |
 | Internal services | The alternate management mode registers GET `/internal/shared-mcp/catalog`. Private admin UI and `/api/` operations run on a separate listener. Check `test_admin_api` and `test_admin_audio`. Keep both surfaces private. |
-| Optional branch only in this comparison | POST `/xiaozhi/demo/session` and WSS `/xiaozhi/v1/?demo=1`. Check `test_demo_admission`, `test_demo_budget`, `test_demo_protocol` and `test_demo_privacy`. |
+| Optional demo at `8340af0f`, merged at `b85b076f` | Conditional registration at the add-on pin. Check `test_demo_admission`, `test_demo_budget`, `test_demo_protocol` and `test_demo_privacy`. |
 
 SV-050 and the operator own verification of routed methods, origin restrictions, path precedence, unrelated clients and the complete rescue bundle. The table describes registrations. It grants no exposure and adds no legacy route to Mikrobi v1.
+
+## Add-on pin delta from `d1aba69b` to `b85b076f`
+
+These are source registrations and state categories. SV-050 must verify board, demo and OTA precedence and exclusions for rescue. Keep every `/api/` operation below on private ingress.
+
+| Area | Added behavior, routes and state | Enabled and confirmation owner |
+|---|---|---|
+| Board | `board/routes.py` registers GET `/board/{token}`, `/board/{token}/live` and `/board/static/{name}`. Private GET `/api/boards` and POST `/api/boards/rotate` manage scoped links. `board/links.py` persists bindings and generations. | Unknown · PR-003 operator and SV-050 |
+| Device proof | `device_auth.py` adds mode-dependent device checks, replay protection and limits for robot admission and HTTP operations. Check OTA challenge, WSS, departures, vision scope, device enrollment and household bindings. | Unknown · PR-003 operator and SV-005 |
+| Demo | `http_server.py` registers POST `/xiaozhi/demo/session` when configured. `websocket_server.py` selects WSS `/xiaozhi/v1/?demo=1`. Verify admission, usage budgets and isolation. | Unknown · PR-003 operator and SV-041 |
+| Speech | `providers/tts/multi.py` and `engines.py` add selectable engines and fallback chains including Azure, Google and Piper. Private GET/PUT/DELETE `/api/tts` and POST `/api/tts/preview` control selection and preview. `tts_select.py` persists per-device choices and metrics. Pin the effective engine and voice revision for M0. | Unknown · PR-003 operator and SV-015 |
+| OTA device | Conditional GET `/xiaozhi/ota/v1/check`, `/xiaozhi/ota/v1/images/{sha}.bin`, `/xiaozhi/ota/v1/bootstrap/{token}.bin` and POST `/xiaozhi/ota/v1/report` in `ota/http.py`. `otaMessageHandler.py` and `ota/consent.py` handle device messages and spoken consent state. | Unknown · PR-003 operator and SV-043 |
+| OTA administration | Private GET `/api/ota`, POST `/api/ota/releases`, POST/PUT `/api/ota/channel` and PUT `/api/ota/releases/{sha}/reverify`, `/api/ota/releases/{sha}/revoke`, `/api/ota/keys/{key_id}/reenable`, `/api/ota/devices/{device_id}/{action}`. Reconcile release images, trust status, channels, device assignments, bootstrap, events and previous state in `ota/store.py`. | Unknown · PR-003 operator and SV-043 |
+
+**Open parity decisions for the household owner before PR-003.** Decide whether board access must carry forward, including live updates, link rotation and denial of retired links. Separately decide which devices require proof and which admission and recovery journeys must pass, including missing or replayed proof. Record both decisions before freezing M0. Neither is an existing checklist pass.
 
 ## State and actual use
 
