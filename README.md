@@ -1,6 +1,6 @@
 # Mikrobi server
 
-This is the plan for the household's own voice server. Phase 1 ends after the current T25S runs [Mikrobi firmware](../mikrobi-firmware/README.md) against this service in daily use, passes the [parity checks](docs/MIGRATION.md#parity-checklist) and every [server/end-to-end](docs/SCORECARD.md) and [firmware](../mikrobi-firmware/docs/SCORECARD.md) 10/10 gate. This checkout contains planning documents only. No service is runnable yet.
+This is the plan for the household's own voice server. Phase 1 ends after the current T25S runs [Mikrobi firmware](../mikrobi-firmware/README.md) against this service in daily use, passes the [parity checks](docs/MIGRATION.md#parity-checklist) and every [server/end-to-end](docs/SCORECARD.md) and [firmware](../mikrobi-firmware/docs/SCORECARD.md) 10/10 gate. This checkout includes an installable quality-gate smoke package. The voice service is planned.
 
 ## Technology
 
@@ -17,6 +17,16 @@ Run the Python service against the [macOS/Linux sim robot](../mikrobi-firmware/d
 3. [Protocol](docs/PROTOCOL.md) defines v1 admission, client profiles, media, control and conformance for both repositories.
 4. [Work breakdown](docs/TASKS.md) owns server tasks and all shared PR tasks. The [joint schedule](docs/SCHEDULE.md) books 152 tasks across four parallel AI sessions and one robot. Start with the [four path reservations](docs/SCHEDULE.md#start-together).
 5. [Migration](docs/MIGRATION.md) is the runbook for baseline, reversible trials, cutover and acceptance. Read [agent rules](AGENTS.md) before implementation.
+
+## Run the quality gates
+
+Use CPython 3.12.12 and uv 0.9.13 on `PATH`. CI installs uv from the hash-pinned requirements in `docs/quality/uv-bootstrap.txt`.
+
+```sh
+tools/ci.sh
+```
+
+The script syncs locked wheels into `.venv/`, builds the editable package locally, and runs Ruff, strict mypy, compileall and pytest with independent coverage checks. It validates coverage in a fresh run directory and writes numeric evidence to `build/gate-evidence/`. Run `tools/ci.sh --fast` for pre-commit checks. [Gate design and proof](docs/quality/GATE_PROOF.md)
 
 ## Planned layout
 

@@ -10,7 +10,7 @@ Each estimate covers one AI coding session including tests and handoff. **S** â‰
 
 **SIM-only** means no physical robot in this task, including documentation, host tests, cross-builds and packaging. Named hardware checks in later tasks stay open. PR-023, PR-024 and PR-018 use simulated clients and require separate live approval. **BENCH-required** needs the physical robot. PR-026 uses it in daily service without tying up a test slot. **Both** requires offline checks and real hardware in the same task. Reserve the [operator window](SCHEDULE.md#robot-reservations) separately. A reservation grants no authority to act.
 
-**Own** lists future edit boundaries, relative to this repository. The task also owns its namespaced tests under `tests/<ID>/`. Consumer tests read shared vectors without editing them. Directory ownership includes all descendants. Shared build files and parent composition stay with the explicitly named owner. Each component registers its own leaf metadata. An integration owner connects modules through its own composition files. Ask the named owner to make any change to a shared build file, contract or module. A gate cannot be closed on a mock if it specifies a board or service outcome.
+**Own** lists future edit boundaries, relative to this repository. Each task also owns a Python namespace under `tests/`. Use the lowercase ID with an underscore, such as `tests/sv_004/` or `tests/pr_028/`. Keep its synthetic data in that directory's `fixtures/` subtree. Consumer tests read shared vectors without editing them. Directory ownership includes all descendants. Shared build files and parent composition stay with the explicitly named owner. Each component registers its own leaf metadata. An integration owner connects modules through its own composition files. Ask the named owner to make any change to a shared build file, contract or module. A gate cannot be closed on a mock if it specifies a board or service outcome.
 
 ## Retired IDs
 
@@ -202,7 +202,9 @@ Create headless WSS/HTTP drivers, fake provider and clock contracts, HA/storage 
 
 **Needs** SV-004, SV-058 Â· **Lane** CI
 
-**Own** `.github/workflows/server.yml`, `tools/quality/`
+**Own** `.github/workflows/ci.yml`, `tools/ci.sh`, `tools/gates/`, gate configuration and smoke targets.
+
+**Status** Gate infrastructure delivered early by owner request. SV-004 owns the runtime and ARM64 baseline and SV-058 owns the headless harness. SV-065 replaces the smoke coverage target with separate session transition and abort/fencing modules and adds real properties. Register PR-017 conformance after PR-028 publishes the executable contract, plus SV-064 fleet and SV-051 package checks as they land. Hosted runs and different-model approval remain open. [Gate proof](quality/GATE_PROOF.md)
 
 Run the locked [server quality commands](QUALITY.md#required-ci-on-every-commit) in CI and enforce the dependency and license allow-list. Register SV-065 coverage and property tests and SV-064 commit and nightly fleet runs as they land. Enforce module dependencies and the source-size budget. Provide required hooks for PR-017 conformance, SV-064 load and SV-051 package checks as they land.
 

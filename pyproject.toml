@@ -1,0 +1,100 @@
+[build-system]
+requires = ["uv-build==0.9.13"]
+build-backend = "uv_build"
+
+[project]
+name = "mikrobi"
+version = "0.0.0"
+requires-python = "==3.12.12"
+
+[dependency-groups]
+dev = [
+    "hypothesis==6.148.0",
+    "mypy==1.19.1",
+    "packaging==26.4",
+    "pytest==9.0.2",
+    "pytest-asyncio==1.3.0",
+    "pytest-cov==7.0.0",
+    "pyyaml==6.0.3",
+    "ruff==0.14.10",
+    "uv-build==0.9.13",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+# Core errors, imports, Python upgrades, common bugs and unsafe async APIs.
+select = ["E4", "E7", "E9", "F", "I", "UP", "B", "ASYNC", "RUF100", "PGH004"]
+
+[tool.mypy]
+python_version = "3.12"
+mypy_path = "$MYPY_CONFIG_FILE_DIR/src"
+strict = true
+explicit_package_bases = true
+enable_error_code = ["ignore-without-code"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = [
+    "--import-mode=importlib",
+    "--strict-config",
+    "--strict-markers",
+    "--hypothesis-profile=mikrobi",
+]
+asyncio_mode = "strict"
+asyncio_default_fixture_loop_scope = "function"
+filterwarnings = [
+    "error",
+    "error::coverage.exceptions.CoverageWarning",
+    "error::pytest_cov.PytestCovWarning",
+]
+xfail_strict = true
+
+[tool.coverage.run]
+branch = true
+source = ["mikrobi"]
+
+[tool.coverage.report]
+exclude_lines = []
+partial_branches = []
+
+[tool.mikrobi.quality.coverage]
+statement_min = 85
+branch_min = 90
+branch_modules = ["src/mikrobi/gate_smoke.py"]
+critical_patterns = [
+    "mikrobi.gate_smoke",
+    "mikrobi.sessions.core",
+    "mikrobi.sessions.*transition*",
+    "mikrobi.sessions.*abort*",
+    "mikrobi.sessions.*fenc*",
+    "mikrobi.providers.cancel",
+]
+
+[tool.mikrobi.quality.imports]
+"mikrobi.__init__" = []
+"mikrobi.gate_smoke" = []
+"mikrobi.runtime" = ["asyncio.Event", "asyncio.TaskGroup", "time.monotonic"]
+"mikrobi.identity" = ["dataclasses.dataclass", "time.monotonic"]
+"mikrobi.adapters.__init__" = []
+"mikrobi.adapters.v1" = ["dataclasses.dataclass", "enum.Enum", "json.dumps", "json.loads"]
+"mikrobi.sessions" = ["asyncio.CancelledError", "asyncio.Queue", "asyncio.TaskGroup", "time.monotonic"]
+"mikrobi.media" = ["collections.deque", "math.isfinite", "time.monotonic"]
+"mikrobi.providers" = ["asyncio.CancelledError", "asyncio.timeout", "typing.Protocol"]
+"mikrobi.dialogue" = ["dataclasses.dataclass", "enum.Enum"]
+"mikrobi.tools" = ["collections.abc.Callable", "typing.Protocol"]
+"mikrobi.storage" = ["dataclasses.dataclass", "typing.Protocol"]
+"mikrobi.memory" = ["collections.abc.Iterable", "dataclasses.dataclass"]
+"mikrobi.voice" = ["dataclasses.dataclass", "typing.Protocol"]
+"mikrobi.jobs" = ["asyncio.Queue", "enum.Enum", "time.monotonic"]
+"mikrobi.vision" = ["dataclasses.dataclass", "typing.Protocol"]
+"mikrobi.transit" = ["dataclasses.dataclass", "typing.Protocol"]
+"mikrobi.releases" = ["dataclasses.dataclass", "json.loads"]
+"mikrobi.admin" = ["json.dumps", "json.loads", "typing.TypedDict"]
+"mikrobi.demo" = ["asyncio.Lock", "time.monotonic"]
+"mikrobi.metrics" = ["collections.abc.Mapping", "time.monotonic_ns"]
+
+[tool.mikrobi.quality.adapter_imports]
+# Exact repository file paths and exact imported modules or members.

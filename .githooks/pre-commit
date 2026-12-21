@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+python3.12 -I tools/gates/check_index.py
+exec tools/ci.sh --fast

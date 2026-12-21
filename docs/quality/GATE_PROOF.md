@@ -1,0 +1,80 @@
+# SV-049 server gate proof
+
+## Reservation and environment
+
+The quality owner pulled SV-049 forward from SV-004 and SV-058 for offline gate work. The final fix pass reserves `tools/gates/`, `pyproject.toml`, `uv.lock`, synthetic gate tests, and gate and task ownership documentation. Server base `a4aaca0`, paired firmware base `961e840`, proposed wire revision `v1.0-draft3`. PR-028 owns the executable schema and its digest. The smoke package defines no service or wire contract.
+
+Both runs use CPython 3.12.12 and uv 0.9.13. PyYAML 6.0.3 (MIT) replaces workflow text matching. The pytest-socket 0.7.0 (MIT) dependency was removed after the process-level guard took ownership of Python socket entry points at collection. The bootstrap requirements gained the published Linux ARM64 wheel digest for the existing uv release (MIT OR Apache-2.0). The approved license and wheel inventory includes mypy's bundled typeshed and PSF notices and librt's PSF terms. The approved GitHub Actions use MIT. See the [dependency approvals](dependencies.toml).
+
+## Second-pass negative checks
+
+The permanent cases are in `tests/test_quality.py`. Other replays used the locked tools, the actual workflow evidence command and an isolated checkout with synthetic mutations.
+
+| Finding | Negative check and result |
+|---|---|
+| H1 · Workflow references | Flow-style and quoted `uses` keys with unapproved actions failed, including an unapproved full SHA and an entry followed by a duplicate approved key. An approved action configured with a branch name still failed the full-SHA check. |
+| H2 · API ownership | `ruff check --select TID251 --ignore-noqa` rejected aliased `os.system` with an inline suppression, `asyncio.open_connection`, a direct `create_subprocess_exec` import and imports of subprocess, socket and importlib. An exact owned-path exception passed. |
+| H3 · Critical initializers | Synthetic branch reports for `sessions/core/__init__.py` and `sessions/abort/__init__.py` each failed without registration. A registered 1/2 branch result failed the 90% floor. A branchless `sessions/core/types.py` needed no branch target. |
+| M1 · Host validation | A socket connect using `127.0.0.1%fixture.invalid` failed in the pre-resolution guard. Numeric-only DNS probes also rejected abbreviated IPv4, scoped IPv6 and invalid ASCII bytes. Reverse DNS of loopback failed and the loopback exchange passed. |
+| M2 · Applicable notices | `linuz:LICENSE` failed declaration validation. A valid Mac-only selector failed verification for an installed Linux package with no applicable notice. The matching Linux notice passed when its bytes matched the approved digest. |
+| M4 · Inventory | `python -m tools.gates.source` rejected synthetic `web/client.mts`, `services/gate.pyx` and `scripts/check.zig`. An add-on `.dockerignore`, `py.typed` and an inventoried Opus fixture under `tests/fixtures/` passed. The permanent checks still reject a 601-line packaging hook and CR-only input. |
+| M5 · Evidence | Replaying the workflow evidence check with `run.json` and an unrelated JSON file failed because `server.json` was missing. With both required files present, the check passed and the archive paths named only those two files. The test evidence writer also requires the expected numeric report fields. |
+| M6 and W0 · Named tests | `python -m tools.gates.run_tests` failed collection after both the state-machine test and its property registration were removed. The gate passed with 15 tests and a false `skipif`. Actually skipping the named loopback test failed the gate. |
+| M7 · Implicit initialization | A package initializer importing a second component that in turn imported the package's separately owned child failed with a component cycle. |
+| Low · Interrupted lock | `tools/ci.sh --fast` refused a live lock holder. After SIGKILL of the holder, the same command passed using the same lock file. Recovery for old lock directories is in [QUALITY](../QUALITY.md#running-and-maintaining-the-server-gate). |
+
+Earlier replays for stale coverage, disabled measurement, dependency lock integrity, type errors, property example floors and partial staging remain relevant. The current full gate exercises fresh coverage and the permanent regressions. Use the existing [quality limits](../QUALITY.md#running-and-maintaining-the-server-gate) when extending the gate.
+
+## Final-pass negative checks
+
+The permanent regressions run from `tests/test_quality.py` and `tests/test_gate_smoke.py`. Source snippets for the import policy are parsed without execution.
+
+| Review finding | Negative check and result |
+|---|---|
+| H1 and Low · Import ownership | A component declaration failed to grant `asyncio.streams.open_connection`, `os.execv`, `os.spawnv`, SMTP, FTP or `runpy`. Process, socket, HTTP, URL request, dynamic import, native loading and multiprocessing imports also failed. An exact network grant passed for its file and failed for its neighbor. The network grant could not authorize process or dynamic imports. Broad `asyncio`, `asyncio.streams` and `os` grants failed catalog validation. |
+| M1 · Coverage finalization | The real pytest-cov report path raised each of `CoverageWarning` and `CovReportWarning` and exited nonzero. Removing both category-specific filters in a temporary config restored exit zero in each probe and failed both regression assertions. |
+| M2 · SPDX and notices | The parser rejected `OR`, an incomplete conjunction and invalid token order. A valid nested expression passed. A workflow action with a missing or blank notice failed. |
+| M3 · Pass counts | Both the pytest session and the parent evidence validator rejected a run with 18 collected and only four passed. The parent rejected zero counters, impossible property counts and an example count below 200. The current skip allowance is zero. |
+| M4 and M6 · Executable inventory | An extensionless production Python entry point failed inventory. A 601-line shebang script and a 601-line executable without a shebang each failed the size check under contracts, shared fixtures and task-local fixtures. |
+| M5 · Critical branch paths | Unregistered reports with 1/2 branches failed for `sessions/core.py`, `providers/cancel.py` and the corresponding package initializers. A registered 1/2 branch result still failed the 90% floor. |
+| W0 · Provenance, fixtures and properties | Owned provenance metadata and 601-line synthetic data in task fixtures passed inventory. Unclassified roots still failed. The smoke suite discovered both cases of an unregistered parameterized property, and the example-floor regressions rejected counts below 200. |
+| Low · Test namespace | Strict mypy accepted the same `test_smoke.py` basename in `tests/sv_004/` and `tests/sv_005/` in one invocation. |
+
+## Results
+
+Gate Python measured by `wc -l tools/gates/*.py` went from 940 to 939 lines. The offline scenario was the synthetic smoke suite on uncommitted work based on `a4aaca0`. Cold, warm, tool, greeting and automatic-resume timings, percentiles and frozen-baseline deltas are unavailable for this gate-only work.
+
+- **macOS ARM64.** `LC_ALL=C tools/ci.sh` passed. Ruff and strict mypy covered 16 files. Pytest passed 42/42 with zero failures, 4/4 statements, 2/2 smoke branches and 200 generation-phase examples for each of four properties.
+- **Linux ARM64.** `LC_ALL=C tools/ci.sh` passed with the same counts in a disposable `python:3.12.12-slim` Docker container pinned to `sha256:f3fa41d74a768c2fce8016b98c191ae8c1bacd8f1152870a3f9f87d350920b7c`. The inventoried working-tree snapshot used the original Git base, a fresh virtual environment and empty caches. The container installed uv with `pip install --require-hashes`.
+- **Dependencies.** Both runs verified 18 installed third-party wheels from 19 lock approvals. The already-locked packaging 26.4 wheel (Apache-2.0 OR BSD-2-Clause) became a direct development dependency. Its version, artifact and approved notices stayed the same.
+
+## Fourth-review closing pass
+
+The SV-049 closing pass uses the same base and interface revision. Its reserved paths are `tools/gates/{source,network,run_tests,test_policy,coverage_budget}.py`, `pyproject.toml`, `tests/test_quality.py`, `docs/QUALITY.md` and this proof. Gate Python grew from 939 to 999 lines. Pytest configuration gained one line. The pass changed no dependencies or licenses.
+
+| Finding | Regression evidence |
+|---|---|
+| H1 · Capability ownership | The TaskGroup-to-loop fixture rejects calls and literal lookups for all 13 named methods and accepts exact-file grants. Synthetic audit events from a production frame reject socket connect, subprocess, exec, spawn and system. The existing loopback exchange passes. Review and the audited test run cover indirect access within the documented limits. |
+| M1 · Test omissions | Real pytest collection rejects both a module-level `importorskip` and a test deselected with `-k`. Neither invocation writes passing evidence. |
+| M2 · Task-local tests | A single pytest collection discovers both synthetic `tests/SV-004/test_smoke.py` and `tests/SV-005/test_smoke.py` files. |
+| M4 · Coverage floors | Both floors reject NaN, infinities, values outside 0–100 and booleans. The quality minima still apply. |
+
+`LC_ALL=C tools/ci.sh` passed on macOS ARM64 and in a new Linux ARM64 container derived from the same pinned Python base above, with Git installed, hash-verified uv, a shallow snapshot at `a4aaca0`, and empty project caches. Both runs passed 48/48 tests with zero failures, 4/4 statements, 2/2 smoke branches and at least 200 generated examples for each of four properties. Product timing percentiles and frozen-baseline deltas are unavailable for this offline scenario. Hosted CI and different-model approval remain open.
+
+## Open items
+
+| Follow-up | Owner | Suggested task |
+|---|---|---|
+| Dirty-evidence hashing | SV-049 CI owner | Bind dirty-run evidence to the allowlisted source and fixture inventory with a reproducible snapshot digest. Until then, review local evidence against the owner's exact snapshot. |
+| Hypothesis private-API compatibility | SV-065 server quality tests owner | Qualify Hypothesis upgrades with end-to-end generation and state-machine probes, and migrate to a supported statistics interface when available. |
+| Generated wheel inventory | SV-003 rights owner with SV-049 CI owner | Generate mechanical lock and platform inventory updates while retaining human license and notice approvals. Review legacy license terms against the verified notice text. |
+| Secondary notice completeness (review 4 M3) | SV-003 rights owner | Reconcile installed `License-File` metadata and independently review bundled notices, including coverage, mypy typeshed and librt's PSF terms. |
+| Critical coverage registration (review 4 M5) | SV-065 server quality tests owner | Pin implemented writer-fencing and provider cancellation modules and reject blank patterns. |
+| Task-local Opus fixtures (review 4 Low) | SV-020 media test owner | Add a narrow Git ignore exception for approved synthetic Opus files in task-local fixture directories. |
+| Action notice identity (review 4 Low) | SV-003 rights owner with SV-049 CI owner | Review declared notice text against each pinned action and consider binding approved notice digests. |
+| Same-owner cycles (review 4 Low) | SV-049 CI owner with SV-065 session owner | Refine component boundaries as modules land and review cycles within each owner. |
+| Pure standard-library imports | SV-049 CI owner with SV-004 runtime owner | Review a module-level policy for pure utilities and retain member grants for mixed-capability modules. |
+| Hosted enforcement and review conventions | Repository owner with SV-049 CI owner | Require the hosted job on protected branches, protect approval manifest and gate changes, and record independent approval and deliberate-break evidence. Consider a maintained workflow and shell validator and a staged-tree hook. |
+| Native test isolation and release qualification | SV-058 harness and SV-051 package owners | Qualify isolated native integration and ARM64 add-on smoke gates. SV-004 retains the runtime baseline decision, SV-065 owns real coverage targets, PR-017 owns conformance after PR-028, and SV-064 owns the fleet gate. |
+
+Undo uses the owner's pre-pass snapshot for `tools/gates/`, the gate config and lock, the smoke tests and quality documentation. Rebuild the ignored local environment and evidence from that snapshot. This pass did not exercise the undo.

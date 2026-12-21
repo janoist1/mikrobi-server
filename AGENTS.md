@@ -12,11 +12,17 @@
 
 Apply the [quality gates and task definition of done](docs/QUALITY.md) when implementing or reviewing a task.
 
-This is a planning-only tree until implementation is requested. Use the [wave schedule](docs/SCHEDULE.md) and task mode. Budget AI effort separately from bench, owner and calendar time. Start with the host conversation. Only the owner may operate an approved live window. Keep production on the original pair through pre-cutover qualification. The gates below apply when their targets exist. Use the [server and end-to-end scorecard](docs/SCORECARD.md) for release acceptance.
+The gate smoke package is available. Implement feature tasks when requested. Use the [wave schedule](docs/SCHEDULE.md) and task mode. Budget AI effort separately from bench, owner and calendar time. Start with the host conversation. Only the owner may operate an approved live window. Keep production on the original pair through pre-cutover qualification. The gates below apply when their targets exist. Use the [server and end-to-end scorecard](docs/SCORECARD.md) for release acceptance.
 
-1. Use the locked Python environment and repository-local test data. Run formatting and lint checks, type checks, `python -m compileall -q src` and `python -m pytest -q`. Mock paid providers, HA effects, cloud jobs and storage by default. Include timeout, cancellation, redaction, household isolation and demo denial cases.
+1. Use the locked Python environment and repository-local test data. Run `tools/ci.sh` for formatting, lint, typing, compileall and isolated pytest. Mock paid providers, HA effects, cloud jobs and storage by default. Include timeout, cancellation, redaction, household isolation and demo denial cases.
 2. For wire changes, update [PROTOCOL](docs/PROTOCOL.md) and shared positive and negative vectors first. Run Python/C++ v1 conformance in both directions, the headless sim dialogue, golden audio checks, robot/sim/demo crossover denials and N-client isolation. Reject unsupported versions explicitly. No prior-protocol path.
 3. Build the isolated ARM64 add-on image for package or dependency changes. Smoke-test native imports, startup, private ingress isolation, drain and restart with synthetic state. Verify dependency licenses and image provenance. Keep persistent state outside the image. Never use a production hot patch as a release.
 4. The owner coordinates any live Pi, tunnel, paid service or household test. Establish the fallback and sole writer before starting. Rehearse archived firmware re-flash, matching legacy add-on restart and state reconciliation on isolated infrastructure before cutover. Use [MIGRATION](docs/MIGRATION.md#measurement-contract) to record monotonic receive, decode, endpoint, ASR, reply, synthesis, send, event-loop lag, queue age, process memory, worker occupancy and cancellation. Match device markers by opaque test IDs. Server send time cannot establish audible onset.
+
+## Run the local gates
+
+- Run `tools/ci.sh` from the repository root before handoff. Run `tools/ci.sh --fast` for size, import boundaries, Ruff and dependency notices. On a new clone, install the tools listed in the [README](README.md#run-the-quality-gates).
+- To enable the optional pre-commit hook, run `git config --local core.hooksPath .githooks`. It rejects partially staged paths before checking the working tree. Run the full gate before review.
+- Use [gate proof and limits](docs/quality/GATE_PROOF.md) when declaring import edges, approving dependencies or registering real coverage targets.
 
 Report the revision, scenario, denominator, failures, p50, nearest-rank p95, p99, maximum and delta from the frozen baseline. Keep cold, warm, tool, greeting and automatic-resume results separate. Label estimates and unavailable observations. Include commands actually run, outstanding gates, affected licenses and the undo procedure in handoff. A skipped gate stays open.
