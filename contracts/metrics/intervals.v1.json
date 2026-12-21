@@ -1,0 +1,291 @@
+{
+  "revision": "metrics-v1.0",
+  "intervals": {
+    "speech_end_to_audible_answer": {
+      "start": "recorder_speech_end",
+      "end": "recorder_first_audible_answer",
+      "cohorts": ["warm"],
+      "scorecard_row": "audible_answer",
+      "gate": {
+        "median": {"lte_us": 1500000},
+        "p95": {"lte_us": 2500000}
+      },
+      "same_recording": true,
+      "origins": ["wake", "voice"],
+      "planned_reply_class": "non_tool",
+      "reply_classes": ["ordinary", "direct"],
+      "environment": {"endpoint_mode": "automatic", "turn_length": "short", "link_cohort": "ready"}
+    },
+    "speech_end_to_audible_answer_diagnostic": {
+      "start": "recorder_speech_end",
+      "end": "recorder_first_audible_answer",
+      "cohorts": ["cold", "automatic_resume", "button", "tool", "story", "marginal_signal"],
+      "scorecard_row": "audible_answer",
+      "gate": null,
+      "same_recording": true
+    },
+    "speech_end_to_heard_you_cue": {
+      "start": "recorder_speech_end",
+      "end": "recorder_first_audible_cue",
+      "cohorts": "all",
+      "scorecard_row": "cues",
+      "gate": null,
+      "same_recording": true
+    },
+    "endpoint_receipt_to_visible_heard_you_cue": {
+      "start": "recorder_authoritative_endpoint_received",
+      "end": "recorder_panel_heard_you",
+      "cohorts": ["warm"],
+      "scorecard_row": "cues",
+      "gate": {"median": {"lte_us": 100000}},
+      "same_recording": true,
+      "origins": ["wake", "voice"],
+      "planned_reply_class": "non_tool",
+      "reply_classes": ["ordinary", "direct"],
+      "environment": {"endpoint_mode": "automatic", "turn_length": "short", "link_cohort": "ready"}
+    },
+    "wake_phrase_end_to_detector": {
+      "group_by": ["wake_phrase_id"],
+      "start": "recorder_wake_phrase_end",
+      "end": "recorder_wake_detected",
+      "cohorts": ["warm", "cold", "wake_display_awake", "wake_display_dim", "wake_display_asleep"],
+      "scorecard_row": "wake_ack",
+      "gate": null,
+      "same_recording": true,
+      "origins": ["wake"]
+    },
+    "wake_to_visible_ack": {
+      "group_by": ["wake_phrase_id"],
+      "start": "recorder_wake_detected",
+      "end": "recorder_panel_wake_ack",
+      "cohorts": ["wake_display_awake"],
+      "scorecard_row": "wake_ack",
+      "gate": {"median": {"lte_us": 50000}},
+      "same_recording": true,
+      "origins": ["wake"],
+      "environment": {"display": "awake"}
+    },
+    "wake_to_visible_ack_dim_or_asleep": {
+      "group_by": ["wake_phrase_id"],
+      "start": "recorder_wake_detected",
+      "end": "recorder_panel_wake_ack",
+      "cohorts": ["wake_display_dim", "wake_display_asleep"],
+      "scorecard_row": "wake_ack",
+      "gate": null,
+      "same_recording": true,
+      "origins": ["wake"]
+    },
+    "wake_to_first_uplink": {
+      "group_by": ["wake_phrase_id"],
+      "start": "device_wake_detected",
+      "end": "device_first_uplink_write",
+      "cohorts": ["warm"],
+      "scorecard_row": "warm_wake",
+      "gate": {
+        "median": {"lte_us": 100000},
+        "p95": {"lt_us": 200000}
+      },
+      "origins": ["wake"],
+      "environment": {"link_cohort": "ready", "capture_state": "clean_eligible"}
+    },
+    "resume_to_first_uplink": {
+      "start": "device_listen_started",
+      "end": "device_first_uplink_write",
+      "cohorts": ["automatic_resume"],
+      "scorecard_row": "automatic_resume",
+      "gate": {
+        "median": {"lte_us": 100000},
+        "p95": {"lte_m0_ratio": [1, 1]}
+      },
+      "origins": ["resume"]
+    },
+    "speaker_tail_to_clean_resume": {
+      "start": "recorder_speaker_tail",
+      "end": "recorder_first_usable_resumed_speech",
+      "cohorts": ["automatic_resume"],
+      "scorecard_row": "automatic_resume",
+      "gate": {"median": {"lte_us": 100000}},
+      "same_recording": true,
+      "origins": ["resume"]
+    },
+    "reset_to_boot_feedback": {
+      "start": "recorder_reset_observed",
+      "end": "recorder_panel_boot_feedback",
+      "cohorts": ["boot_known_network", "boot_unreachable"],
+      "scorecard_row": "boot",
+      "gate": {"max": {"lte_us": 1000000}},
+      "same_recording": true
+    },
+    "reset_to_wake_ready": {
+      "start": "device_reset",
+      "end": "device_wake_ready",
+      "cohorts": ["boot_known_network", "boot_unreachable"],
+      "scorecard_row": "boot",
+      "gate": {
+        "max": {"lte_us": 2500000},
+        "median": {"lte_m0_ratio": [75, 100]}
+      }
+    },
+    "abort_to_audible_silence": {
+      "start": "recorder_abort_received",
+      "end": "recorder_abort_output_silent",
+      "cohorts": ["abort"],
+      "scorecard_row": "abort",
+      "gate": {"max": {"lte_us": 100000}},
+      "same_recording": true,
+      "tier": "perceived"
+    },
+    "device_abort_to_output_dropped": {
+      "start": "device_abort_received",
+      "end": "device_abort_output_dropped",
+      "cohorts": ["abort"],
+      "scorecard_row": "abort",
+      "gate": {"max": {"lte_us": 100000}},
+      "tier": "perceived"
+    },
+    "device_abort_to_turn_fenced": {
+      "start": "device_abort_received",
+      "end": "device_abort_turn_fenced",
+      "cohorts": ["abort"],
+      "scorecard_row": "abort",
+      "gate": {"max": {"lte_us": 100000}},
+      "tier": "perceived"
+    },
+    "device_abort_to_local_work_stopped": {
+      "start": "device_abort_received",
+      "end": "device_abort_local_work_stopped",
+      "cohorts": ["abort"],
+      "scorecard_row": "abort",
+      "gate": {"max": {"lte_us": 100000}},
+      "tier": "perceived"
+    },
+    "server_abort_to_output_dropped": {
+      "start": "server_abort_received",
+      "end": "server_abort_output_dropped",
+      "cohorts": ["abort"],
+      "scorecard_row": "abort",
+      "gate": {"max": {"lte_us": 100000}},
+      "tier": "perceived"
+    },
+    "server_abort_to_turn_fenced": {
+      "start": "server_abort_received",
+      "end": "server_abort_turn_fenced",
+      "cohorts": ["abort"],
+      "scorecard_row": "abort",
+      "gate": {"max": {"lte_us": 100000}},
+      "tier": "perceived"
+    },
+    "server_abort_to_local_work_stopped": {
+      "start": "server_abort_received",
+      "end": "server_abort_local_work_stopped",
+      "cohorts": ["abort"],
+      "scorecard_row": "abort",
+      "gate": {"max": {"lte_us": 100000}},
+      "tier": "perceived"
+    },
+    "server_abort_to_cancel_dispatch_complete": {
+      "start": "server_abort_received",
+      "end": "server_cancel_dispatch_complete",
+      "cohorts": ["abort"],
+      "scorecard_row": "abort",
+      "gate": {"max": {"lte_us": 100000}},
+      "tier": "cancel_dispatch"
+    },
+    "server_abort_to_workers_reclaimed": {
+      "start": "server_abort_received",
+      "end": "server_workers_reclaimed",
+      "cohorts": ["abort"], "scorecard_row": "abort",
+      "gate": {"max": {"target_lte_us": 1000000}},
+      "tier": "background_teardown"
+    },
+    "server_abort_to_asr_cancel_completed": {
+      "start": "server_abort_received",
+      "end": "server_asr_cancel_completed",
+      "cohorts": ["abort"], "scorecard_row": "abort",
+      "gate": {"max": {"target_lte_us": 1000000}}, "tier": "background_teardown"
+    },
+    "server_abort_to_model_cancel_completed": {
+      "start": "server_abort_received",
+      "end": "server_model_cancel_completed",
+      "cohorts": ["abort"], "scorecard_row": "abort",
+      "gate": {"max": {"target_lte_us": 1000000}}, "tier": "background_teardown"
+    },
+    "server_abort_to_tts_cancel_completed": {
+      "start": "server_abort_received",
+      "end": "server_tts_cancel_completed",
+      "cohorts": ["abort"], "scorecard_row": "abort",
+      "gate": {"max": {"target_lte_us": 1000000}}, "tier": "background_teardown"
+    },
+    "server_abort_to_tool_cancel_completed": {
+      "start": "server_abort_received",
+      "end": "server_tool_cancel_completed",
+      "cohorts": ["abort"], "scorecard_row": "abort",
+      "gate": {"max": {"target_lte_us": 1000000}}, "tier": "background_teardown"
+    },
+    "upgrade_to_hello": {
+      "start": "server_upgrade_complete",
+      "end": "server_hello_complete",
+      "cohorts": "all", "scorecard_row": "timing", "gate": null
+    },
+    "receive_to_usable_pcm": {
+      "start": "server_packet_received",
+      "end": "server_first_usable_pcm",
+      "cohorts": "all", "scorecard_row": "timing", "gate": null
+    },
+    "last_voice_to_endpoint": {
+      "start": "server_last_voiced_sample",
+      "end": "server_endpoint_decided",
+      "cohorts": "all", "scorecard_row": "timing", "gate": null
+    },
+    "endpoint_to_asr_final": {
+      "start": "server_endpoint_decided",
+      "end": "server_asr_final",
+      "cohorts": "all", "scorecard_row": "timing", "gate": null
+    },
+    "speaker_wait": {
+      "start": "server_speaker_wait_started",
+      "end": "server_speaker_wait_finished",
+      "cohorts": "all", "scorecard_row": "timing", "gate": null
+    },
+    "asr_final_to_dispatch": {
+      "start": "server_asr_final",
+      "end": "server_reply_dispatched",
+      "cohorts": "all", "scorecard_row": "timing", "gate": null
+    },
+    "dispatch_to_model_text": {
+      "start": "server_reply_dispatched",
+      "end": "server_first_model_text",
+      "cohorts": "all", "scorecard_row": "timing", "gate": null
+    },
+    "model_text_to_segment": {
+      "start": "server_first_model_text",
+      "end": "server_first_speakable_segment",
+      "cohorts": "all", "scorecard_row": "timing", "gate": null
+    },
+    "segment_to_synthesis": {
+      "start": "server_first_speakable_segment",
+      "end": "server_synthesis_requested",
+      "cohorts": "all", "scorecard_row": "timing", "gate": null
+    },
+    "synthesis_to_pcm": {
+      "start": "server_synthesis_requested",
+      "end": "server_first_synthesis_pcm",
+      "cohorts": "all", "scorecard_row": "timing", "gate": null
+    },
+    "pcm_to_opus": {
+      "start": "server_first_synthesis_pcm",
+      "end": "server_first_opus",
+      "cohorts": "all", "scorecard_row": "timing", "gate": null
+    },
+    "opus_to_socket_write": {
+      "start": "server_first_opus",
+      "end": "server_socket_write",
+      "cohorts": "all", "scorecard_row": "timing", "gate": null
+    },
+    "socket_write_to_drain": {
+      "start": "server_socket_write",
+      "end": "server_output_drained",
+      "cohorts": "all", "scorecard_row": "timing", "gate": null
+    }
+  }
+}

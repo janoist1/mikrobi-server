@@ -4,10 +4,11 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from tests.pr_001.validator import (
+from tools.metrics.contract import (
     JsonObject,
     derive_row,
     load_object,
+    load_registry,
     nearest_rank,
     validate_record,
     validate_registry,
@@ -19,7 +20,7 @@ METRICS = ROOT / "contracts/metrics"
 
 @pytest.fixture
 def registry() -> JsonObject:
-    return load_object(METRICS / "metrics.v1.json")
+    return load_registry(METRICS / "metrics.v1.json")
 
 
 def example(name: str) -> JsonObject:
@@ -33,6 +34,14 @@ def score(registry: JsonObject, name: str, records: list[JsonObject]) -> JsonObj
 def test_registry_is_consistent(registry: JsonObject) -> None:
     server_scorecard = (ROOT / "docs/SCORECARD.md").read_text()
     validate_registry(registry, server_scorecard)
+
+
+def test_registry_resolves_split_intervals(registry: JsonObject) -> None:
+    entry = load_object(METRICS / "metrics.v1.json")
+    assert entry["intervals"] == {"$ref": "intervals.v1.json#/intervals"}
+    interval_artifact = load_object(METRICS / "intervals.v1.json")
+    assert interval_artifact["revision"] == entry["revision"]
+    assert registry["intervals"] == interval_artifact["intervals"]
 
 
 @pytest.mark.parametrize("end", ["server_packet_received", "recorder_wake_phrase_end"])
@@ -89,8 +98,35 @@ def test_abort_dispatch_over_100_ms_misses_deadline(registry: JsonObject) -> Non
     name = "server_abort_to_cancel_dispatch_complete"
     record = example("abort")["record"]
     record["markers"]["server"]["server_cancel_dispatch_complete"] = 1730001
+    record["markers"]["server"]["server_tts_cancel_dispatched"] = 1730001
     observed = score(registry, name, [record])["max_us"]
     assert observed == 130000 > registry["intervals"][name]["gate"]["max"]["lte_us"]
+
+
+def test_cancel_dispatch_rejects_inconsistent_aggregate(registry: JsonObject) -> None:
+    record = example("abort")["record"]
+    marks = record["markers"]["server"]
+    marks["server_asr_cancel_dispatched"] = marks["server_cancel_dispatch_complete"]
+    marks["server_tts_cancel_dispatched"] = 1730001
+    with pytest.raises(ValueError, match="inconsistent cancel dispatch aggregate"):
+        score(registry, "server_abort_to_cancel_dispatch_complete", [record])
+
+
+@pytest.mark.parametrize("provider_marks", [{}, {"server_asr_cancel_dispatched": None}])
+def test_cancel_dispatch_preserves_missing_provider_evidence(
+    registry: JsonObject, provider_marks: JsonObject
+) -> None:
+    record = example("abort")["record"]
+    marks = record["markers"]["server"]
+    if not provider_marks:
+        del marks["server_tts_cancel_dispatched"]
+    marks.update(provider_marks)
+    name = "server_abort_to_cancel_dispatch_complete"
+    with pytest.raises(ValueError, match="inconsistent cancel dispatch aggregate"):
+        score(registry, name, [record])
+    marks["server_cancel_dispatch_complete"] = None
+    row = score(registry, name, [record])
+    assert (row["attempted"], row["valid"], row["missing"], row["max_us"]) == (1, 0, 1, None)
 
 
 @pytest.mark.parametrize("name", ["wake", "follow_up", "abort", "missing_marker"])
@@ -152,6 +188,74 @@ def test_warm_answer_rejects_tool_and_unclassified_paths(
         ValueError, match="inapplicable interval|fixture requires a tool classification"
     ):
         score(registry, name, [record])
+
+
+def test_planned_warm_block_counts_early_asr_timeout(registry: JsonObject) -> None:
+    answered = example("wake")["record"]
+    answered["planned_reply_class"] = "non_tool"
+    answered["markers"]["recorder"] = {
+        "recorder_speech_end": 3000001,
+        "recorder_first_audible_answer": 4100001,
+    }
+    timeout = example("wake")["record"]
+    timeout.update(
+        attempt=2,
+        ordinal=2,
+        outcome="expired",
+        phase="asr",
+        reply_class="unknown",
+        planned_reply_class="non_tool",
+    )
+    timeout["markers"]["recorder"] = {
+        "recorder_speech_end": 5000001,
+        "recorder_first_audible_answer": None,
+    }
+    row = score(registry, "speech_end_to_audible_answer", [answered, timeout])
+    assert (row["attempted"], row["valid"], row["missing"], row["failures"]) == (2, 1, 1, 1)
+    assert row["outcomes"]["expired"] == 1
+    assert (row["median_us"], row["p95_us"], row["p99_us"], row["max_us"]) == (1100000,) * 4
+
+
+def test_planned_non_tool_attempt_keeps_unexpected_tool_out_of_timings(
+    registry: JsonObject,
+) -> None:
+    record = example("wake")["record"]
+    record.update(planned_reply_class="non_tool", reply_class="tool", outcome="failed")
+    record["markers"]["recorder"] = {
+        "recorder_speech_end": 3000001,
+        "recorder_first_audible_answer": 4100001,
+    }
+    row = score(registry, "speech_end_to_audible_answer", [record])
+    assert (row["attempted"], row["valid"], row["missing"], row["failures"]) == (1, 0, 1, 1)
+    assert row["max_us"] is None
+
+
+@pytest.mark.parametrize(
+    "fixture_id, plan, reason",
+    [
+        (3, "tool", "inapplicable interval"),
+        (1, "non_tool", "fixture requires a tool classification"),
+    ],
+)
+def test_warm_non_tool_requires_a_matching_plan_when_supplied(
+    registry: JsonObject, fixture_id: int, plan: str, reason: str
+) -> None:
+    record = example("wake")["record"]
+    record.update(planned_reply_class=plan, reply_class="unknown", outcome="expired", phase="asr")
+    record["environment"]["fixture_id"] = fixture_id
+    with pytest.raises(ValueError, match=reason):
+        score(registry, "speech_end_to_audible_answer", [record])
+
+
+def test_warm_answer_rejects_unknown_corpus_fixture(registry: JsonObject) -> None:
+    record = example("wake")["record"]
+    record["environment"]["fixture_id"] = 999
+    record["markers"]["recorder"] = {
+        "recorder_speech_end": 3000001,
+        "recorder_first_audible_answer": 4100001,
+    }
+    with pytest.raises(ValueError, match="fixture is absent from the pinned corpus"):
+        score(registry, "speech_end_to_audible_answer", [record])
 
 
 @pytest.mark.parametrize("location", ["record", "environment", "counters", "markers", "device"])
@@ -331,6 +435,69 @@ def test_block_accepts_distinct_runs_and_fixtures(registry: JsonObject) -> None:
     second["run"] = 2
     second["environment"]["fixture_id"] = 4
     assert score(registry, "wake_to_first_uplink", [first, second])["valid"] == 2
+
+
+def test_warm_wake_scores_each_phrase_separately(registry: JsonObject) -> None:
+    records = []
+    for attempt in range(1, 41):
+        record = example("wake")["record"]
+        record.update(attempt=attempt, ordinal=attempt)
+        fixture_id, latency = (23, 50000) if attempt <= 20 else (24, 140000)
+        record["environment"].update(fixture_id=fixture_id, wake_phrase_id=fixture_id)
+        marks = record["markers"]["device"]
+        marks["device_first_uplink_write"] = marks["device_wake_detected"] + latency
+        records.append(record)
+    name = "wake_to_first_uplink"
+    with pytest.raises(ValueError, match="incompatible block"):
+        score(registry, name, records)
+    first = score(registry, name, records[:20])
+    second = score(registry, name, records[20:])
+    assert (first["wake_phrase_id"], first["valid"], first["attempted"], first["median_us"]) == (
+        23,
+        20,
+        20,
+        50000,
+    )
+    assert (
+        second["wake_phrase_id"],
+        second["valid"],
+        second["attempted"],
+        second["median_us"],
+    ) == (
+        24,
+        20,
+        20,
+        140000,
+    )
+
+
+def test_wake_phrase_fixture_can_supply_phrase_identity(registry: JsonObject) -> None:
+    record = example("wake")["record"]
+    del record["environment"]["wake_phrase_id"]
+    record["environment"]["fixture_id"] = 23
+    assert score(registry, "wake_to_first_uplink", [record])["wake_phrase_id"] == 23
+
+
+@pytest.mark.parametrize(
+    "fixture_id, phrase_id, reason",
+    [
+        (3, None, "wake phrase identity is required"),
+        (3, 999, "wake phrase identity is required"),
+        (24, 23, "inconsistent wake phrase identity"),
+    ],
+)
+def test_wake_phrase_scoring_requires_consistent_corpus_identity(
+    registry: JsonObject, fixture_id: int, phrase_id: int | None, reason: str
+) -> None:
+    record = example("wake")["record"]
+    environment = record["environment"]
+    environment["fixture_id"] = fixture_id
+    if phrase_id is None:
+        del environment["wake_phrase_id"]
+    else:
+        environment["wake_phrase_id"] = phrase_id
+    with pytest.raises(ValueError, match=reason):
+        score(registry, "wake_to_first_uplink", [record])
 
 
 @pytest.mark.parametrize(

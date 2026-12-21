@@ -1,4 +1,4 @@
-"""Exercise the frozen registry against synthetic records only."""
+"""Executable form of the frozen metrics registry: validation and scoring of synthetic or redacted records."""
 
 import json
 from pathlib import Path
@@ -20,6 +20,18 @@ def load_object(path: Path) -> JsonObject:
     if not isinstance(value, dict):
         raise ValueError("expected a JSON object")
     return value
+
+
+def load_registry(path: Path) -> JsonObject:
+    registry = load_object(path)
+    if "$ref" not in registry["intervals"]:
+        return registry
+    if registry["intervals"] != {"$ref": "intervals.v1.json#/intervals"}:
+        raise ValueError("unsupported interval artifact reference")
+    artifact = load_object(path.with_name("intervals.v1.json"))
+    if artifact["revision"] != registry["revision"]:
+        raise ValueError("interval artifact revision mismatch")
+    return {**registry, "intervals": artifact["intervals"]}
 
 
 def interval_clock(registry: JsonObject, interval: JsonObject) -> str:
@@ -54,6 +66,13 @@ def validate_registry(registry: JsonObject, server_scorecard: str) -> None:
     assert {domain["unit"] for domain in registry["clock_domains"].values()} == {"us"}
     assert all(event["clock"] in registry["clock_domains"] for event in registry["events"].values())
     assert set(registry["failure_outcomes"]) <= set(registry["outcomes"])
+    dispatch = registry["cancel_dispatch"]
+    for event_name in [
+        dispatch["abort_event"],
+        dispatch["aggregate_event"],
+        *dispatch["provider_events"],
+    ]:
+        assert registry["events"][event_name]["clock"] == "server"
     fields = registry["privacy"]["record"]["fields"]
     for event in registry["events"].values():
         assert set(event.get("counters", [])) <= fields["counters"]["fields"].keys()
@@ -70,6 +89,11 @@ def validate_registry(registry: JsonObject, server_scorecard: str) -> None:
             assert set(interval["cohorts"]) <= set(registry["cohorts"])
         assert set(interval.get("origins", [])) <= set(registry["origins"])
         assert set(interval.get("reply_classes", [])) <= set(registry["reply_classes"])
+        assert set(interval.get("group_by", [])) <= {
+            registry["aggregation"]["wake_phrase"]["environment_field"]
+        }
+        if "planned_reply_class" in interval:
+            assert interval["planned_reply_class"] in registry["planned_reply_classes"]
         for field, value in interval.get("environment", {}).items():
             validate_value(registry, environment_fields[field], value)
         if interval["gate"] is not None:
@@ -142,6 +166,7 @@ def validate_record(registry: JsonObject, record: JsonObject) -> None:
         if samples["start"] + samples["count"] > limits["exclusive_end_maximum"]:
             raise ValueError("exclusive sample end exceeds uint32")
     validate_capture_projection(registry, record)
+    validate_cancel_dispatch(registry, record)
 
 
 def validate_capture_projection(registry: JsonObject, record: JsonObject) -> None:
@@ -159,6 +184,24 @@ def validate_capture_projection(registry: JsonObject, record: JsonObject) -> Non
     endpoint = marks.get("server_endpoint_decided")
     if projected != anchor_us + elapsed_us or (endpoint is not None and projected > endpoint):
         raise ValueError("invalid server capture projection")
+
+
+def validate_cancel_dispatch(registry: JsonObject, record: JsonObject) -> None:
+    """Only a complete set of observed applicable dispatches can support a numeric aggregate."""
+    spec = registry["cancel_dispatch"]
+    marks = record["markers"].get("server", {})
+    aggregate = marks.get(spec["aggregate_event"])
+    if aggregate is None:
+        return
+    dispatches = [marks[name] for name in spec["provider_events"] if name in marks]
+    start = marks.get(spec["abort_event"])
+    if (
+        not dispatches
+        or None in dispatches
+        or aggregate != max(dispatches)
+        or (start is not None and min(dispatches) < start)
+    ):
+        raise ValueError("inconsistent cancel dispatch aggregate")
 
 
 def duration(record: JsonObject, interval: JsonObject, clock: str) -> int | None:
@@ -191,12 +234,22 @@ def duration_summary(registry: JsonObject, values: list[int]) -> JsonObject:
     }
 
 
+def observed_reply_applies(interval: JsonObject, record: JsonObject) -> bool:
+    return "reply_classes" not in interval or record["reply_class"] in interval["reply_classes"]
+
+
 def applies(interval: JsonObject, record: JsonObject) -> bool:
     cohorts = interval["cohorts"]
+    plan = record.get("planned_reply_class")
+    reply_eligible = (
+        plan == interval["planned_reply_class"]
+        if plan is not None and "planned_reply_class" in interval
+        else observed_reply_applies(interval, record)
+    )
     return (
         (cohorts == "all" or record["cohort"] in cohorts)
         and ("origins" not in interval or record["origin"] in interval["origins"])
-        and ("reply_classes" not in interval or record["reply_class"] in interval["reply_classes"])
+        and reply_eligible
         and all(
             record["environment"][key] == value
             for key, value in interval.get("environment", {}).items()
@@ -214,44 +267,85 @@ def block_metadata(spec: JsonObject, record: JsonObject) -> tuple[list[object], 
     return fixed_record, fixed_environment
 
 
-def derive_row(
-    registry: JsonObject, name: str, records: list[JsonObject], *, corpus: JsonObject
-) -> JsonObject:
-    """Score the supplied block with all attempts counted, even when a duration is unavailable."""
-    interval = registry["intervals"][name]
-    clock = interval_clock(registry, interval)
-    counts = dict.fromkeys(registry["outcomes"], 0)
-    tool_fixtures = set(corpus["tool_fixture_ids"])
+def validate_fixture(record: JsonObject, corpus: JsonObject, fixtures: dict[int, str]) -> None:
+    environment = record["environment"]
+    fixture_id = environment["fixture_id"]
+    if environment["corpus_revision"] != corpus["revision"]:
+        raise ValueError("incompatible corpus revision")
+    if fixture_id not in fixtures:
+        raise ValueError("fixture is absent from the pinned corpus")
+    if fixture_id in corpus["tool_fixture_ids"] and (
+        record.get("planned_reply_class") == "non_tool"
+        or record["reply_class"] in {"ordinary", "direct"}
+    ):
+        raise ValueError("fixture requires a tool classification")
+
+
+def wake_phrase_group(
+    spec: JsonObject, interval: JsonObject, record: JsonObject, fixtures: dict[int, str]
+) -> int | None:
+    field = spec["environment_field"]
+    if field not in interval.get("group_by", []):
+        return None
+    environment = record["environment"]
+    fixture_id = environment[spec["fallback_field"]]
+    fixture_phrase = fixture_id if fixtures[fixture_id] == spec["fixture_cohort"] else None
+    phrase = environment.get(field, fixture_phrase)
+    if phrase is None or fixtures.get(phrase) != spec["fixture_cohort"]:
+        raise ValueError("wake phrase identity is required")
+    if fixture_phrase is not None and phrase != fixture_phrase:
+        raise ValueError("inconsistent wake phrase identity")
+    return int(phrase)
+
+
+def validate_block(
+    registry: JsonObject, interval: JsonObject, records: list[JsonObject], corpus: JsonObject
+) -> int | None:
     block = registry["aggregation"]
+    fixtures = {fixture["id"]: fixture["cohort"] for fixture in corpus["fixtures"]}
     attempts: set[tuple[int, ...]] = set()
     metadata = None
-    values = []
+    phrase = None
     for record in records:
         validate_record(registry, record)
-        environment = record["environment"]
-        if environment["corpus_revision"] != corpus["revision"]:
-            raise ValueError("incompatible corpus revision")
-        if environment["fixture_id"] in tool_fixtures and record["reply_class"] in {
-            "ordinary",
-            "direct",
-        }:
-            raise ValueError("fixture requires a tool classification")
+        validate_fixture(record, corpus, fixtures)
         if not applies(interval, record):
             raise ValueError("inapplicable interval")
         identity = tuple(record[key] for key in block["attempt_identity"])
         if identity in attempts:
             raise ValueError("duplicate attempt")
         attempts.add(identity)
-        current = block_metadata(block, record)
+        phrase = wake_phrase_group(block["wake_phrase"], interval, record, fixtures)
+        current = (*block_metadata(block, record), phrase)
         if metadata is not None and current != metadata:
             raise ValueError("incompatible block")
         metadata = current
+    return phrase
+
+
+def derive_row(
+    registry: JsonObject, name: str, records: list[JsonObject], *, corpus: JsonObject
+) -> JsonObject:
+    """Count planned attempts while summarizing only confirmed intervals."""
+    interval = registry["intervals"][name]
+    clock = interval_clock(registry, interval)
+    phrase = validate_block(registry, interval, records, corpus)
+    counts = dict.fromkeys(registry["outcomes"], 0)
+    values = []
+    for record in records:
         counts[record["outcome"]] += 1
+        if not observed_reply_applies(interval, record):
+            continue
         elapsed = duration(record, interval, clock)
         if elapsed is not None:
             values.append(elapsed)
     return {
         "interval": name,
+        **(
+            {registry["aggregation"]["wake_phrase"]["environment_field"]: phrase}
+            if phrase is not None
+            else {}
+        ),
         "attempted": len(records),
         "valid": len(values),
         "missing": len(records) - len(values),

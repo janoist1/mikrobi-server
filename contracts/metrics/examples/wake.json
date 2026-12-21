@@ -31,7 +31,8 @@
       "output_level": "sim",
       "endpoint_mode": "automatic",
       "turn_length": "short",
-      "capture_state": "clean_eligible"
+      "capture_state": "clean_eligible",
+      "wake_phrase_id": 23
     },
     "markers": {
       "device": {
@@ -76,6 +77,7 @@
     "median_us": 90000,
     "p95_us": 90000,
     "p99_us": 90000,
-    "max_us": 90000
+    "max_us": 90000,
+    "wake_phrase_id": 23
   }
 }
