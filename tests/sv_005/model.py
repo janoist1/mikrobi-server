@@ -134,7 +134,8 @@ class Model:
         if window is None:
             pass  # The old end stays, for a window that is set later.
         elif account.window is None or (account.window != window and account.end is not None):
-            account.end = max(account.end or 0, self.now + window)
+            end = self.now + window
+            account.end = end if account.end is None else max(account.end, end)
         account.window = window
 
     def book(self, units: int, *names: str) -> Booking | None:

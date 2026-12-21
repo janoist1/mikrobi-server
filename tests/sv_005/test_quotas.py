@@ -92,18 +92,21 @@ def test_foreign_and_copied_handles_settle_nothing() -> None:
         (None, 30_000, 40_000),  # The first window starts at the change.
     ],
 )
-def test_window_change_never_loses_usage(before: int | None, after: int, ends_at: int) -> None:
-    """The quota is exhausted at 0, the owner changes it at 10,000."""
-    now = 0
+@pytest.mark.parametrize("origin", [0, -500_000, 10**12])  # A monotonic clock starts anywhere.
+def test_window_change_never_loses_usage(
+    before: int | None, after: int, ends_at: int, origin: int
+) -> None:
+    """The quota is exhausted at the origin, the owner changes it 10,000 later."""
+    now = origin
     budget, ledger = Budget(Quota(1, before)), Ledger(lambda: now)
     used = ledger.reserve(1, budget)
     assert used and ledger.commit(used)
-    now = 10_000
+    now = origin + 10_000
     budget.change(Quota(1, after), now)
     assert budget.used == 1
-    now = ends_at - 1
+    now = origin + ends_at - 1
     assert ledger.reserve(1, budget) is None
-    now = ends_at
+    now = origin + ends_at
     assert ledger.reserve(1, budget)
 
 
@@ -134,6 +137,17 @@ def test_removing_and_restoring_a_window_keeps_its_end() -> None:
     assert ledger.reserve(1, budget) is None
     now = 60_000
     assert ledger.reserve(1, budget)
+
+
+def test_a_window_that_ends_before_the_hint_still_gives_one() -> None:
+    now = 0
+    budget, ledger = Budget(Quota(1, 60_000)), Ledger(lambda: now)
+    used = ledger.reserve(1, budget)
+    assert used and ledger.commit(used)
+    now = 59_999
+    assert ledger.reserve(1, budget) is None
+    now = 60_000
+    assert ledger.wait_s(1, budget) == 1
 
 
 def test_a_refused_booking_starts_no_window() -> None:

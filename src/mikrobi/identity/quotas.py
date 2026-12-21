@@ -93,7 +93,8 @@ class Budget:
         if quota.window_ms is None or old == quota.window_ms:
             return
         if old is None or self._window_end is not None:
-            self._window_end = max(self._window_end or 0, now_ms + quota.window_ms)
+            end = now_ms + quota.window_ms
+            self._window_end = end if self._window_end is None else max(self._window_end, end)
 
     def wait_s(self, units: int, now_ms: int) -> int:
         """Retry hint: the window's end if only that can help, otherwise a short delay."""
@@ -158,8 +159,7 @@ class Ledger:
         return self.commit(reservation, 0)
 
     def wait_s(self, units: int, *budgets: Budget) -> int:
-        """Pre: `reserve` just refused these units."""
+        """Pre: `reserve` just refused these units. A window can end between the two calls."""
         now = self._clock()
-        return max(
-            budget.wait_s(units, now) for budget in budgets if not budget.affords(units, now)
-        )
+        refusing = [budget for budget in budgets if not budget.affords(units, now)]
+        return max((budget.wait_s(units, now) for budget in refusing), default=1)
