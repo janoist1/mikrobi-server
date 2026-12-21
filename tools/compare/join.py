@@ -46,6 +46,11 @@ class Joined:
         """One reading per contributing source. Preserve unknowns and never sum peer counts."""
         return self.clipping[_identity(turn)]
 
+    def supplied(self) -> list[str]:
+        """Peer clocks with at least one record. The CLI rejects a named file without any."""
+        clocks = ("server", "recorder")
+        return [c for c in clocks if self.counts[c]["paired"] or self.counts[c]["unpaired_records"]]
+
     def index(self, turn: JsonObject, clock: str) -> int:
         return self.positions[_identity(turn)].get(clock, 0)
 

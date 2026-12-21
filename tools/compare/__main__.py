@@ -47,6 +47,8 @@ def _records(path: Path | None) -> list[JsonObject]:
     data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
     if not isinstance(data, list):
         raise ValueError("expected records")
+    if not data:
+        raise ValueError("a named source needs at least one record")
     return data
 
 

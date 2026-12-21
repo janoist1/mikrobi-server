@@ -115,12 +115,13 @@ def _gate_evidence(
         readings = [joined.clipping_for(t) for t in turns]
     limits = interval["gate"] or {}
     # A record left out of the join may hold a failure of any block, so it counts for all of them.
-    gaps = [joined.counts[clock] for clock in ("server", "recorder")]
-    supplied = [gap for gap in gaps if gap["paired"] or gap["unpaired_records"]]
-    absent = interval["scorecard_row"] == "audible_answer" and gaps[0] not in supplied
+    supplied = joined.supplied()
+    absent = interval["scorecard_row"] == "audible_answer" and "server" not in supplied
     return {
-        "unjoined_records": sum(gap["unpaired_records"] for gap in supplied),
-        "unjoined_attempts": sum(gap["unpaired_attempts"] for gap in supplied),
+        "unjoined_records": sum(joined.counts[clock]["unpaired_records"] for clock in supplied),
+        "unjoined_attempts": sum(
+            any(not joined.index(turn, clock) for clock in supplied) for turn in joined.turns
+        ),
         "absent_server": int(absent),
         "unplanned_attempts": unplanned,
         "unplanned_exclusions": excluded,

@@ -32,6 +32,12 @@ def score(sources: dict[str, list[JsonObject]]) -> JsonObject:
     return row
 
 
+def uplink(sources: dict[str, list[JsonObject]]) -> JsonObject:
+    result = report(join(sources["device"], sources["server"], sources["recorder"]), [UPLINK])
+    row: JsonObject = result["pooled"]["warm/wake"][0]["intervals"][UPLINK]
+    return row
+
+
 @pytest.mark.parametrize("explicit", [False, True])
 @pytest.mark.parametrize("planned_count", [0, 20, 25])
 def test_unclassified_failures_in_block(
@@ -172,8 +178,32 @@ def test_failure_outside_the_join_holds_the_verdict_open(
 def test_incomplete_source_holds_the_verdict_open(clock: str) -> None:
     sources = answers(21)
     del sources[clock][-1]
-    row = score(sources)
+    # The device alone observes this interval, so only the gap itself can hold it open.
+    row = uplink(sources)
+    assert row["observed"] == 21 and row["gate_pass"] is None
+    assert row["unjoined_attempts"] == 1
+
+
+def test_attempt_missing_from_both_sources_counts_once() -> None:
+    sources = answers(21)
+    del sources["server"][-1], sources["recorder"][-1]
+    row = uplink(sources)
     assert row["unjoined_attempts"] == 1 and row["gate_pass"] is None
+
+
+@pytest.mark.parametrize("option", ["--server", "--acoustic"])
+def test_named_source_without_records_is_rejected(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], option: str
+) -> None:
+    device, empty = tmp_path / "device", tmp_path / "empty"
+    device.write_text(json.dumps(answers()["device"]))
+    empty.write_text("[]")
+    args = ["report", str(device), "--interval", UPLINK]
+    assert main(args) == 0
+    capsys.readouterr()
+    assert main([*args, option, str(empty)]) == 2
+    out = capsys.readouterr()
+    assert out.out == "" and json.loads(out.err) == {"error": 2, "source": 0, "index": 0}
 
 
 def test_answer_gate_needs_the_server_file() -> None:
