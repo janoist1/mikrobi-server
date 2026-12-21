@@ -56,6 +56,7 @@ gate 'Installed wheel notices and workflow actions' "$py" -m tools.gates.depende
 
 gate 'Source inventory, import boundaries and coverage exclusions' "$py" -m tools.gates.source
 gate 'Ruff inventory checks' "$py" -m tools.gates.python_checks lint
+gate 'schema and vectors' "$py" -m tools.schema check
 
 if [[ "$mode" != "--fast" ]]; then
     gate 'Strict mypy and compileall' "$py" -m tools.gates.python_checks build

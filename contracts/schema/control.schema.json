@@ -1,0 +1,582 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [{"$ref": "#/$defs/D"}, {"$ref": "#/$defs/S"}],
+  "$defs": {
+    "D": {
+      "anyOf": [
+        {"$ref": "#/$defs/hello"},
+        {"$ref": "#/$defs/error"},
+        {"$ref": "#/$defs/goodbye"},
+        {"$ref": "#/$defs/wake_event"},
+        {"$ref": "#/$defs/listen_open"},
+        {"$ref": "#/$defs/speech_start"},
+        {"$ref": "#/$defs/speech_progress"},
+        {"$ref": "#/$defs/speech_end"},
+        {"$ref": "#/$defs/silence"},
+        {"$ref": "#/$defs/D_listen_close"},
+        {"$ref": "#/$defs/playout"},
+        {"$ref": "#/$defs/cancel"},
+        {"$ref": "#/$defs/D_cancelled"},
+        {"$ref": "#/$defs/capabilities"},
+        {"$ref": "#/$defs/result"},
+        {"$ref": "#/$defs/job"},
+        {"$ref": "#/$defs/job_ack"},
+        {"$ref": "#/$defs/notify"},
+        {"$ref": "#/$defs/health"},
+        {"$ref": "#/$defs/timing"}
+      ]
+    },
+    "S": {
+      "anyOf": [
+        {"$ref": "#/$defs/hello_ack"},
+        {"$ref": "#/$defs/error"},
+        {"$ref": "#/$defs/goodbye"},
+        {"$ref": "#/$defs/S_listen_close"},
+        {"$ref": "#/$defs/transcript"},
+        {"$ref": "#/$defs/reply_begin"},
+        {"$ref": "#/$defs/media_begin"},
+        {"$ref": "#/$defs/cue"},
+        {"$ref": "#/$defs/media_end"},
+        {"$ref": "#/$defs/turn_end"},
+        {"$ref": "#/$defs/cancel"},
+        {"$ref": "#/$defs/S_cancelled"},
+        {"$ref": "#/$defs/call"},
+        {"$ref": "#/$defs/job"},
+        {"$ref": "#/$defs/job_ack"}
+      ]
+    },
+    "uint": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+    "id": {"type": "integer", "minimum": 1, "maximum": 4294967295},
+    "clock": {"type": "integer", "minimum": 0, "maximum": 9007199254740991},
+    "opaque": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}(?![\\s\\S])"},
+    "upload": {"type": "integer", "minimum": 1, "maximum": 4294967295, "not": {"multipleOf": 2}},
+    "playback": {"type": "integer", "minimum": 2, "maximum": 4294967295, "multipleOf": 2},
+    "duration": {"type": "integer", "enum": [20, 40, 60]},
+    "durations": {"type": "array", "items": {"$ref": "#/$defs/duration"}, "maxItems": 3, "uniqueItems": true, "minItems": 1},
+    "payload": {"type": "integer", "minimum": 512, "maximum": 1275},
+    "offer": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/opaque"},
+      "maxItems": 64,
+      "uniqueItems": true,
+      "allOf": [{"contains": {"const": "half_duplex"}}, {"contains": {"const": "cancel"}}, {"contains": {"const": "playout"}}]
+    },
+    "selection": {
+      "type": "array",
+      "items": {"enum": ["half_duplex", "cancel", "playout", "silence", "tools", "vision", "bag", "schedule", "tuning", "expressions", "jobs", "resume"]},
+      "maxItems": 64,
+      "uniqueItems": true,
+      "allOf": [{"contains": {"const": "half_duplex"}}, {"contains": {"const": "cancel"}}, {"contains": {"const": "playout"}}]
+    },
+    "resume": {
+      "type": "object",
+      "properties": {
+        "sid": {"$ref": "#/$defs/opaque"},
+        "turn": {"$ref": "#/$defs/uint"},
+        "jobs": {
+          "type": "array",
+          "items": {"type": "object", "properties": {"id": {"$ref": "#/$defs/opaque"}, "revision": {"$ref": "#/$defs/uint"}}, "required": ["id", "revision"]},
+          "maxItems": 16,
+          "uniqueItems": true
+        }
+      },
+      "required": ["sid", "turn", "jobs"]
+    },
+    "tool": {
+      "enum": [
+        "status",
+        "volume",
+        "audio.get",
+        "audio.set",
+        "camera.capture",
+        "wifi.setup",
+        "schedule.list",
+        "schedule.set",
+        "schedule.clear",
+        "bag.scan",
+        "bag.select",
+        "bag.rename",
+        "bag.contents",
+        "bag.play",
+        "bag.light",
+        "bag.upload",
+        "bag.remove",
+        "job.status",
+        "job.cancel"
+      ]
+    },
+    "offset_us": {"type": "integer", "minimum": 1, "maximum": 604800000001},
+    "duration_us": {"type": "integer", "minimum": 0, "maximum": 604800000000},
+    "byte_count": {"type": "integer", "minimum": 0, "maximum": 1099511627776},
+    "count": {"type": "integer", "minimum": 0, "maximum": 4294967295},
+    "counters": {
+      "type": "object",
+      "properties": {
+        "device_reset": {"$ref": "#/$defs/offset_us"},
+        "device_app_entry": {"$ref": "#/$defs/offset_us"},
+        "device_first_visible_flush": {"$ref": "#/$defs/offset_us"},
+        "device_codec_ready": {"$ref": "#/$defs/offset_us"},
+        "device_first_clean_pcm": {"$ref": "#/$defs/offset_us"},
+        "device_wake_ready": {"$ref": "#/$defs/offset_us"},
+        "device_association_complete": {"$ref": "#/$defs/offset_us"},
+        "device_hello_complete": {"$ref": "#/$defs/offset_us"},
+        "device_queue_age_us": {"$ref": "#/$defs/duration_us"},
+        "cpu_wall_delta_us": {"$ref": "#/$defs/duration_us"},
+        "cpu_task_delta_us": {"$ref": "#/$defs/duration_us"},
+        "cpu_core0_idle_delta_us": {"$ref": "#/$defs/duration_us"},
+        "cpu_core1_idle_delta_us": {"$ref": "#/$defs/duration_us"},
+        "stack_minimum_headroom_bytes": {"$ref": "#/$defs/byte_count"},
+        "internal_free_bytes": {"$ref": "#/$defs/byte_count"},
+        "internal_minimum_bytes": {"$ref": "#/$defs/byte_count"},
+        "internal_largest_bytes": {"$ref": "#/$defs/byte_count"},
+        "internal_dma_free_bytes": {"$ref": "#/$defs/byte_count"},
+        "internal_dma_minimum_bytes": {"$ref": "#/$defs/byte_count"},
+        "internal_dma_largest_bytes": {"$ref": "#/$defs/byte_count"},
+        "psram_free_bytes": {"$ref": "#/$defs/byte_count"},
+        "psram_minimum_bytes": {"$ref": "#/$defs/byte_count"},
+        "psram_largest_bytes": {"$ref": "#/$defs/byte_count"},
+        "queue_high_water": {"$ref": "#/$defs/count"},
+        "lost_capture_blocks": {"$ref": "#/$defs/count"},
+        "sample_gaps": {"$ref": "#/$defs/count"},
+        "drops": {"$ref": "#/$defs/count"},
+        "underruns": {"$ref": "#/$defs/count"},
+        "stale_outputs": {"$ref": "#/$defs/count"},
+        "stale_effects": {"$ref": "#/$defs/count"},
+        "timeouts": {"$ref": "#/$defs/count"},
+        "reconnect_cause": {"type": "integer", "minimum": 1, "maximum": 11},
+        "fault_phase": {"type": "integer", "minimum": 1, "maximum": 13}
+      },
+      "additionalProperties": false
+    },
+    "marks": {
+      "type": "object",
+      "properties": {
+        "device_wake_detected": {"$ref": "#/$defs/offset_us"},
+        "device_button_received": {"$ref": "#/$defs/offset_us"},
+        "device_feedback_requested": {"$ref": "#/$defs/offset_us"},
+        "device_cue_submitted": {"$ref": "#/$defs/offset_us"},
+        "device_resume_requested": {"$ref": "#/$defs/offset_us"},
+        "device_listen_started": {"$ref": "#/$defs/offset_us"},
+        "device_playback_drained": {"$ref": "#/$defs/offset_us"},
+        "device_capture_eligible": {"$ref": "#/$defs/offset_us"},
+        "device_vad_started": {"$ref": "#/$defs/offset_us"},
+        "device_vad_ended": {"$ref": "#/$defs/offset_us"},
+        "device_preroll_start": {"$ref": "#/$defs/offset_us"},
+        "device_first_encode_ready": {"$ref": "#/$defs/offset_us"},
+        "device_first_uplink_write": {"$ref": "#/$defs/offset_us"},
+        "device_first_downlink_accepted": {"$ref": "#/$defs/offset_us"},
+        "device_first_downlink_decoded": {"$ref": "#/$defs/offset_us"},
+        "device_first_pcm_submitted": {"$ref": "#/$defs/offset_us"},
+        "device_tx_progress": {"$ref": "#/$defs/offset_us"},
+        "device_abort_received": {"$ref": "#/$defs/offset_us"},
+        "device_abort_last_old_pcm": {"$ref": "#/$defs/offset_us"},
+        "device_abort_output_dropped": {"$ref": "#/$defs/offset_us"},
+        "device_abort_turn_fenced": {"$ref": "#/$defs/offset_us"},
+        "device_abort_local_work_stopped": {"$ref": "#/$defs/offset_us"}
+      },
+      "additionalProperties": false
+    },
+    "hello": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "hello"},
+        "v": {"const": 1},
+        "minor": {"$ref": "#/$defs/uint"},
+        "max_payload": {"$ref": "#/$defs/payload"},
+        "board": {"enum": ["t25s", "sim", "web"]},
+        "build": {"$ref": "#/$defs/opaque"},
+        "up": {"$ref": "#/$defs/durations"},
+        "down": {"$ref": "#/$defs/durations"},
+        "caps": {"$ref": "#/$defs/offer"},
+        "resume": {"$ref": "#/$defs/resume"}
+      },
+      "required": ["type", "v", "minor", "max_payload", "board", "build", "up", "down", "caps"]
+    },
+    "hello_ack": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "hello_ack"},
+        "v": {"const": 1},
+        "sid": {"$ref": "#/$defs/opaque"},
+        "minor": {"$ref": "#/$defs/uint"},
+        "max_payload": {"$ref": "#/$defs/payload"},
+        "up": {"$ref": "#/$defs/duration"},
+        "down": {"$ref": "#/$defs/duration"},
+        "caps": {"$ref": "#/$defs/selection"},
+        "resume_state": {"enum": ["fresh", "context", "expired"]},
+        "utc_ms": {"$ref": "#/$defs/clock"}
+      },
+      "required": ["type", "v", "sid", "minor", "max_payload", "up", "down", "caps", "resume_state", "utc_ms"]
+    },
+    "error": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "error"},
+        "v": {"const": 1},
+        "sid": {"$ref": "#/$defs/opaque"},
+        "code": {"type": "string", "maxLength": 2048},
+        "fatal": {"type": "boolean"},
+        "turn": {"$ref": "#/$defs/id"},
+        "stream": {"$ref": "#/$defs/id"},
+        "retry_ms": {"$ref": "#/$defs/uint"}
+      },
+      "required": ["type", "v", "code", "fatal"],
+      "dependentRequired": {"turn": ["sid"], "stream": ["turn"]},
+      "anyOf": [
+        {
+          "properties": {"fatal": {"const": true}, "code": {"enum": ["unsupported_profile", "invalid_control", "invalid_media", "policy", "too_large", "overload"]}}
+        },
+        {
+          "properties": {
+            "fatal": {"const": false},
+            "code": {"enum": ["busy", "expired", "device_offline", "unsupported_tool", "invalid_argument", "media_gap", "provider_timeout", "retry_capture"]}
+          },
+          "required": ["sid"]
+        }
+      ]
+    },
+    "goodbye": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "goodbye"},
+        "v": {"const": 1},
+        "sid": {"$ref": "#/$defs/opaque"},
+        "reason": {"enum": ["idle", "sleep", "shutdown", "update", "reconnect"]}
+      },
+      "required": ["type", "v", "sid", "reason"]
+    },
+    "wake_event": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "wake_event"},
+        "v": {"const": 1},
+        "sid": {"$ref": "#/$defs/opaque"},
+        "turn": {"$ref": "#/$defs/id"},
+        "source": {"enum": ["model_a", "model_b", "button"]},
+        "greeting": {"type": "boolean"}
+      },
+      "required": ["type", "v", "sid", "turn", "source", "greeting"]
+    },
+    "listen_open": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "listen_open"},
+        "v": {"const": 1},
+        "sid": {"$ref": "#/$defs/opaque"},
+        "turn": {"$ref": "#/$defs/id"},
+        "stream": {"$ref": "#/$defs/upload"},
+        "origin": {"enum": ["wake", "button", "resume"]},
+        "mode": {"enum": ["auto", "manual"]},
+        "pre_samples": {"type": "integer", "minimum": 0, "maximum": 8000}
+      },
+      "required": ["type", "v", "sid", "turn", "stream", "origin", "mode", "pre_samples"]
+    },
+    "speech_start": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "speech_start"},
+        "v": {"const": 1},
+        "sid": {"$ref": "#/$defs/opaque"},
+        "turn": {"$ref": "#/$defs/id"},
+        "stream": {"$ref": "#/$defs/upload"},
+        "sample": {"$ref": "#/$defs/uint"}
+      },
+      "required": ["type", "v", "sid", "turn", "stream", "sample"]
+    },
+    "speech_progress": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "speech_progress"},
+        "v": {"const": 1},
+        "sid": {"$ref": "#/$defs/opaque"},
+        "turn": {"$ref": "#/$defs/id"},
+        "stream": {"$ref": "#/$defs/upload"},
+        "sample": {"$ref": "#/$defs/uint"},
+        "voiced": {"type": "boolean"}
+      },
+      "required": ["type", "v", "sid", "turn", "stream", "sample", "voiced"]
+    },
+    "speech_end": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "speech_end"},
+        "v": {"const": 1},
+        "sid": {"$ref": "#/$defs/opaque"},
+        "turn": {"$ref": "#/$defs/id"},
+        "stream": {"$ref": "#/$defs/upload"},
+        "sample": {"$ref": "#/$defs/uint"}
+      },
+      "required": ["type", "v", "sid", "turn", "stream", "sample"]
+    },
+    "silence": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "silence"},
+        "v": {"const": 1},
+        "sid": {"$ref": "#/$defs/opaque"},
+        "turn": {"$ref": "#/$defs/id"},
+        "stream": {"$ref": "#/$defs/upload"},
+        "sample": {"$ref": "#/$defs/uint"},
+        "samples": {"type": "integer", "minimum": 320, "maximum": 4800, "multipleOf": 320}
+      },
+      "required": ["type", "v", "sid", "turn", "stream", "sample", "samples"]
+    },
+    "D_listen_close": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "listen_close"},
+        "v": {"const": 1},
+        "sid": {"$ref": "#/$defs/opaque"},
+        "turn": {"$ref": "#/$defs/id"},
+        "stream": {"$ref": "#/$defs/upload"},
+        "reason": {"enum": ["stop", "limit"]},
+        "packets": {"$ref": "#/$defs/uint"},
+        "samples": {"$ref": "#/$defs/uint"}
+      },
+      "required": ["type", "v", "sid", "turn", "stream", "reason", "packets", "samples"]
+    },
+    "S_listen_close": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "listen_close"},
+        "v": {"const": 1},
+        "sid": {"$ref": "#/$defs/opaque"},
+        "turn": {"$ref": "#/$defs/id"},
+        "stream": {"$ref": "#/$defs/upload"},
+        "reason": {"enum": ["endpoint", "timeout"]},
+        "packets": {"$ref": "#/$defs/uint"},
+        "samples": {"$ref": "#/$defs/uint"}
+      },
+      "required": ["type", "v", "sid", "turn", "stream", "reason", "packets", "samples"]
+    },
+    "transcript": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "transcript"},
+        "v": {"const": 1},
+        "sid": {"$ref": "#/$defs/opaque"},
+        "turn": {"$ref": "#/$defs/id"},
+        "text": {"type": "string", "maxLength": 2048},
+        "final": {"type": "boolean"}
+      },
+      "required": ["type", "v", "sid", "turn", "text", "final"],
+      "anyOf": [{"properties": {"final": {"const": false}}}, {"properties": {"text": {"minLength": 1}}}]
+    },
+    "reply_begin": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "reply_begin"},
+        "v": {"const": 1},
+        "sid": {"$ref": "#/$defs/opaque"},
+        "turn": {"$ref": "#/$defs/id"},
+        "kind": {"enum": ["answer", "greeting", "notice", "story"]}
+      },
+      "required": ["type", "v", "sid", "turn", "kind"]
+    },
+    "media_begin": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "media_begin"},
+        "v": {"const": 1},
+        "sid": {"$ref": "#/$defs/opaque"},
+        "turn": {"$ref": "#/$defs/id"},
+        "stream": {"$ref": "#/$defs/playback"},
+        "role": {"enum": ["answer", "filler", "greeting", "notice", "story"]}
+      },
+      "required": ["type", "v", "sid", "turn", "stream", "role"]
+    },
+    "cue": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "cue"},
+        "v": {"const": 1},
+        "sid": {"$ref": "#/$defs/opaque"},
+        "turn": {"$ref": "#/$defs/id"},
+        "stream": {"$ref": "#/$defs/playback"},
+        "sample": {"$ref": "#/$defs/uint"},
+        "emotion": {"$ref": "#/$defs/opaque"},
+        "caption": {"type": "string", "maxLength": 2048}
+      },
+      "required": ["type", "v", "sid", "turn", "stream", "sample", "emotion"]
+    },
+    "media_end": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "media_end"},
+        "v": {"const": 1},
+        "sid": {"$ref": "#/$defs/opaque"},
+        "turn": {"$ref": "#/$defs/id"},
+        "stream": {"$ref": "#/$defs/playback"},
+        "packets": {"$ref": "#/$defs/uint"},
+        "samples": {"$ref": "#/$defs/uint"}
+      },
+      "required": ["type", "v", "sid", "turn", "stream", "packets", "samples"]
+    },
+    "playout": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "playout"},
+        "v": {"const": 1},
+        "sid": {"$ref": "#/$defs/opaque"},
+        "turn": {"$ref": "#/$defs/id"},
+        "stream": {"$ref": "#/$defs/playback"},
+        "accepted": {"$ref": "#/$defs/uint"},
+        "played": {"$ref": "#/$defs/uint"},
+        "queued_ms": {"$ref": "#/$defs/uint"},
+        "underruns": {"$ref": "#/$defs/uint"},
+        "drained": {"type": "boolean"}
+      },
+      "required": ["type", "v", "sid", "turn", "stream", "accepted", "played", "queued_ms", "underruns", "drained"]
+    },
+    "turn_end": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "turn_end"},
+        "v": {"const": 1},
+        "sid": {"$ref": "#/$defs/opaque"},
+        "turn": {"$ref": "#/$defs/id"},
+        "outcome": {"enum": ["ok", "empty", "failed", "busy", "expired"]},
+        "next": {"enum": ["listen", "idle", "sleep"]}
+      },
+      "required": ["type", "v", "sid", "turn", "outcome", "next"]
+    },
+    "cancel": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "cancel"},
+        "v": {"const": 1},
+        "sid": {"$ref": "#/$defs/opaque"},
+        "turn": {"$ref": "#/$defs/id"},
+        "reason": {"enum": ["button", "superseded", "timeout", "backpressure", "media_gap", "shutdown"]},
+        "stream": {"$ref": "#/$defs/id"}
+      },
+      "required": ["type", "v", "sid", "turn", "reason"]
+    },
+    "D_cancelled": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "cancelled"},
+        "v": {"const": 1},
+        "sid": {"$ref": "#/$defs/opaque"},
+        "turn": {"$ref": "#/$defs/id"},
+        "playback_stream": {"$ref": "#/$defs/playback"},
+        "played": {"$ref": "#/$defs/uint"}
+      },
+      "required": ["type", "v", "sid", "turn"],
+      "dependentRequired": {"playback_stream": ["played"], "played": ["playback_stream"]}
+    },
+    "S_cancelled": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "cancelled"},
+        "v": {"const": 1},
+        "sid": {"$ref": "#/$defs/opaque"},
+        "turn": {"$ref": "#/$defs/id"},
+        "playback_stream": false,
+        "played": false
+      },
+      "required": ["type", "v", "sid", "turn"]
+    },
+    "capabilities": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "capabilities"},
+        "v": {"const": 1},
+        "sid": {"$ref": "#/$defs/opaque"},
+        "turn": {"$ref": "#/$defs/id"},
+        "revision": {"$ref": "#/$defs/uint"},
+        "tools": {"type": "array", "items": {"$ref": "#/$defs/tool"}, "maxItems": 64, "uniqueItems": true}
+      },
+      "required": ["type", "v", "sid", "revision", "tools"]
+    },
+    "call": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "call"},
+        "v": {"const": 1},
+        "sid": {"$ref": "#/$defs/opaque"},
+        "turn": {"$ref": "#/$defs/id"},
+        "id": {"$ref": "#/$defs/opaque"},
+        "name": {"$ref": "#/$defs/tool"},
+        "args": {"type": "object"},
+        "ttl_ms": {"type": "integer", "minimum": 1, "maximum": 30000}
+      },
+      "required": ["type", "v", "sid", "id", "name", "args", "ttl_ms"]
+    },
+    "result": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "result"},
+        "v": {"const": 1},
+        "sid": {"$ref": "#/$defs/opaque"},
+        "turn": {"$ref": "#/$defs/id"},
+        "id": {"$ref": "#/$defs/opaque"},
+        "status": {"enum": ["ok", "accepted", "pending", "busy", "denied", "invalid", "failed", "unknown"]},
+        "data": {"type": "object"}
+      },
+      "required": ["type", "v", "sid", "id", "status"]
+    },
+    "job": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "job"},
+        "v": {"const": 1},
+        "sid": {"$ref": "#/$defs/opaque"},
+        "turn": {"$ref": "#/$defs/id"},
+        "id": {"$ref": "#/$defs/opaque"},
+        "revision": {"$ref": "#/$defs/uint"},
+        "state": {"enum": ["queued", "running", "waiting_idle", "uploading", "done", "failed", "cancelled"]},
+        "progress": {"type": "integer", "minimum": 0, "maximum": 100},
+        "reason": {"type": "string", "maxLength": 2048}
+      },
+      "required": ["type", "v", "sid", "id", "revision", "state", "progress"]
+    },
+    "job_ack": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "job_ack"},
+        "v": {"const": 1},
+        "sid": {"$ref": "#/$defs/opaque"},
+        "turn": {"$ref": "#/$defs/id"},
+        "id": {"$ref": "#/$defs/opaque"},
+        "revision": {"$ref": "#/$defs/uint"}
+      },
+      "required": ["type", "v", "sid", "id", "revision"]
+    },
+    "notify": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "notify"},
+        "v": {"const": 1},
+        "sid": {"$ref": "#/$defs/opaque"},
+        "turn": {"$ref": "#/$defs/id"},
+        "kind": {"enum": ["departure", "job_done"]},
+        "ref": {"$ref": "#/$defs/opaque"},
+        "args": {"type": "object"}
+      },
+      "required": ["type", "v", "sid", "turn", "kind", "ref", "args"]
+    },
+    "health": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "health"},
+        "v": {"const": 1},
+        "sid": {"$ref": "#/$defs/opaque"},
+        "uptime_ms": {"$ref": "#/$defs/clock"},
+        "counters": {"$ref": "#/$defs/counters"}
+      },
+      "required": ["type", "v", "sid", "uptime_ms", "counters"]
+    },
+    "timing": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "timing"},
+        "v": {"const": 1},
+        "sid": {"$ref": "#/$defs/opaque"},
+        "turn": {"$ref": "#/$defs/id"},
+        "marks": {"$ref": "#/$defs/marks"}
+      },
+      "required": ["type", "v", "sid", "turn", "marks"]
+    }
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "byte_order": "big",
+  "header_bytes": 16,
+  "fields": [
+    {"field": "kind", "offset": 0, "width": 1, "minimum": 1, "maximum": 1},
+    {"field": "flags", "offset": 1, "width": 1, "minimum": 0, "maximum": 1},
+    {"field": "reserved", "offset": 2, "width": 2, "minimum": 0, "maximum": 0},
+    {"field": "stream", "offset": 4, "width": 4, "minimum": 1, "maximum": 4294967295},
+    {"field": "seq", "offset": 8, "width": 4, "minimum": 0, "maximum": 4294967294},
+    {"field": "sample", "offset": 12, "width": 4, "minimum": 0, "maximum": 4294967295}
+  ],
+  "final_mask": 1,
+  "payload_min": 1,
+  "cap_min": 512,
+  "cap_max": 1275,
+  "channels": 1,
+  "pcm_sample_bytes": 2,
+  "stream_step": 2,
+  "directions": {
+    "up": {
+      "sender": "D", "first_stream": 1, "parity": 1, "rate_hz": 16000,
+      "samples": {"20": 320, "40": 640, "60": 960}
+    },
+    "down": {
+      "sender": "S", "first_stream": 2, "parity": 0, "rate_hz": 24000,
+      "samples": {"20": 480, "40": 960, "60": 1440}
+    }
+  }
+}

@@ -176,6 +176,8 @@ Define immutable principal, device allowlist, household feature scope, per-devic
 
 **Own** `contracts/schema/` and `tools/schema/`
 
+**Status** Implemented in W0, see [evidence](evidence/PR-028.md).
+
 Publish the voice control JSON Schema and binary layout metadata with a pinned revision and digest. Supply deterministic checks for Python/C++ bindings and vector declarations. PR-005 retains ownership of voice vectors and PR-016 owns companion-service schemas and fixtures.
 
 - **Accept** A clean schema check verifies control shapes and binary field positions, widths, endian and limits. Both endpoints pin the same digest and validate their bindings before PR-017. The independently checked vectors cover rules that depend on negotiation, ordering or session state.

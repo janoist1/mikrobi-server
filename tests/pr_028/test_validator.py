@@ -1,0 +1,139 @@
+"""Small independent examples for every supported validation keyword."""
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tools.schema.validator import DRAFT, Schema, parse
+
+DOC = json.loads(Path("contracts/schema/control.schema.json").read_text())
+
+
+@pytest.mark.parametrize(
+    "rule,valid,invalid",
+    [
+        ({"type": "boolean"}, True, 1),
+        ({"type": "integer"}, 1, True),
+        ({"type": "integer"}, 1, 1.0),
+        ({"type": "string"}, "", []),
+        ({"type": "array"}, [], {}),
+        ({"type": "object"}, {}, []),
+        ({"const": 1}, 1, True),
+        ({"enum": [True, "b"]}, "b", 1),
+        ({"minimum": 2}, 2, 1),
+        ({"maximum": 2}, 2, 3),
+        ({"multipleOf": 2}, 4, 5),
+        ({"pattern": "ab"}, "cab", "ac"),
+        ({"minLength": 1}, "x", ""),
+        ({"maxLength": 1}, "é", "xy"),
+        ({"items": {"type": "integer"}}, [1], [1, False]),
+        ({"minItems": 1}, [0], []),
+        ({"maxItems": 1}, [0], [1, 2]),
+        ({"uniqueItems": True}, [True, 1], [{"x": 1}, {"x": 1}]),
+        ({"contains": {"const": 1}}, [0, 1], [0]),
+        ({"properties": {"a": {"type": "string"}}}, {"x": 2}, {"a": 2}),
+        ({"properties": {"a": False}}, {}, {"a": None}),
+        ({"required": ["a"]}, {"a": 0}, {}),
+        ({"additionalProperties": False}, {}, {"x": 1}),
+        ({"dependentRequired": {"a": ["b"]}}, {"a": 1, "b": 2}, {"a": 1}),
+        ({"anyOf": [{"const": 2}, {"const": 3}]}, 3, 0),
+        ({"allOf": [{"minimum": 2}, {"maximum": 3}]}, 2, 4),
+        ({"not": {"const": 2}}, 1, 2),
+        ({"$defs": {"n": {"const": 4}}, "$ref": "#/$defs/n"}, 4, 5),
+    ],
+)
+def test_keyword(rule: dict[str, Any], valid: object, invalid: object) -> None:
+    schema = Schema({"$schema": DRAFT, **rule})
+    assert schema.matches(valid)
+    assert not schema.matches(invalid)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"$schema": "wrong"},
+        {"$defs": {"unused": {"unknown": 1}}},
+        {"properties": {"a": {"format": "uuid"}}},
+        {"type": "number"},
+        {"anyOf": []},
+        {"allOf": {}},
+        {"not": None},
+        {"enum": []},
+        {"minimum": True},
+        {"maximum": "3"},
+        {"maxLength": -1},
+        {"minItems": -1},
+        {"multipleOf": 0},
+        {"required": ["a", "a"]},
+        {"dependentRequired": {"a": "x"}},
+        {"uniqueItems": 1},
+        {"pattern": "["},
+        {"items": 3},
+        {"additionalProperties": 0},
+        {"contains": []},
+        {"$ref": "#/$defs/absent"},
+        {"$defs": {"a": {"$ref": "#/$defs/a"}}},
+    ],
+)
+def test_bad_schema(bad: dict[str, Any]) -> None:
+    with pytest.raises(ValueError):
+        Schema({"$schema": DRAFT, **bad})
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b'{"a":1,"a":2}',
+        b'{"x":1e500}',
+        b'{"x":NaN}',
+        b'{"x":"\\ud800"}',
+        b'{"x":"\xff"}',
+        b'{"x":' + b"[" * 8 + b"]" * 8 + b"}",
+        json.dumps({"x": [0] * 65}).encode(),
+        json.dumps({"x": "é" * 1025}, ensure_ascii=False).encode(),
+        b"{}" + b" " * 8191,
+    ],
+)
+def test_envelope(raw: bytes) -> None:
+    with pytest.raises(ValueError):
+        parse(raw)
+
+
+def test_envelope_limits() -> None:
+    assert parse(b"{}" + b" " * 8190) == {}
+    assert type(parse(b'{"x":-0}')["x"]) is not int
+
+
+def test_direction_and_extension() -> None:
+    schema = Schema(DOC)
+    message = dict(
+        type="listen_close",
+        v=1,
+        sid="x",
+        turn=1,
+        stream=1,
+        packets=0,
+        samples=0,
+        reason="endpoint",
+        extra={"x": 0},
+    )
+    assert schema.matches(message)
+    assert schema.matches(message, "S")
+    assert not schema.matches(message, "D")
+    for field, value in [("stream", 2), ("sid", "x\n"), ("v", 2), ("turn", 2**32)]:
+        assert not schema.matches(message | {field: value})
+
+
+def test_service_fields() -> None:
+    schema = Schema(DOC)
+    call = dict(type="call", v=1, sid="x", id="x", name="audio.get", args={}, ttl_ms=30000)
+    assert schema.matches(call, "S")
+    assert not schema.matches(call, "D")
+    for field, value in [("args", []), ("name", "any"), ("ttl_ms", 30001), ("turn", 0)]:
+        assert not schema.matches(call | {field: value})
+    job = dict(type="job", v=1, sid="x", id="x", revision=1, state="queued", progress=100)
+    for sender in "DS":
+        assert schema.matches(job, sender)
+        assert not schema.matches(job | {"progress": 101}, sender)
