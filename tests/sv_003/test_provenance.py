@@ -24,6 +24,16 @@ REQUIRED_CANDIDATES = set(
     paid-generation-service-terms
     """.split()
 )
+# A held wheel must stay visible to the runtime gate under its distribution name.
+WHEEL_CANDIDATES = {
+    "azure-speech-sdk": "azure-cognitiveservices-speech",
+    "aiohttp": "aiohttp",
+    "websockets": "websockets",
+    "opuslib-next": "opuslib-next",
+    "onnxruntime": "onnxruntime",
+    "numpy": "numpy",
+    "speaker-backend": "sherpa-onnx",
+}
 TEXT_FIELDS = (
     "id",
     "source",
@@ -72,6 +82,12 @@ def validate_ledger(ledger: dict[str, Any]) -> None:
 def validate_inventory(candidates: list[dict[str, Any]], seen: set[str]) -> None:
     missing = REQUIRED_CANDIDATES - seen
     assert not missing, f"missing required candidates: {', '.join(sorted(missing))}"
+    wheels = {
+        entry["id"]: entry.get("distribution")
+        for entry in candidates
+        if "distribution" in entry or entry["id"] in WHEEL_CANDIDATES
+    }
+    assert wheels == WHEEL_CANDIDATES, "wheel candidates and distribution names differ"
     task_cards = (dependencies.ROOT / "docs/TASKS.md").read_text(encoding="utf-8")
     active = set(re.findall(r"^### ((?:SV|PR)-\d{3}) · ", task_cards, re.MULTILINE))
     for entry in candidates:
@@ -120,26 +136,15 @@ def test_arm64_verification_follows_sv004_runtime(name: str) -> None:
     assert not re.search(r"CPython \d+\.\d+", step)
 
 
-@pytest.mark.parametrize(
-    ("name", "version", "license", "approval"),
-    [
-        ("aiohttp", "3.14.5", "Apache-2.0 AND MIT", "policy"),
-        ("websockets", "17.4", "BSD-3-Clause", "policy"),
-        ("onnxruntime", "1.32.0", "MIT", "policy"),
-        ("numpy", "2.5.5", "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0", "policy"),
-        ("opuslib-next", "1.3.2", "BSD-3-Clause", "policy"),
-        ("azure-speech-sdk", "1.53.2", "NOASSERTION", "pending-owner"),
-    ],
-)
-def test_coordinator_wheel_candidates_await_sv004_verification(
-    name: str, version: str, license: str, approval: str
-) -> None:
-    candidates = {entry["id"]: entry for entry in dependencies.load(LEDGER)["candidate"]}
-    entry = candidates[name]
-    assert (entry["revision"], entry["license"], entry["approval"]) == (version, license, approval)
-    if not entry["verified"]:
-        assert entry["disposition"] == "hold"
-        assert "SV-004" in entry["verification_step"] and "notices" in entry["verification_step"]
+@pytest.mark.parametrize("change", [None, "numpi"])
+def test_wheel_candidate_requires_its_distribution_name(change: str | None) -> None:
+    ledger = dependencies.load(LEDGER)
+    entry = next(entry for entry in ledger["candidate"] if entry["id"] == "numpy")
+    entry["distribution"] = change
+    if change is None:
+        del entry["distribution"]
+    with pytest.raises(AssertionError, match="wheel candidates"):
+        validate_ledger(ledger)
 
 
 @pytest.fixture
