@@ -18,7 +18,10 @@ MANDATORY = ("half_duplex", "cancel", "playout")
 # `turn` only correlates these. They never change turn state.
 CORRELATED = {"health", "timing", "capabilities", "result", "job", "job_ack"}
 # Media has no turn field. The other handlers must also see a retired turn.
-OWN_TURN_CHECK = {"media", "error", "cancel", "cancelled", "wake_event", "notify", "listen_open"}
+OWN_TURN_CHECK = {"media", "error", "cancel", "cancelled"}
+OWN_TURN_CHECK |= {"wake_event", "notify", "listen_open", "media_begin"}
+# What a fence leaves in the queue of a blocked writer.
+SURVIVES_FENCE = {"cancel", "cancelled", "turn_end", *CORRELATED}
 
 
 @dataclass(frozen=True)
@@ -80,7 +83,7 @@ class Policy:
     minor: int = 0
     durations: tuple[int, ...] = (20, 60)
     max_payload: int = 512
-    caps: tuple[str, ...] = (*MANDATORY, "silence", "tools", "expressions", "resume")
+    caps: tuple[str, ...] = (*MANDATORY, "silence", "tools", "expressions", "resume", "schedule")
 
 
 def select_profile(hello: Message, policy: Policy) -> Message:
@@ -101,6 +104,7 @@ def select_profile(hello: Message, policy: Policy) -> Message:
 
 def confirm_selection(hello: Message, ack: Message) -> None:
     """The device checks what was offered. Only the server knows which offers it supports."""
+    resume = hello.get("resume") if "resume" in ack["caps"] else None
     offered = (
         ack["minor"] <= hello["minor"]
         and ack["up"] in hello["up"]
@@ -108,7 +112,8 @@ def confirm_selection(hello: Message, ack: Message) -> None:
         and 512 <= ack["max_payload"] <= hello["max_payload"]
         and ack["caps"] == [name for name in hello["caps"] if name in ack["caps"]]
         and set(MANDATORY) <= set(ack["caps"]) <= set(hello["caps"]) - {"overlap"}
-        and (ack["resume_state"] == "fresh" or {"resume"} <= set(ack["caps"]) & hello.keys())
+        and (ack["resume_state"] == "fresh") == (resume is None)
+        and (resume is None or ack["sid"] != resume["sid"])
     )
     fatal_unless(offered, "NEG-5", "unsupported_profile")
 
@@ -123,7 +128,29 @@ class Stream:
     ended: bool = False
     played: int = 0
     reported: int | None = None  # Packets the device has reported as accepted.
+    underruns: int = 0
+    role: str = ""
     last: Message | None = None
+    # Every (packets, position) this side reached with a whole frame or `silence`.
+    path: list[tuple[int, int]] = field(default_factory=lambda: [(0, 0)])
+
+    def advance(self, packets: int, samples: int) -> None:
+        self.packets, self.position = self.packets + packets, self.position + samples
+        self.path.append((self.packets, self.position))
+
+    def playable(self, packets: int) -> int:
+        """Samples in the first packets. A padded frame counts once its end was announced."""
+        whole = min(packets, self.packets - self.held) * self.frame
+        return self.position if packets == self.packets and self.ended else whole
+
+    def extends_to(self, packets: int, samples: int, silence: bool) -> bool:
+        """Whether the peer can have ended here, given what was accepted from it."""
+        more, gain = packets - self.packets, samples - self.position
+        if self.held:
+            return more == 0 and 0 < gain < self.frame
+        frames = -(-gain // self.frame)
+        short = gain % self.frame > 0
+        return gain >= 0 and more >= short and (frames == more or (silence and frames > more))
 
 
 @dataclass
@@ -131,23 +158,45 @@ class Turn:
     """The most recently opened turn. It stays readable after it retires."""
 
     id: int = 0
-    phase: str = "idle"  # reserved, capture, thinking, reply, playing or draining
+    # reserved, capture, thinking, reply, playing or draining. `ended`: the peer is done with it.
+    phase: str = "idle"
+    opener: str = "answer"  # greeting, notice, or answer for a turn with an upload
+    kind: str = ""  # Of the reply.
+    capture: Stream | None = None
+    reserved: bool = False  # Opened by a wake_event that announced a `listen_open`.
     upload: int = 0
     mode: str = "auto"
     pre: int = 0
-    crossed: bool = False  # An open that crossed the fence has already used its ID.
-    boundary: tuple[int, int] = (0, 0)  # Packets and valid samples of the closed upload.
+    streams: set[int] = field(default_factory=set)  # Every ID that the turn used.
     peer_close: tuple[str, int, int] | None = None
     final_text: bool = False
     outputs: list[Stream] = field(default_factory=list)  # Playback streams, latest last.
 
-    def allows(self, outcome: str) -> bool:
-        spoke = any(stream.played for stream in self.outputs)
-        if outcome == "ok":
-            return spoke
-        if outcome == "empty":
-            return self.phase == "thinking" and self.upload > 0 and not self.final_text
-        return outcome == "failed" or spoke or not self.outputs
+    @property
+    def main(self) -> Stream | None:
+        """The one stream that carries the reply itself."""
+        return self.outputs[-1] if self.outputs and self.outputs[-1].role != "filler" else None
+
+    def replies(self) -> tuple[str, ...]:
+        return ("answer", "story") if self.opener == "answer" else (self.opener,)
+
+    def admits(self, role: str) -> bool:
+        """TRN-4: fillers, then one stream of the reply's own kind."""
+        filler = role == "filler" and self.kind in {"answer", "story"}
+        return self.phase == "reply" and self.main is None and (filler or role == self.kind)
+
+    def allows(self, outcome: str, following: str) -> bool:
+        """TRN-5: what can have happened in this turn."""
+        spoke = self.main is not None and self.main.played > 0
+        silent = self.phase == "thinking" and self.upload > 0 and not self.final_text
+        fits = {
+            "ok": spoke,
+            "empty": silent and following != "sleep",
+            "busy": self.main is None,
+            "expired": self.main is None or spoke,
+            "failed": True,
+        }
+        return fits[outcome] and (self.opener, following) != ("notice", "listen")
 
 
 class Endpoint:
@@ -158,11 +207,14 @@ class Endpoint:
         self.state = "closed"  # closed, negotiating or open
         self.now_ms = 0
         self.effects: list[Message] = []
+        self.blocked = False  # The socket takes nothing now, so messages wait uncommitted.
+        self.queue: list[Message] = []
+        self.before = (Turn(), False)  # The previous turn, in case the open is withdrawn.
         self.inspect: Callable[[Message], bool] = lambda _media: True  # Opus packet check.
         self._reset("", 20, 20, ())
 
     def _reset(self, sid: str, up: int, down: int, caps: tuple[str, ...]) -> None:
-        self.sid, self.caps = sid, caps
+        self.sid, self.caps, self.queue, self.blocked = sid, caps, [], False
         self.frame = {"up": up * RATE["up"] // 1000, "down": down * RATE["down"] // 1000}
         self.turn = Turn()
         self.active = self.awaiting = self.acked = False
@@ -206,7 +258,11 @@ class Endpoint:
         self.effects.append({"effect": effect, "turn": self.turn.id, **values})
 
     def _send(self, kind: str, /, **fields: Any) -> None:
-        self.effects.append({"effect": "send", "message": {"type": kind, **fields}})
+        message = {"type": kind, **fields}
+        if self.blocked:
+            self.queue.append(message)
+        else:
+            self.effects.append({"effect": "send", "message": message})
 
     def _send_turn(self, kind: str, /, **fields: Any) -> None:
         self._send(kind, turn=self.turn.id, **fields)
@@ -217,19 +273,31 @@ class Endpoint:
             discard("SES-3")
         handler = getattr(self, f"on_{kind}", None)
         if kind in {"hello", "hello_ack"} or self.state == "negotiating":
-            allowed = self.state == "negotiating" and kind in {"hello", "hello_ack", "error"}
+            allowed = self.state == "negotiating" and self._may_start(m)
             fatal_unless(allowed and handler is not None, "NEG-1")
         elif kind in CORRELATED:
-            fatal_unless(m.get("turn", 0) <= self.turn.id, "IDS-1")
+            self._correlate(m)
             return
         elif kind not in OWN_TURN_CHECK:
             turn = m.get("turn", self.turn.id)
             fatal_unless(turn <= self.turn.id, "IDS-1")
-            if "turn" in m and kind != "media_begin" and not self._is_active(turn):
+            if "turn" in m and not self._is_active(turn):
+                if turn == self.turn.id and self.awaiting:
+                    self._follow(m)
                 discard("FEN-5")
         fatal_unless(handler is not None, "ENV-4")
         assert handler is not None
         handler(m)
+
+    def _may_start(self, m: Message) -> bool:
+        """NEG-1: what the peer may send before the acknowledgement."""
+        raise NotImplementedError
+
+    def _correlate(self, m: Message) -> None:
+        fatal_unless(m.get("turn", 0) <= self.turn.id, "IDS-1")
+
+    def _follow(self, m: Message) -> None:
+        """Hook for the device: a late control moves the phase that a late open is judged by."""
 
     def _is_active(self, turn: int) -> bool:
         return self.active and turn == self.turn.id
@@ -240,22 +308,32 @@ class Endpoint:
         return self.opened[way] + 2 if self.opened[way] else 2 - PARITY[way]
 
     def _open_turn(self, turn: int, phase: str) -> None:
+        self.before = self.turn, self.acked
         self.turn = Turn(turn, phase)
         self.active, self.awaiting, self.acked = True, False, False
 
     def _open_stream(self, way: str, stream: int) -> None:
         self.opened[way] = stream
+        self.turn.streams.add(stream)
         self.streams[way] = opened = Stream(stream, self.frame[way])
         if way == "down":
             self.turn.outputs.append(opened)
+        else:
+            self.turn.capture, self.turn.upload = opened, stream
 
     def _retire_open(self, way: str, turn: int, stream: int) -> NoReturn:
-        """Only an open that crossed this side's own unsettled cancel still consumes its ID."""
-        crossing = turn == self.turn.id and self.awaiting and not self.turn.crossed
-        fatal_unless(crossing and not (way == "up" and self.turn.upload), "FEN-5")
+        """An open that the peer sent before it saw this side's cancel still uses its ID."""
+        needed, following = {"up": ("reserved", "capture"), "down": ("reply", "playing")}[way]
+        crossing = turn == self.turn.id and self.awaiting and self.turn.phase == needed
+        fatal_unless(crossing, "FEN-5")
         fatal_unless(stream == self._next_stream(way), "IDS-2")
-        self.opened[way], self.turn.crossed = stream, True
+        self.opened[way], self.turn.phase = stream, following
+        self.turn.streams.add(stream)
         discard("FEN-5")
+
+    def _check_trigger(self, m: Message) -> None:
+        """The diagnostic stream of a cancel or error is one that the turn used."""
+        fatal_unless(m.get("stream") in {None, *self.turn.streams}, "IDS-3")
 
     def _lookup(self, way: str, stream: int, code: str = "invalid_control") -> Stream:
         known = 0 < stream <= self.opened[way] and stream % 2 == PARITY[way]
@@ -284,8 +362,11 @@ class Endpoint:
         final = valid < stream.frame
         fields = {"seq": stream.packets, "sample": stream.position, "final": final}
         self._send("media", stream=stream.id, payload=payload, **fields)
-        stream.packets, stream.position = stream.packets + 1, stream.position + valid
-        stream.held = final
+        if final:
+            stream.packets, stream.position = stream.packets + 1, stream.position + valid
+            stream.held = True
+        else:
+            stream.advance(1, valid)
 
     def on_media(self, m: Message) -> None:
         stream = self._lookup(self.incoming, m["stream"], "invalid_media")
@@ -335,15 +416,49 @@ class Endpoint:
     def _fence(self) -> None:
         self.active = False
         self.streams = {"up": None, "down": None}
+        waiting, self.queue = self.queue, []
+        for m in reversed(waiting):
+            if m["type"] in SURVIVES_FENCE:
+                self.queue.insert(0, m)
+            else:
+                self._withdraw(m)
+
+    def _withdraw(self, m: Message) -> None:
+        """A message that the writer never committed did not happen: its IDs and counts are free."""
+        kind, way, turn = m["type"], self.outgoing, self.turn
+        stream = turn.capture if way == "up" else next(reversed(turn.outputs), None)
+        if kind in {"media", "silence"} and stream:
+            stream.packets -= kind == "media"
+            stream.position, stream.held = m["sample"], False
+        elif kind == "media_end" and stream:
+            stream.ended = False
+        elif kind in {"listen_open", "media_begin"}:
+            self.opened[way] = max(0, m["stream"] - 2)
+            turn.streams.discard(m["stream"])
+            turn.capture, turn.upload = (None, 0) if way == "up" else (turn.capture, turn.upload)
+            turn.outputs = turn.outputs[:-1]
+        if kind in {"wake_event", "notify"} or (kind == "listen_open" and not turn.reserved):
+            self.turn, self.acked = self.before
 
     def _cancel(self, reason: str) -> None:
+        turn = self.turn.id
         self._fence()
+        if self.turn.id != turn:
+            return  # The peer never saw this turn.
         self.awaiting = True
         self._send_turn("cancel", reason=reason)
 
     def _acknowledge(self) -> None:
         self.acked = True
         self._send_turn("cancelled")
+
+    def do_block(self) -> None:
+        self.blocked = True
+
+    def do_unblock(self) -> None:
+        self.blocked = False
+        self.effects += [{"effect": "send", "message": m} for m in self.queue]
+        self.queue = []
 
     def do_cancel(self, reason: str) -> None:
         refuse_unless(self.state == "open" and self.active, "FEN-2")
@@ -353,7 +468,10 @@ class Endpoint:
         fatal_unless(m["turn"] <= self.turn.id, "IDS-1")
         if m["turn"] < self.turn.id or self.acked:
             discard("FEN-3")
+        fatal_unless(self.turn.phase != "ended", "FEN-2")
+        self._check_trigger(m)
         self._fence()
+        self.turn.phase = "ended"
         self._acknowledge()
 
     def on_cancelled(self, m: Message) -> None:
@@ -361,7 +479,7 @@ class Endpoint:
         if m["turn"] < self.turn.id or not self.awaiting:
             discard("FEN-3")
         self._check_report(m)
-        self.awaiting = False
+        self.awaiting, self.turn.phase = False, "ended"
 
     def _check_report(self, m: Message) -> None:
         """Hook for the server, which validates the playback that a device reports."""
@@ -381,6 +499,8 @@ class Endpoint:
     def on_error(self, m: Message) -> None:
         if m["fatal"]:
             self._end_session()
-        elif "turn" in m and not self._is_active(m["turn"]):
+        elif "turn" in m:
             fatal_unless(m["turn"] <= self.turn.id, "IDS-1")
-            discard("FEN-5")
+            if not self._is_active(m["turn"]):
+                discard("FEN-5")
+            self._check_trigger(m)

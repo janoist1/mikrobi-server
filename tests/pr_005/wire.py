@@ -50,8 +50,10 @@ def _telemetry(message: str) -> Numbers:
 STREAM = {"turn": ID, "stream": ID}
 CLOSE = {**STREAM, "packets": U32, "samples": U32}
 CANCEL_REASONS = ("button", "superseded", "timeout", "backpressure", "media_gap", "shutdown")
-ERROR_CODES = (
+FATAL_CODES = (
     *("unsupported_profile", "invalid_control", "invalid_media", "policy", "too_large", "overload"),
+)
+RECOVERABLE_CODES = (
     *("busy", "expired", "device_offline", "unsupported_tool", "invalid_argument", "media_gap"),
     *("provider_timeout", "retry_capture"),
 )
@@ -60,7 +62,13 @@ OFFER = {"minor": U32, "max_payload": U32, "caps": Items(OPAQUE, 0, ARRAY_LIMIT)
 DURATIONS = Items({20, 40, 60}, 1, 3)
 JOBS = Items({"id": OPAQUE, "revision": U32}, 0, 16)
 EITHER: dict[str, dict[str, Any]] = {
-    "error": {"code": ERROR_CODES, "fatal": bool, "turn?": ID, "stream?": ID, "retry_ms?": U32},
+    "error": {
+        "code": FATAL_CODES + RECOVERABLE_CODES,
+        "fatal": bool,
+        "turn?": ID,
+        "stream?": ID,
+        "retry_ms?": U32,
+    },
     "goodbye": {"reason": ("idle", "sleep", "shutdown", "update", "reconnect")},
     "cancel": {"turn": ID, "reason": CANCEL_REASONS, "stream?": ID},
     "cancelled": {"turn": ID, "playback_stream?": ID, "played?": U32},
@@ -71,6 +79,7 @@ FROM_DEVICE: dict[str, dict[str, Any]] = {
         "resume?": {"sid": OPAQUE, "turn": U32, "jobs": JOBS},
     },
     "wake_event": {"turn": ID, "source": ("model_a", "model_b", "button"), "greeting": bool},
+    "notify": {"turn": ID, "kind": ("departure", "job_done"), "ref": OPAQUE, "args": dict},
     "listen_open": {
         **STREAM,
         "origin": ("wake", "button", "resume"),
@@ -109,6 +118,7 @@ FROM_SERVER: dict[str, dict[str, Any]] = {
 }
 TYPES = {"D": EITHER | FROM_DEVICE, "S": EITHER | FROM_SERVER}
 GATES = {"silence": "silence", "cue": "expressions", "call": "tools"}
+GATES |= {"notify departure": "schedule", "notify job_done": "jobs"}
 
 
 def malformed(rule: str) -> NoReturn:
@@ -200,7 +210,8 @@ def _fits(value: Message, fields: Message) -> bool:
     return True
 
 
-def check_control(m: Message, sender: str, sid: str, caps: tuple[str, ...]) -> None:
+def check_control(m: Message, sender: str, sid: str, caps: tuple[str, ...]) -> Message:
+    """Validate one control and return its declared members. Nothing else reaches the endpoint."""
     kind = m.get("type")
     fields = TYPES[sender].get(kind) if isinstance(kind, str) else None
     if type(m.get("v")) is not int or fields is None:
@@ -213,9 +224,17 @@ def check_control(m: Message, sender: str, sid: str, caps: tuple[str, ...]) -> N
     if kind == "cancelled":
         report = {"playback_stream", "played"} & m.keys()
         fatal_unless(not report or (sender == "D" and len(report) == 2), "FEN-3")
+    if kind == "error":
+        codes = FATAL_CODES if m["fatal"] else RECOVERABLE_CODES
+        fatal_unless(m["code"] in codes and ("turn" in m or "stream" not in m), "ENV-4")
     if sid and kind not in {"hello", "hello_ack"}:
-        fatal_unless(m.get("sid") == sid, "ENV-4")
-        fatal_unless(kind not in GATES or GATES[str(kind)] in caps, "ENV-5")
+        # A device that refuses the acknowledgement does not adopt its sid (ERR-1).
+        refusal = sender == "D" and kind == "error" and m["fatal"] and "sid" not in m
+        fatal_unless(refusal or m.get("sid") == sid, "ENV-4")
+        gate = GATES.get(f"notify {m['kind']}" if kind == "notify" else str(kind))
+        fatal_unless(gate is None or gate in caps, "ENV-5")
+    declared = {"type", "v", *(name.removesuffix(OPTIONAL) for name in fields)}
+    return {name: value for name, value in m.items() if name in declared}
 
 
 # Opus packet inspection, RFC 6716 section 3. Durations are in units of 0.1 ms.

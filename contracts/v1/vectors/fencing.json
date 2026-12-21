@@ -1,0 +1,392 @@
+{
+ "theme": "fencing",
+ "kind": "messages",
+ "vectors": [
+  {"id": "cancel-stops-server-writer", "topic": "cancelled-writer", "direction": "D->S",
+   "description": "D cancels during playback. S answers once and later turn 1 traffic is discarded.",
+   "rules": ["FEN-1", "FEN-3", "FEN-5"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"wake_event\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"source\":\"button\",\"greeting\":true}"},
+   {"from": "S", "text": "{\"type\":\"reply_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"kind\":\"greeting\"}"},
+   {"from": "S", "text": "{\"type\":\"media_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"role\":\"greeting\"}"},
+   {"from": "S", "hex": "01000000000000020000000000000000d8010203"},
+   {"from": "D", "text": "{\"type\":\"cancel\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"reason\":\"button\"}"},
+   {"from": "D", "text": "{\"type\":\"playout\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"accepted\":1,\"played\":480,\"queued_ms\":0,\"underruns\":0,\"drained\":false}"}
+  ],
+   "expected": [
+   {"result": "accept"},
+   {"result": "sent"},
+   {"result": "sent"},
+   {"result": "sent"},
+   {"result": "accept", "replies": [{"type": "cancelled", "turn": 1}]},
+   {"result": "discard"}
+  ]},
+  {"id": "cancel-late-reply-at-device", "topic": "cancelled-writer", "direction": "S->D",
+   "description": "D cancelled before the reply arrived. The late open retires stream 2, so its media is discarded and not fatal.",
+   "rules": ["FEN-2", "FEN-5", "IDS-3", "FEN-3"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"wake_event\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"source\":\"button\",\"greeting\":true}"},
+   {"from": "D", "text": "{\"type\":\"cancel\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"reason\":\"button\"}"},
+   {"from": "S", "text": "{\"type\":\"reply_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"kind\":\"greeting\"}"},
+   {"from": "S", "text": "{\"type\":\"media_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"role\":\"greeting\"}"},
+   {"from": "S", "hex": "01000000000000020000000000000000d8010203"},
+   {"from": "S", "hex": "010000000000000200000001000001e0d8010203"},
+   {"from": "S", "text": "{\"type\":\"media_end\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"packets\":2,\"samples\":960}"},
+   {"from": "S", "text": "{\"type\":\"cancelled\",\"v\":1,\"sid\":\"s1\",\"turn\":1}"}
+  ],
+   "expected": [
+   {"result": "sent"},
+   {"result": "sent"},
+   {"result": "discard"},
+   {"result": "discard"},
+   {"result": "discard"},
+   {"result": "discard"},
+   {"result": "discard"},
+   {"result": "accept"}
+  ]},
+  {"id": "cancel-late-upload-at-server", "topic": "cancelled-writer", "direction": "D->S",
+   "description": "S cancelled a reserved turn while D opened capture. Stream 1 is retired unseen and turn 2 uses 3.",
+   "rules": ["FEN-2", "FEN-5", "IDS-2", "IDS-3"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"wake_event\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"source\":\"model_a\",\"greeting\":false}"},
+   {"from": "S", "text": "{\"type\":\"cancel\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"reason\":\"timeout\"}"},
+   {"from": "D", "text": "{\"type\":\"listen_open\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":1,\"origin\":\"button\",\"mode\":\"auto\",\"pre_samples\":0}"},
+   {"from": "D", "hex": "0100000000000001000000000000000048010203"},
+   {"from": "D", "text": "{\"type\":\"cancelled\",\"v\":1,\"sid\":\"s1\",\"turn\":1}"},
+   {"from": "D", "text": "{\"type\":\"listen_open\",\"v\":1,\"sid\":\"s1\",\"turn\":2,\"stream\":3,\"origin\":\"button\",\"mode\":\"auto\",\"pre_samples\":0}"}
+  ],
+   "expected": [
+   {"result": "accept"},
+   {"result": "sent"},
+   {"result": "discard"},
+   {"result": "discard"},
+   {"result": "accept"},
+   {"result": "accept"}
+  ]},
+  {"id": "cancel-duplicate-after-fence", "topic": "cancelled-writer", "direction": "D->S",
+   "description": "A byte-identical duplicate after the fence is discarded as retired, a gap no longer cancels anything.",
+   "rules": ["MED-2", "IDS-3", "FEN-1"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"listen_open\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":1,\"origin\":\"button\",\"mode\":\"auto\",\"pre_samples\":0}"},
+   {"from": "D", "hex": "0100000000000001000000000000000048010203"},
+   {"from": "S", "text": "{\"type\":\"cancel\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"reason\":\"timeout\"}"},
+   {"from": "D", "hex": "0100000000000001000000000000000048010203"},
+   {"from": "D", "hex": "0100000000000001000000050000064048010203"}
+  ],
+   "expected": [
+   {"result": "accept"},
+   {"result": "accept", "media": {"stream": 1, "seq": 0, "sample": 0, "final": false, "payload_bytes": 4, "duration_ms": 20, "samples": 320, "end": 320}},
+   {"result": "sent"},
+   {"result": "discard"},
+   {"result": "discard"}
+  ]},
+  {"id": "cancel-played-reported", "topic": "cancelled-writer", "direction": "S->D",
+   "description": "S cancels after D played one of two frames.",
+   "rules": ["FEN-3"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"wake_event\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"source\":\"button\",\"greeting\":true}"},
+   {"from": "S", "text": "{\"type\":\"reply_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"kind\":\"greeting\"}"},
+   {"from": "S", "text": "{\"type\":\"media_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"role\":\"greeting\"}"},
+   {"from": "S", "hex": "01000000000000020000000000000000d8010203"},
+   {"from": "S", "hex": "010000000000000200000001000001e0d8010203"},
+   {"from": "D", "text": "{\"type\":\"playout\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"accepted\":2,\"played\":480,\"queued_ms\":20,\"underruns\":0,\"drained\":false}"},
+   {"from": "S", "text": "{\"type\":\"cancel\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"reason\":\"timeout\"}"}
+  ],
+   "expected": [
+   {"result": "sent"},
+   {"result": "accept"},
+   {"result": "accept"},
+   {"result": "accept", "media": {"stream": 2, "seq": 0, "sample": 0, "final": false, "payload_bytes": 4, "duration_ms": 20, "samples": 480, "end": 480}},
+   {"result": "accept", "media": {"stream": 2, "seq": 1, "sample": 480, "final": false, "payload_bytes": 4, "duration_ms": 20, "samples": 480, "end": 960}},
+   {"result": "sent"},
+   {"result": "accept", "replies": [{"type": "cancelled", "turn": 1, "playback_stream": 2, "played": 480}]}
+  ]},
+  {"id": "cancel-before-playout", "topic": "cancelled-writer", "direction": "S->D",
+   "description": "The stream was open but nothing had played.",
+   "rules": ["FEN-3"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"wake_event\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"source\":\"button\",\"greeting\":true}"},
+   {"from": "S", "text": "{\"type\":\"reply_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"kind\":\"greeting\"}"},
+   {"from": "S", "text": "{\"type\":\"media_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"role\":\"greeting\"}"},
+   {"from": "S", "text": "{\"type\":\"cancel\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"reason\":\"timeout\"}"}
+  ],
+   "expected": [
+   {"result": "sent"},
+   {"result": "accept"},
+   {"result": "accept"},
+   {"result": "accept", "replies": [{"type": "cancelled", "turn": 1, "playback_stream": 2, "played": 0}]}
+  ]},
+  {"id": "cancel-tool-call", "topic": "cancelled-writer", "direction": "S->D",
+   "description": "A call for the fenced turn arrives late and is not executed.",
+   "rules": ["FEN-1", "FEN-5"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout", "tools"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"wake_event\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"source\":\"button\",\"greeting\":true}"},
+   {"from": "D", "text": "{\"type\":\"cancel\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"reason\":\"button\"}"},
+   {"from": "S", "text": "{\"type\":\"call\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"id\":\"c1\",\"name\":\"status\",\"args\":{},\"ttl_ms\":1000}"}
+  ],
+   "expected": [
+   {"result": "sent"},
+   {"result": "sent"},
+   {"result": "discard"}
+  ]},
+  {"id": "open-of-older-turn", "topic": "cancelled-writer", "direction": "D->S",
+   "description": "Turn 2 captures on stream 3 when an open for turn 1 arrives. Nothing can have crossed, so the ID is reused.",
+   "rules": ["FEN-5", "IDS-1"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}, "state": {"opened": {"turn": 2, "up": 3, "down": 2}, "turn": {"id": 2, "phase": "capture"}, "stream": {"id": 3, "packets": 0, "samples": 0}}},
+   "input": [{"from": "D", "text": "{\"type\":\"listen_open\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":5,\"origin\":\"button\",\"mode\":\"auto\",\"pre_samples\":0}"}],
+   "expected": [{"result": "close", "code": "invalid_control", "close": 1002}]},
+  {"id": "open-after-settlement", "topic": "cancelled-writer", "direction": "D->S",
+   "description": "Turn 1 ended and its cancel is not outstanding.",
+   "rules": ["FEN-5", "IDS-1"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}, "state": {"opened": {"turn": 1, "up": 1, "down": 2}}},
+   "input": [{"from": "D", "text": "{\"type\":\"listen_open\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":3,\"origin\":\"button\",\"mode\":\"auto\",\"pre_samples\":0}"}],
+   "expected": [{"result": "close", "code": "invalid_control", "close": 1002}]},
+  {"id": "open-crossed-twice", "topic": "cancelled-writer", "direction": "D->S",
+   "description": "Only one open can cross the cancel of a turn.",
+   "rules": ["FEN-5"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"wake_event\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"source\":\"model_a\",\"greeting\":false}"},
+   {"from": "S", "text": "{\"type\":\"cancel\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"reason\":\"timeout\"}"},
+   {"from": "D", "text": "{\"type\":\"listen_open\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":1,\"origin\":\"button\",\"mode\":\"auto\",\"pre_samples\":0}"},
+   {"from": "D", "text": "{\"type\":\"listen_open\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":3,\"origin\":\"button\",\"mode\":\"auto\",\"pre_samples\":0}"}
+  ],
+   "expected": [
+   {"result": "accept"},
+   {"result": "sent"},
+   {"result": "discard"},
+   {"result": "close", "code": "invalid_control", "close": 1002}
+  ]},
+  {"id": "playback-open-of-older-turn", "topic": "cancelled-writer", "direction": "S->D",
+   "description": "media_begin for turn 1 while turn 2 is thinking.",
+   "rules": ["FEN-5", "IDS-1"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}, "state": {"opened": {"turn": 2, "up": 3, "down": 2}, "turn": {"id": 2, "phase": "thinking"}}},
+   "input": [{"from": "S", "text": "{\"type\":\"media_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":4,\"role\":\"answer\"}"}],
+   "expected": [{"result": "close", "code": "invalid_control", "close": 1002}]},
+  {"id": "listen-open-after-greeting-cancel", "topic": "cancelled-writer", "direction": "D->S",
+   "description": "S cancelled a greeting. A greeting never opens an upload, so none is in flight.",
+   "rules": ["FEN-5"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"wake_event\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"source\":\"button\",\"greeting\":true}"},
+   {"from": "S", "text": "{\"type\":\"cancel\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"reason\":\"timeout\"}"},
+   {"from": "D", "text": "{\"type\":\"listen_open\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":1,\"origin\":\"button\",\"mode\":\"auto\",\"pre_samples\":0}"}
+  ],
+   "expected": [
+   {"result": "accept"},
+   {"result": "sent"},
+   {"result": "close", "code": "invalid_control", "close": 1002}
+  ]},
+  {"id": "playback-open-after-undrained-cancel", "topic": "cancelled-writer", "direction": "S->D",
+   "description": "D cancelled during the filler. S cannot open the answer before the drain that D never reported.",
+   "rules": ["FEN-5"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"listen_open\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":1,\"origin\":\"button\",\"mode\":\"auto\",\"pre_samples\":0}"},
+   {"from": "D", "text": "{\"type\":\"listen_close\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":1,\"reason\":\"stop\",\"packets\":0,\"samples\":0}"},
+   {"from": "S", "text": "{\"type\":\"reply_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"kind\":\"answer\"}"},
+   {"from": "S", "text": "{\"type\":\"media_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"role\":\"filler\"}"},
+   {"from": "S", "hex": "01000000000000020000000000000000d8010203"},
+   {"from": "D", "text": "{\"type\":\"cancel\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"reason\":\"button\"}"},
+   {"from": "S", "text": "{\"type\":\"media_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":4,\"role\":\"answer\"}"}
+  ],
+   "expected": [
+   {"result": "sent"},
+   {"result": "sent"},
+   {"result": "accept"},
+   {"result": "accept"},
+   {"result": "accept", "media": {"stream": 2, "seq": 0, "sample": 0, "final": false, "payload_bytes": 4, "duration_ms": 20, "samples": 480, "end": 480}},
+   {"result": "sent"},
+   {"result": "close", "code": "invalid_control", "close": 1002}
+  ]},
+  {"id": "playback-open-after-drained-cancel", "topic": "cancelled-writer", "direction": "S->D",
+   "description": "The filler had drained, so the answer was in flight when D cancelled.",
+   "rules": ["FEN-5", "IDS-3"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"listen_open\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":1,\"origin\":\"button\",\"mode\":\"auto\",\"pre_samples\":0}"},
+   {"from": "D", "text": "{\"type\":\"listen_close\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":1,\"reason\":\"stop\",\"packets\":0,\"samples\":0}"},
+   {"from": "S", "text": "{\"type\":\"reply_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"kind\":\"answer\"}"},
+   {"from": "S", "text": "{\"type\":\"media_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"role\":\"filler\"}"},
+   {"from": "S", "hex": "01000000000000020000000000000000d8010203"},
+   {"from": "S", "text": "{\"type\":\"media_end\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"packets\":1,\"samples\":480}"},
+   {"from": "D", "text": "{\"type\":\"playout\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"accepted\":1,\"played\":480,\"queued_ms\":0,\"underruns\":0,\"drained\":true}"},
+   {"from": "D", "text": "{\"type\":\"cancel\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"reason\":\"button\"}"},
+   {"from": "S", "text": "{\"type\":\"media_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":4,\"role\":\"answer\"}"},
+   {"from": "S", "hex": "01000000000000040000000000000000d8010203"}
+  ],
+   "expected": [
+   {"result": "sent"},
+   {"result": "sent"},
+   {"result": "accept"},
+   {"result": "accept"},
+   {"result": "accept", "media": {"stream": 2, "seq": 0, "sample": 0, "final": false, "payload_bytes": 4, "duration_ms": 20, "samples": 480, "end": 480}},
+   {"result": "accept", "packets": 1, "valid_samples": 480, "trimmed_samples": 0},
+   {"result": "sent"},
+   {"result": "sent"},
+   {"result": "discard"},
+   {"result": "discard"}
+  ]},
+  {"id": "playback-open-after-reply-stream", "topic": "cancelled-writer", "direction": "S->D",
+   "description": "The reply stream had drained. Nothing may follow it, late or not.",
+   "rules": ["FEN-5", "TRN-4"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"wake_event\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"source\":\"button\",\"greeting\":true}"},
+   {"from": "S", "text": "{\"type\":\"reply_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"kind\":\"greeting\"}"},
+   {"from": "S", "text": "{\"type\":\"media_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"role\":\"greeting\"}"},
+   {"from": "S", "hex": "01000000000000020000000000000000d8010203"},
+   {"from": "S", "text": "{\"type\":\"media_end\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"packets\":1,\"samples\":480}"},
+   {"from": "D", "text": "{\"type\":\"playout\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"accepted\":1,\"played\":480,\"queued_ms\":0,\"underruns\":0,\"drained\":true}"},
+   {"from": "D", "text": "{\"type\":\"cancel\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"reason\":\"button\"}"},
+   {"from": "S", "text": "{\"type\":\"media_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":4,\"role\":\"greeting\"}"}
+  ],
+   "expected": [
+   {"result": "sent"},
+   {"result": "accept"},
+   {"result": "accept"},
+   {"result": "accept", "media": {"stream": 2, "seq": 0, "sample": 0, "final": false, "payload_bytes": 4, "duration_ms": 20, "samples": 480, "end": 480}},
+   {"result": "accept", "packets": 1, "valid_samples": 480, "trimmed_samples": 0},
+   {"result": "sent"},
+   {"result": "sent"},
+   {"result": "close", "code": "invalid_control", "close": 1002}
+  ]},
+  {"id": "playback-open-without-reply", "topic": "cancelled-writer", "direction": "S->D",
+   "description": "D cancelled while thinking and no `reply_begin` came before the open.",
+   "rules": ["FEN-5"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"wake_event\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"source\":\"button\",\"greeting\":true}"},
+   {"from": "D", "text": "{\"type\":\"cancel\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"reason\":\"button\"}"},
+   {"from": "S", "text": "{\"type\":\"media_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"role\":\"greeting\"}"}
+  ],
+   "expected": [
+   {"result": "sent"},
+   {"result": "sent"},
+   {"result": "close", "code": "invalid_control", "close": 1002}
+  ]},
+  {"id": "playback-open-crosses-capture-cancel", "topic": "cancelled-writer", "direction": "S->D",
+   "description": "D cancelled its capture while S's close, reply and open were in flight.",
+   "rules": ["FEN-5", "IDS-3"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"listen_open\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":1,\"origin\":\"button\",\"mode\":\"auto\",\"pre_samples\":0}"},
+   {"from": "D", "hex": "0100000000000001000000000000000048010203"},
+   {"from": "D", "text": "{\"type\":\"cancel\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"reason\":\"button\"}"},
+   {"from": "S", "text": "{\"type\":\"listen_close\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":1,\"reason\":\"endpoint\",\"packets\":1,\"samples\":320}"},
+   {"from": "S", "text": "{\"type\":\"reply_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"kind\":\"answer\"}"},
+   {"from": "S", "text": "{\"type\":\"media_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"role\":\"answer\"}"},
+   {"from": "S", "hex": "01000000000000020000000000000000d8010203"},
+   {"from": "S", "text": "{\"type\":\"cancelled\",\"v\":1,\"sid\":\"s1\",\"turn\":1}"}
+  ],
+   "expected": [
+   {"result": "sent"},
+   {"result": "sent"},
+   {"result": "sent"},
+   {"result": "discard"},
+   {"result": "discard"},
+   {"result": "discard"},
+   {"result": "discard"},
+   {"result": "accept"}
+  ]},
+  {"id": "playback-open-after-turn-end", "topic": "cancelled-writer", "direction": "S->D",
+   "description": "`turn_end` crossed D's cancel. S opens nothing after it.",
+   "rules": ["FEN-5"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"wake_event\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"source\":\"button\",\"greeting\":true}"},
+   {"from": "S", "text": "{\"type\":\"reply_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"kind\":\"greeting\"}"},
+   {"from": "D", "text": "{\"type\":\"cancel\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"reason\":\"button\"}"},
+   {"from": "S", "text": "{\"type\":\"turn_end\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"outcome\":\"failed\",\"next\":\"idle\"}"},
+   {"from": "S", "text": "{\"type\":\"media_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"role\":\"greeting\"}"}
+  ],
+   "expected": [
+   {"result": "sent"},
+   {"result": "accept"},
+   {"result": "sent"},
+   {"result": "discard"},
+   {"result": "close", "code": "invalid_control", "close": 1002}
+  ]},
+  {"id": "queued-media-at-cancel", "topic": "cancelled-writer", "direction": "D->S",
+   "description": "S's socket is blocked with a packet and the end control waiting when D cancels. Only the acknowledgement is written.",
+   "rules": ["FEN-1", "FEN-3"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"wake_event\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"source\":\"button\",\"greeting\":true}"},
+   {"from": "S", "text": "{\"type\":\"reply_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"kind\":\"greeting\"}"},
+   {"from": "S", "text": "{\"type\":\"media_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"role\":\"greeting\"}"},
+   {"from": "S", "hex": "01000000000000020000000000000000d8010203"},
+   {"event": "block"},
+   {"from": "S", "hex": "010000000000000200000001000001e0d8010203"},
+   {"from": "S", "text": "{\"type\":\"media_end\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"packets\":2,\"samples\":960}"},
+   {"from": "D", "text": "{\"type\":\"cancel\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"reason\":\"button\"}"},
+   {"event": "unblock"}
+  ],
+   "expected": [
+   {"result": "accept"},
+   {"result": "sent"},
+   {"result": "sent"},
+   {"result": "sent"},
+   {"result": "committed", "messages": []},
+   {"result": "queued"},
+   {"result": "queued"},
+   {"result": "accept", "replies": []},
+   {"result": "committed", "messages": [{"type": "cancelled", "turn": 1}]}
+  ]},
+  {"id": "queued-open-at-cancel", "topic": "cancelled-writer", "direction": "D->S",
+   "description": "S withdraws its own `media_begin`. D saw no playback and reports none, and stream 2 is still unused.",
+   "rules": ["FEN-1", "FEN-3", "TRN-2"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"wake_event\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"source\":\"button\",\"greeting\":true}"},
+   {"from": "S", "text": "{\"type\":\"reply_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"kind\":\"greeting\"}"},
+   {"event": "block"},
+   {"from": "S", "text": "{\"type\":\"media_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"role\":\"greeting\"}"},
+   {"from": "S", "text": "{\"type\":\"cancel\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"reason\":\"timeout\"}"},
+   {"event": "unblock"},
+   {"from": "D", "text": "{\"type\":\"cancelled\",\"v\":1,\"sid\":\"s1\",\"turn\":1}"},
+   {"from": "D", "text": "{\"type\":\"wake_event\",\"v\":1,\"sid\":\"s1\",\"turn\":2,\"source\":\"button\",\"greeting\":true}"},
+   {"from": "S", "text": "{\"type\":\"reply_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":2,\"kind\":\"greeting\"}"},
+   {"from": "S", "text": "{\"type\":\"media_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":2,\"stream\":2,\"role\":\"greeting\"}"}
+  ],
+   "expected": [
+   {"result": "accept"},
+   {"result": "sent"},
+   {"result": "committed", "messages": []},
+   {"result": "queued"},
+   {"result": "queued"},
+   {"result": "committed", "messages": [{"type": "cancel", "turn": 1, "reason": "timeout"}]},
+   {"result": "accept"},
+   {"result": "accept"},
+   {"result": "sent"},
+   {"result": "sent"}
+  ]},
+  {"id": "queued-upload-at-cancel", "topic": "cancelled-writer", "direction": "S->D",
+   "description": "D's captured packets wait when S cancels. They are never written.",
+   "rules": ["FEN-1", "FEN-3"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"listen_open\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":1,\"origin\":\"button\",\"mode\":\"auto\",\"pre_samples\":0}"},
+   {"event": "block"},
+   {"from": "D", "hex": "0100000000000001000000000000000048010203"},
+   {"from": "D", "hex": "0100000000000001000000010000014048010203"},
+   {"from": "S", "text": "{\"type\":\"cancel\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"reason\":\"timeout\"}"},
+   {"event": "unblock"}
+  ],
+   "expected": [
+   {"result": "sent"},
+   {"result": "committed", "messages": []},
+   {"result": "queued"},
+   {"result": "queued"},
+   {"result": "accept", "replies": []},
+   {"result": "committed", "messages": [{"type": "cancelled", "turn": 1}]}
+  ]}
+ ]
+}

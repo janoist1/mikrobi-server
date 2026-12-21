@@ -13,7 +13,7 @@ from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, initialize, invariant, precondition, rule
 
 from tests.pr_005 import mutants
-from tests.pr_005.harness import TURN, World
+from tests.pr_005.harness import ANSWER, TURNS, World
 from tests.pr_005.roles import Device, Server
 
 DURATIONS = [(20, 20), (60, 60), (60, 20), (20, 60)]
@@ -40,9 +40,9 @@ class Lifecycle(RuleBasedStateMachine):
     def server_acts(self, data: st.DataObject) -> None:
         self.world.act(data.draw(st.sampled_from(self.world.allowed("S"))))
 
-    @rule(steps=st.integers(1, len(TURN)))
-    def start_turn(self, steps: int) -> None:
-        self.world.start_turn(steps)
+    @rule(script=st.sampled_from([*TURNS]), steps=st.integers(1, len(ANSWER)))
+    def start_turn(self, script: str, steps: int) -> None:
+        self.world.start_turn(script, steps)
 
     @precondition(lambda self: any(self.world.wire.values()))
     @rule(sender=st.sampled_from("DS"), count=st.integers(1, 4))
@@ -50,16 +50,13 @@ class Lifecycle(RuleBasedStateMachine):
         for _ in range(count):
             self.world.deliver(sender)
 
-    @precondition(lambda self: self.world.late_callbacks())
-    @rule(data=st.data())
-    def late_callback(self, data: st.DataObject) -> None:
-        self.world.attempt(data.draw(st.sampled_from(self.world.late_callbacks())))
-
-    @precondition(lambda self: self.world.early_starts())
     @rule()
-    def early_starts(self) -> None:
-        for action in self.world.early_starts():
-            self.world.attempt(action)
+    def attempt_illegal(self) -> None:
+        self.world.attempt_illegal()
+
+    @rule()
+    def cross_close(self) -> None:
+        self.world.cross_close()
 
     @rule(role=st.sampled_from("DS"))
     def cancel(self, role: str) -> None:
@@ -99,12 +96,15 @@ def walk(seed: int, make_device: Callable[..., Device], make_server: Callable[[]
             world.deliver(role)
         elif choice < 0.65 and (actions := world.allowed(role)):
             world.act(rng.choice(actions))
-        elif choice < 0.8 and (illegal := world.late_callbacks() + world.early_starts()):
-            world.attempt(rng.choice(illegal))
+        elif choice < 0.75:
+            world.attempt_illegal()
+        elif choice < 0.78:
+            world.cross_close()
         elif choice < 0.88:
             world.cancel(role)
         elif choice < 0.98:
-            world.start_turn(rng.randint(1, len(TURN)))
+            script = rng.choice([*TURNS])
+            world.start_turn(script, rng.randint(1, len(TURNS[script])))
         else:
             world.reconnect(rng.choice(RECONNECTS))
         world.check()
@@ -114,7 +114,7 @@ def walk(seed: int, make_device: Callable[..., Device], make_server: Callable[[]
 
 SEEDS = range(200)
 SITUATIONS = {
-    "spoken turn",
+    *(f"spoken {opener}" for opener in ("answer", "greeting", "notice")),
     "crossed cancel",
     "S discards media",
     "S discards listen_open",

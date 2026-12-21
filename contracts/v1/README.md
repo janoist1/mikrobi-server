@@ -9,8 +9,9 @@ Each file has `theme`, `kind` and `vectors`. Every vector has `id`, `topic`, `de
 **`kind: "messages"`.** The receiver in `direction` (`D->S` or `S->D`) is the implementation under test. `input` is a list of steps and `expected` has one entry per step.
 
 - A step has `from` (`D` or `S`) and either `text`, one text message exactly as sent, or `hex`, the bytes of a message. `hex` is a binary message unless the step says `"frame": "text"`, used for invalid UTF-8.
-- A step from the side under test replays its own local decision. Its expected result is `sent`: it must emit this message.
-- A step `{"event": "reconnect"}` admits the same scope on a new socket at the same time, before S noticed the loss of the old one. Its expected `close` concerns the old socket (ADM-5).
+- A step from the side under test replays its own local decision. Its expected result is `sent`: it must emit this message. While the socket is blocked the result is `queued`: the message waits and is not committed.
+- A step `{"event": "reconnect"}` admits the same scope on a new socket at the same time, before S noticed the loss of the old one. Its expected `close` concerns the old socket (ADM-5), and the result is `accept` if that had already ended.
+- `{"event": "block"}` makes the socket of the side under test take nothing until `{"event": "unblock"}`. The result is `committed` with the exact `messages` that the socket then takes, in order and without the envelope members `v` and `sid`. A `cancelled` that is due while blocked waits too, so `replies` is empty. The deadline of FEN-8 does not pass in between.
 - S under test names its sessions `s1`, `s2` and so on.
 - `preconditions.session` is `open` or `negotiating`. `negotiated` holds the selected profile of an open session, whose `sid` is `s1`. `server` or `offer` holds the local data for a handshake, `scope` what admission resolved and `records` the stored sessions by `sid`. `state` holds the opened high-water marks, the active turn and its live stream. Without `state` the session has opened nothing.
 
@@ -19,6 +20,7 @@ Each file has `theme`, `kind` and `vectors`. Every vector has `id`, `topic`, `de
 | `accept` | Processed. `media` holds decoded fields: `samples` is the frame size and `end` the exclusive end of the frame before trimming. `packets`, `valid_samples` and `trimmed_samples` report the end that the receiver adopted, after a crossed close too. `selected` holds negotiated values and `restored_turns` the turns whose context S restores. `replies` holds messages that must follow at once. |
 | `discard` | Counted and ignored. No message and no other effect may follow. |
 | `cancel_turn` | The turn is fenced and `cancel` with `reason` goes out. The session stays open. |
+| `sent`, `queued`, `committed` | See the steps of the side under test above. |
 | `close` | Fatal error `code`, then WebSocket close `close`. |
 
 **`kind: "admission"`.** `input` is an HTTP request or a revocation, `expected` an HTTP status or a close. A revocation applies to the session that the request before it opened. `preconditions` lists what the listener knows. Header names are lower case.

@@ -1,17 +1,46 @@
 """Deliberate lifecycle bugs. Each switches off the model's own `check()`, so only the harness,
 which a real implementation will also face, can catch it."""
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from typing import NoReturn
+from typing import Any, NoReturn
 
-from tests.pr_005.model import Endpoint, Message, Stream, Turn
+from tests.pr_005.model import Endpoint, Event, Message, Step, Stream, Turn
 from tests.pr_005.roles import Device, Record, Scope, Server
 
 
 class Unchecked(Endpoint):
     def check(self) -> None:
         pass
+
+
+Change = Callable[[Message], Message]
+
+
+def lying(base: type[Endpoint], effect: str, change: Change) -> Any:
+    """An endpoint that works correctly but tells one thing wrongly, in a message or an effect."""
+
+    class Lying(Unchecked, base):  # type: ignore[misc, valid-type]
+        def step(self, event: Event, now_ms: int = 0) -> Step:
+            step = super().step(event, now_ms)
+            for shown in step.effects:
+                told = shown["message"] if shown["effect"] == "send" else shown
+                if told.get("type", told.get("effect")) == effect:
+                    told |= change(told)
+            return step
+
+    return Lying
+
+
+def silent(base: type[Endpoint], hidden: str) -> Any:
+    """An endpoint that never shows one kind of effect."""
+
+    class Silent(Unchecked, base):  # type: ignore[misc, valid-type]
+        def _effect(self, effect: str, **values: Any) -> None:
+            if effect != hidden:
+                super()._effect(effect, **values)
+
+    return Silent
 
 
 class LateAudio(Unchecked, Server):
@@ -136,8 +165,8 @@ class KeptBoundary(Unchecked, Device):
 class SilentSuccess(Unchecked, Server):
     """A turn whose synthesis gave no audio is reported as `ok`."""
 
-    def do_complete(self, sid: str, turn: int, outcome: str) -> None:
-        super().do_complete(sid, turn, outcome)
+    def do_complete(self, sid: str, turn: int, outcome: str, following: str = "idle") -> None:
+        super().do_complete(sid, turn, outcome, following)
         if outcome == "failed":
             self.effects[-1]["message"]["outcome"] = "ok"
 
@@ -145,10 +174,66 @@ class SilentSuccess(Unchecked, Server):
 class EmptySynthesis(Unchecked, Server):
     """`empty`, which means empty recognition, is used for empty synthesis."""
 
-    def do_complete(self, sid: str, turn: int, outcome: str) -> None:
-        super().do_complete(sid, turn, outcome)
+    def do_complete(self, sid: str, turn: int, outcome: str, following: str = "idle") -> None:
+        super().do_complete(sid, turn, outcome, following)
         if outcome == "failed" and self.turn.outputs:
             self.effects[-1]["message"]["outcome"] = "empty"
+
+
+class AnswerAfterAnswer(Unchecked, Server):
+    """Every sentence of an answer gets a stream of its own."""
+
+    def do_reply(self, sid: str, turn: int, kind: str) -> None:
+        super().do_reply(sid, turn, kind)
+        self.sentence = 0
+
+    def do_complete(self, sid: str, turn: int, outcome: str, following: str = "idle") -> None:
+        main = self.turn.main if self.active else None
+        if main and outcome == "ok" and not self.sentence:
+            self.sentence = 1
+            self._open_stream("down", self._next_stream("down"))
+            fields = {"stream": self.opened["down"], "role": self.turn.kind}
+            self._send_turn("media_begin", **fields)
+            return
+        super().do_complete(sid, turn, outcome, following)
+
+    sentence = 0
+
+
+class FillerIsAnswer(Unchecked, Server):
+    """A heard filler makes the turn `ok`, although the answer stream was empty."""
+
+    def do_complete(self, sid: str, turn: int, outcome: str, following: str = "idle") -> None:
+        heard = any(stream.played for stream in self.turn.outputs)
+        super().do_complete(sid, turn, outcome, following)
+        if outcome == "failed" and heard:
+            self.effects[-1]["message"]["outcome"] = "ok"
+
+
+class SecondUpload(Unchecked, Device):
+    """The microphone opens again in a turn that already had its upload."""
+
+    def do_listen(self, mode: str, pre: int) -> None:
+        if self.active and self.turn.phase == "thinking":
+            self.turn.phase = "reserved"
+        super().do_listen(mode, pre)
+
+
+class SecondTranscript(Unchecked, Server):
+    """A late recognition result is shown although the final one was already sent."""
+
+    def do_text(self, sid: str, turn: int, final: bool) -> None:
+        if self._is_active(turn) and sid == self.sid:
+            self.turn.final_text = False
+        super().do_text(sid, turn, final)
+
+
+class CueAfterEnd(Unchecked, Server):
+    """An expression arrives after the end of its stream was announced."""
+
+    def do_cue(self, sid: str, turn: int, stream: int) -> None:
+        live = self._stream_callback("down", sid, turn, stream)
+        self._send_turn("cue", stream=stream, sample=live.position, emotion="happy")
 
 
 class DuplexCapture(Unchecked, Device):
@@ -255,6 +340,51 @@ class SpentByAck(Unchecked, Server):
         self._forget(self.unconfirmed)
 
 
+class ConfirmedByAnySocket(Unchecked, Server):
+    """What confirms an acknowledgement is not tied to the socket that carried it."""
+
+    def do_admit(self, scope: Scope) -> None:
+        pending = self.unconfirmed
+        super().do_admit(scope)
+        self.unconfirmed = pending
+
+    def _receive(self, m: Message) -> None:
+        if m["type"] != "hello":
+            self._forget(self.unconfirmed)
+        super()._receive(m)
+
+
+class EarlyMessages(Unchecked, Server):
+    """Messages are handled before the hello."""
+
+    def _may_start(self, m: Message) -> bool:
+        return True
+
+
+class OpenAfterRevocation(Unchecked, Server):
+    """A revocation deletes the records but leaves the live socket open."""
+
+    def do_revoke(self, principal: str) -> None:
+        self._forget(list(self.records))
+
+
+class LastWords(Unchecked, Server):
+    """The end of the session still produces a message for the unfinished turn."""
+
+    def do_disconnect(self) -> None:
+        super().do_disconnect()
+        self._send_turn("turn_end", outcome="failed", next="idle")
+
+
+class ReplayedReply(Unchecked, Server):
+    """An accepted resume repeats the last reply."""
+
+    def on_hello(self, m: Message) -> None:
+        super().on_hello(m)
+        if self.context:
+            self._send("reply_begin", turn=1, kind="answer")
+
+
 class NeverSpent(Unchecked, Server):
     """The first client message does not consume the record, so an old offer works again."""
 
@@ -286,8 +416,13 @@ ALL = [
     Mutant("reused_stream_id", "IDS-2", server=ReusedStream),
     Mutant("reopen_before_settlement", "TRN-2", device=EagerReopen),
     Mutant("open_overtakes_acknowledgement", "TRN-2", device=OvertakenAck),
-    Mutant("ok_without_audio", "TRN-5: ok", server=SilentSuccess),
-    Mutant("empty_after_synthesis", "TRN-5: empty", server=EmptySynthesis),
+    Mutant("ok_without_audio", "TRN-5: .'ok'", server=SilentSuccess),
+    Mutant("empty_after_synthesis", "TRN-5: .'empty'", server=EmptySynthesis),
+    Mutant("ok_after_filler_only", "TRN-5: .'ok'", server=FillerIsAnswer),
+    Mutant("second_reply_stream", "TRN-4: \\w+ after", server=AnswerAfterAnswer),
+    Mutant("second_upload", "TRN-3: a second upload", device=SecondUpload),
+    Mutant("second_transcript", "TRN-3: transcript", server=SecondTranscript),
+    Mutant("cue_after_end", "TRN-4: cue", server=CueAfterEnd),
     Mutant("submitted_boundary_kept", "CLO-3: device", device=KeptBoundary),
     Mutant("capture_during_playback", "HDX-1", device=DuplexCapture),
     Mutant("padding_in_accepted_count", "CLO-2", server=PaddingHeard),
@@ -298,5 +433,115 @@ ALL = [
     Mutant(
         "record_spent_by_hello_ack", "RES-3: valid record refused after lost_ack", server=SpentByAck
     ),
+    Mutant(
+        "record_spent_by_other_socket",
+        "RES-3: valid record refused after lost_ack",
+        server=ConfirmedByAnySocket,
+    ),
     Mutant("record_never_spent", "RES-3: used twice", server=NeverSpent),
+    Mutant("message_before_hello", "NEG-1", server=EarlyMessages),
+    Mutant("revoked_socket_stays_open", "ADM-6: revocation", server=OpenAfterRevocation),
+    Mutant("message_after_session_end", "SES-3", server=LastWords),
+    Mutant("reply_replayed_after_resume", "RES-4", server=ReplayedReply),
+    # One untrue statement each
+    Mutant(
+        "session_id_reused",
+        "RES-1",
+        server=lying(Server, "hello_ack", lambda m: {"sid": "s1"}),
+    ),
+    Mutant("speaker_stays_silent", "MED-9: played differs", device=silent(Device, "play")),
+    Mutant(
+        "speaker_plays_padding",
+        "MED-9: the speaker",
+        device=lying(Device, "play", lambda m: {"samples": m["samples"] + 999}),
+    ),
+    Mutant(
+        "speaker_skips_samples",
+        "MED-9: played differs",
+        device=lying(Device, "play", lambda m: {"samples": m["samples"] - 1}),
+    ),
+    Mutant(
+        "playout_ahead_of_accepted",
+        "MED-9: played$",
+        device=lying(Device, "playout", lambda m: {"accepted": 0, "drained": False}),
+    ),
+    Mutant(
+        "playout_counts_too_many",
+        "MED-9: accepted$",
+        device=lying(Device, "playout", lambda m: {"accepted": m["accepted"] + 1}),
+    ),
+    Mutant(
+        "queue_counts_played_audio",
+        "MED-9: queued",
+        device=lying(Device, "playout", lambda m: {"queued_ms": m["accepted"] * 60 + 1}),
+    ),
+    Mutant(
+        "drained_before_end",
+        "MED-9: drained",
+        device=lying(Device, "playout", lambda m: {"drained": True}),
+    ),
+    Mutant(
+        "underruns_reset",
+        "MED-9: underruns",
+        device=lying(Device, "playout", lambda m: {"underruns": int(not m["drained"])}),
+    ),
+    Mutant(
+        "skipped_turn_id",
+        "IDS-1",
+        device=lying(Device, "wake_event", lambda m: {"turn": m["turn"] + 1}),
+    ),
+    Mutant(
+        "media_sequence_repeated",
+        "MED-4",
+        server=lying(Server, "media", lambda m: {"seq": 0}),
+    ),
+    Mutant(
+        "media_on_other_stream",
+        "IDS-3",
+        server=lying(Server, "media", lambda m: {"stream": m["stream"] + 2}),
+    ),
+    Mutant(
+        "wrong_end_count",
+        "MED-8: end counts",
+        server=lying(Server, "media_end", lambda m: {"packets": m["packets"] + 1}),
+    ),
+    Mutant(
+        "untrimmed_end",
+        "MED-8: playback end",
+        device=lying(
+            Device, "boundary", lambda m: {"samples": m["samples"] + m["trimmed"], "trimmed": 0}
+        ),
+    ),
+    Mutant(
+        "recognition_hears_padding",
+        "CLO-3: recognized",
+        server=lying(Server, "hear", lambda m: {"samples": m["samples"] + 1}),
+    ),
+    Mutant(
+        "silence_off_the_clock",
+        "MED-7: clock",
+        device=lying(Device, "silence", lambda m: {"sample": m["sample"] + m["samples"]}),
+    ),
+    Mutant(
+        "answer_kind_for_greeting",
+        "TRN-3: reply",
+        server=lying(Server, "reply_begin", lambda m: {"kind": "answer"}),
+    ),
+    Mutant(
+        "filler_in_greeting",
+        "TRN-4: filler after",
+        server=lying(
+            Server, "media_begin", lambda m: {"role": m["role"].replace("greeting", "filler")}
+        ),
+    ),
+    Mutant(
+        "listen_after_notice",
+        "TRN-5: .*notice turn",
+        server=lying(Server, "turn_end", lambda m: {"next": "listen"}),
+    ),
+    Mutant(
+        "sleep_after_empty_recognition",
+        "TRN-5: .'empty', 'sleep'",
+        server=lying(Server, "turn_end", lambda m: {"next": "sleep"}),
+    ),
 ]

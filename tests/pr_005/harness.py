@@ -18,7 +18,7 @@ from tests.pr_005.model import (
     Step,
 )
 from tests.pr_005.roles import Device, Scope, Server
-from tests.pr_005.view import OTHER, WAY, View
+from tests.pr_005.view import OPENERS, OTHER, WAY, View
 
 
 class Subject(Protocol):
@@ -32,27 +32,41 @@ Action = tuple[str, str, Message]  # (role, action, arguments)
 OWNER, INTRUDER = Scope("owner", "robot-1", "home-1"), Scope("intruder", "robot-2", "home-2")
 REBOUND = [OWNER._replace(device="robot-3"), OWNER._replace(household="home-3")]
 CLOSED: Message = {"effect": "close", "code": "policy", "close": 1008}
+IDENTITY = ("sid", "turn", "stream", "outcome", "following", "role", "kind")
 TURN_CALLBACKS: list[tuple[str, Message]] = [
     ("text", {"final": True}),
-    ("reply", {"kind": "answer"}),
-    ("begin", {"role": "answer"}),
+    *[("reply", {"kind": kind}) for kind in ("answer", "greeting", "notice", "story")],
+    *[("begin", {"role": role}) for role in ("answer", "filler", "greeting", "story")],
     ("tool", {"call": "late"}),
-    *[("complete", {"outcome": outcome}) for outcome in ("ok", "empty", "failed", "busy")],
+    *[("complete", {"outcome": o, "following": "idle"}) for o in ("ok", "empty", "busy")],
+    *[("complete", {"outcome": "failed", "following": n}) for n in ("idle", "listen")],
+    ("complete", {"outcome": "empty", "following": "sleep"}),
 ]
 STREAM_CALLBACKS: list[tuple[str, str, Message]] = [
     *[("S", "pcm", {"valid": 1, "payload": "late"}), ("S", "cue", {}), ("S", "finish", {})],
     *[("S", "endpoint", {"reason": "timeout"}), ("D", "render", {})],
 ]
 
-# One turn with a filler and an answer as (role, action, variant). It brings random runs quickly to
-# every phase. Variant 1 of a media action is the padded final frame.
-TURN = [
+# Whole turns as (role, action, variant), the longest one with a filler and an answer. They bring
+# random runs quickly to every phase. Variant 1 of a media action is the padded final frame.
+ANSWER = [
     *[("D", "listen", 0), ("D", "frame", 0), ("D", "frame", 1), ("D", "stop", 0)],
     *[("S", "text", 0), ("S", "reply", 0)],
     *[("S", "begin", 1), ("S", "pcm", 0), ("S", "finish", 0), ("D", "render", 0)],
     *[("S", "begin", 0), ("S", "pcm", 0), ("S", "pcm", 1)],
     *[("D", "render", 0), ("S", "finish", 0), ("D", "render", 0), ("S", "complete", 0)],
 ]
+SILENT = [*ANSWER[:10], ("S", "begin", 0), ("S", "finish", 0), ("D", "render", 0)]
+SHORT = [
+    *[("S", "reply", 0), ("S", "begin", 0), ("S", "pcm", 0), ("S", "finish", 0)],
+    *[("D", "render", 0), ("S", "complete", 0)],
+]
+TURNS = {
+    "answer": ANSWER,
+    "silent": [*SILENT, ("S", "complete", 0)],
+    "greeting": [("D", "wake", 0), *SHORT],
+}
+TURNS["notice"] = [("D", "notify", 0), *SHORT]
 
 
 @dataclass
@@ -67,6 +81,7 @@ class World:
         self.wire: dict[str, deque[Message]] = {"D": deque(), "S": deque()}  # Keyed by sender.
         self.speaker = "idle"
         self.heard: dict[Tag, int] = {}
+        self.rendered: dict[tuple[str, int], int] = {}  # Samples that reached the speaker.
         self.boundary: dict[str, tuple[int, int, int]] = {}  # Upload end that each side reported.
         self.tags: list[Tag] = []
         self.streams: list[tuple[str, int, int]] = []
@@ -89,6 +104,7 @@ class World:
         frame = v.frame["up"]
         if not v.turn and not v.unacknowledged:
             actions += [("wake", {"greeting": True}), ("wake", {"greeting": False})]
+            actions.append(("notify", {"kind": "departure"}))
         if self.speaker == "idle" and (actions or v.phase == "reserved"):
             actions += [("listen", {"mode": "auto", "pre": 0})]
             actions += [("listen", {"mode": "manual", "pre": frame})]
@@ -118,13 +134,13 @@ class World:
             if text:
                 actions.append(("text", {"final": False}))
         if v.phase == "thinking":
-            actions.append(("reply", {"kind": "answer"}))
+            actions += [("reply", {"kind": kind}) for kind in v.kinds()]
             if text:
                 actions.append(("text", {"final": True}))
         if v.phase == "reply":
-            actions += [("begin", {"role": "answer"}), ("begin", {"role": "filler"})]
+            actions += [("begin", {"role": role}) for role in v.roles()]
         if v.phase in {"thinking", "reply"}:
-            actions += [("complete", {"outcome": outcome}) for outcome in v.outcomes()]
+            actions += [("complete", {"outcome": o, "following": n}) for o, n in v.endings()]
         if v.phase == "playing":
             stream = {"stream": v.opened["down"]}
             actions += [("finish", stream), ("cue", stream)]
@@ -136,7 +152,12 @@ class World:
         tag = {"sid": v.sid, "turn": v.turn}
         return [("S", name, tag | args) for name, args in actions]
 
-    def early_starts(self) -> list[Action]:
+    def attempt_illegal(self) -> None:
+        """Try everything that is not due. A refusal has no effect, so all of it can be tried."""
+        for action in self._early_starts() + self._late_callbacks():
+            self._attempt(action)
+
+    def _early_starts(self) -> list[Action]:
         """Device starts that the phase, an unsettled turn or the speaker tail rules out."""
         starts: list[Action] = [
             ("D", "listen", {"mode": "auto", "pre": 0}),
@@ -144,7 +165,7 @@ class World:
         ]
         return self._illegal(starts)
 
-    def late_callbacks(self) -> list[Action]:
+    def _late_callbacks(self) -> list[Action]:
         """Callbacks of recent turns and streams, also of earlier sessions, that are not due."""
         late: list[Action] = []
         for sid, turn in self.tags[-4:]:
@@ -162,7 +183,7 @@ class World:
     @staticmethod
     def _identity(action: Action) -> tuple[object, ...]:
         role, name, args = action
-        return role, name, *[args.get(key) for key in ("sid", "turn", "stream", "outcome")]
+        return role, name, *[args.get(key) for key in IDENTITY]
 
     def act(self, action: Action) -> None:
         role, name, args = action
@@ -170,23 +191,30 @@ class World:
         if name == "tail_clear":
             self.speaker = "idle"
 
-    def attempt(self, action: Action) -> None:
+    def _attempt(self, action: Action) -> None:
         role, name, args = action
         step = self._subject(role).step(Do(name, args), self.now)
         for effect in step.effects:
             self._judge(role, effect)
         assert step.verdict == "refuse", f"FEN-6: {role} performed {name} {args}"
 
-    def start_turn(self, steps: int) -> None:
+    def start_turn(self, script: str, steps: int) -> None:
         """Play the first steps of an ordinary turn, leaving the last message in flight."""
         self.settle()
         if self.views["D"].turn:
             return
         if self.speaker == "tail":
             self.act(("D", "tail_clear", {}))
-        for role, name, variant in TURN[:steps]:
+        for role, name, variant in TURNS[script][:steps]:
             self.settle()
             self.act([action for action in self.allowed(role) if action[1] == name][variant])
+
+    def cross_close(self) -> None:
+        """Both sides close the upload while its last packet is still in flight."""
+        self.start_turn("answer", 2)
+        for role, name in [("D", "stop"), ("S", "endpoint")]:
+            for action in [action for action in self.allowed(role) if action[1] == name][:1]:
+                self.act(action)
 
     def cancel(self, role: str) -> None:
         if self.views[role].turn:
@@ -247,13 +275,19 @@ class World:
             view.check_emission(role, message)
             if role == "D" and message["type"] in {"listen_open", "media", "silence"}:
                 assert self.speaker == "idle", "HDX-1: capture during playback or its tail"
-            view.apply(role, message)
             if message["type"] == "turn_end" and message["outcome"] == "ok":
-                self.reached.add("spoken turn")
+                self.reached.add(f"spoken {view.opener}")
+            view.apply(role, message)
             self.wire[role].append(message)
             if message["type"] == "playout" and message["drained"] and self.speaker == "playing":
                 self.speaker = "tail"
-            if message["type"] in {"wake_event", "listen_open"}:
+            if message["type"] == "playout":
+                heard = self.rendered.get((view.sid, message["stream"]), 0)
+                assert message["played"] == heard, "MED-9: played differs from the speaker"
+            if message["type"] == "cancelled" and "played" in message:
+                heard = self.rendered.get((view.sid, message["playback_stream"]), 0)
+                assert message["played"] == heard, "FEN-3: played differs from the speaker"
+            if message["type"] in OPENERS:
                 self.tags.append((view.sid, message["turn"]))
             if message["type"] in {"listen_open", "media_begin"}:
                 self.streams.append((view.sid, message["turn"], message["stream"]))
@@ -266,7 +300,11 @@ class World:
         assert view.turn and effect["turn"] == view.turn, f"FEN-1: {kind} for a retired turn"
         if kind == "play":
             assert view.phase in {"playing", "draining"}, "HDX-1: playback outside the reply"
-            self.speaker = "playing"
+            assert effect["stream"] == view.opened["down"], "IDS-3: playback of an old stream"
+            self.speaker, key = "playing", (view.sid, effect["stream"])
+            self.rendered[key] = self.rendered.get(key, 0) + effect["samples"]
+            valid = self.rendered[key] <= view.position
+            assert valid, "MED-9: the speaker played more than the valid samples"
         if kind == "boundary":
             end = (effect["stream"], effect["packets"], effect["samples"])
             if effect["stream"] == view.upload:
@@ -330,6 +368,7 @@ class World:
             self._handshake("expired", "RES-3: used twice", offer=self.spent, lost=True)
         if kind == "lost_ack":
             self._handshake("context", "RES-2: valid resume", lost=True)
+            self._stray_socket()
         if kind in {"expired", "rebound", "revoked"}:
             self._handshake("expired", f"RES-2: {kind} record was used")
             self.known = []
@@ -338,6 +377,14 @@ class World:
             self.known = []
         else:
             self._handshake("context", f"RES-3: valid record refused after {kind}")
+
+    def _stray_socket(self) -> None:
+        """A socket that fails before its hello says nothing about the acknowledgement."""
+        self.server.step(Do("admit", {"scope": OWNER}), self.now)
+        stray: Message = {"type": "error", "code": "busy", "fatal": False}
+        step = self.server.step(Receive(stray), self.now)
+        assert step.verdict == "fatal", "NEG-1: accepted before hello"
+        self.half_open = False
 
     def _revoke(self) -> None:
         """The server ends the live session by itself. What is in flight no longer matters."""
@@ -351,6 +398,8 @@ class World:
         self.known += [(view.sid, turn) for turn in range(1, view.settled() + 1)]
         for role in "DS":
             step = self._subject(role).step(Do("disconnect"), self.now)
+            due = role == "D" and self.speaker == "playing"
+            assert len(step.effects) >= due, "FEN-1: no mute at the end of the session"
             assert all(e["effect"] == "mute" for e in step.effects), "SES-3: effect after the end"
             self.wire[role].clear()
         self.speaker = "tail" if self.speaker == "playing" else self.speaker

@@ -2,10 +2,12 @@
 
 from dataclasses import dataclass, field
 
-from tests.pr_005.model import PARITY, Message
+from tests.pr_005.model import PARITY, RATE, Message
 
 OTHER = {"D": "S", "S": "D"}
 WAY = {"D": "up", "S": "down"}
+OPENERS = {"wake_event", "notify", "listen_open"}
+NEXT = ("idle", "listen", "sleep")
 
 
 @dataclass
@@ -29,28 +31,36 @@ class View:
     accepted: int = 0
     played: int = 0
     final_text: bool = False
-    attempted: bool = False  # A playback stream was opened in the turn.
-    spoke: bool = False
+    opener: str = ""  # greeting, notice, or answer for a turn with an upload
+    kind: str = ""  # Of the reply.
+    role: str = ""  # Of the latest playback stream.
+    spoke: bool = False  # The stream that carries the reply was heard.
+    underruns: int = 0
     playback: tuple[int, int] | None = None  # Latest (stream, played), also after a fence.
 
     def retire(self) -> None:
         self.turn, self.phase, self.upload, self.mode, self.pre = 0, "idle", 0, "auto", 0
         self.packets = self.position = self.accepted = self.played = 0
-        self.sealed = self.final_text = self.attempted = self.spoke = False
+        self.sealed = self.final_text = self.spoke = False
+        self.opener = self.kind = self.role = ""
+        self.underruns = 0
 
     def _stream(self, way: str, stream: int) -> None:
         self.opened[way] = stream
-        self.packets = self.position = self.accepted = self.played = 0
+        self.packets = self.position = self.accepted = self.played = self.underruns = 0
         self.sealed = False
 
     def apply(self, sender: str, m: Message) -> None:
         kind = m["type"]
-        if kind in {"wake_event", "listen_open"} and m["turn"] > self.high:
+        if kind in OPENERS and m["turn"] > self.high:
             self.turn = self.high = m["turn"]
-            self.playback = None
+            self.playback, self.opener = None, "answer"
         match kind:
             case "wake_event":
                 self.phase = "thinking" if m["greeting"] else "reserved"
+                self.opener = "greeting" if m["greeting"] else "answer"
+            case "notify":
+                self.phase, self.opener = "thinking", "notice"
             case "listen_open":
                 self._stream("up", m["stream"])
                 self.phase, self.upload = "capture", m["stream"]
@@ -66,15 +76,16 @@ class View:
             case "transcript":
                 self.final_text = m["final"]
             case "reply_begin":
-                self.phase = "reply"
+                self.phase, self.kind = "reply", m["kind"]
             case "media_begin":
                 self._stream("down", m["stream"])
-                self.phase, self.attempted, self.playback = "playing", True, (m["stream"], 0)
+                self.phase, self.role, self.playback = "playing", m["role"], (m["stream"], 0)
             case "playout":
                 self.accepted, self.played = m["accepted"], m["played"]
-                self.playback = (m["stream"], m["played"])
+                self.playback, self.underruns = (m["stream"], m["played"]), m["underruns"]
                 if m["drained"]:
-                    self.phase, self.spoke = "reply", self.spoke or m["played"] > 0
+                    self.phase = "reply"
+                    self.spoke = self.role != "filler" and m["played"] > 0
             case "turn_end":
                 self.retire()
             case "cancel":
@@ -89,11 +100,25 @@ class View:
         """Last turn the device may report as terminal when it resumes."""
         return self.high - (self.turn > 0 or "D" in self.unacknowledged)
 
-    def outcomes(self) -> list[str]:
-        """TRN-5: the outcomes that fit the turn so far, the usual one first."""
+    def endings(self) -> list[tuple[str, str]]:
+        """TRN-5: each (outcome, next) that fits the turn so far, the usual one first."""
         silent = self.phase == "thinking" and self.upload > 0 and not self.final_text
-        fits = {"ok": self.spoke, "empty": silent, "busy": self.spoke or not self.attempted}
-        return [*[outcome for outcome, fit in fits.items() if fit], "failed"]
+        waiting = self.role in {"", "filler"}
+        fits = {"ok": self.spoke, "empty": silent, "busy": waiting}
+        fits["expired"] = waiting or self.spoke
+        fits["failed"] = True
+        pairs = [(o, following) for o, fit in fits.items() if fit for following in NEXT]
+        never = {("empty", "sleep")}
+        return [p for p in pairs if p not in never and (self.opener, p[1]) != ("notice", "listen")]
+
+    def kinds(self) -> list[str]:
+        return ["answer", "story"] if self.opener == "answer" else [self.opener]
+
+    def roles(self) -> list[str]:
+        """TRN-4: the roles that the next playback stream may have."""
+        if self.role not in {"", "filler"}:
+            return []
+        return [self.kind, "filler"] if self.opener == "answer" else [self.kind]
 
     def is_stale(self, sender: str, m: Message) -> bool:
         """Whether a conforming receiver has to discard this message."""
@@ -102,7 +127,7 @@ class View:
         if m["type"] == "media":
             way, live = WAY[sender], {"D": "capture", "S": "playing"}[sender]
             return m["stream"] != self.opened[way] or self.phase != live
-        if m["type"] in {"wake_event", "listen_open"} and m["turn"] == self.high + 1:
+        if m["type"] in OPENERS and m["turn"] == self.high + 1:
             return False
         if m["type"] in {"silence", "listen_close"} and sender == "D":
             return m["turn"] != self.turn or self.phase != "capture"
@@ -116,7 +141,7 @@ class View:
             report = (m["playback_stream"], m["played"]) if "playback_stream" in m else None
             latest = self.playback if role == "D" else None
             assert report == latest, f"FEN-3: reported {report}, last playback {latest}"
-        elif kind in {"wake_event", "listen_open"} and turn != self.turn:
+        elif kind in OPENERS and turn != self.turn:
             assert turn == self.high + 1, "IDS-1: turn IDs are consecutive and never reused"
             assert not self.turn and not self.unacknowledged, "TRN-2: previous turn unsettled"
         else:
@@ -133,13 +158,39 @@ class View:
         if kind in {"listen_close", "media_end"}:
             self._check_end(role, m)
         if kind == "turn_end":
-            fits = self.phase in {"thinking", "reply"} and m["outcome"] in self.outcomes()
-            assert fits, f"TRN-5: {m['outcome']} does not fit the turn"
+            ending = m["outcome"], m["next"]
+            fits = self.phase in {"thinking", "reply"} and ending in self.endings()
+            assert fits, f"TRN-5: {ending} does not fit the {self.opener} turn"
+        if kind == "listen_open":
+            assert self.phase in {"idle", "reserved"}, "TRN-3: a second upload"
+        if kind == "transcript":
+            due = self.phase == "thinking" or (self.phase == "capture" and not m["final"])
+            assert due and self.upload and not self.final_text, "TRN-3: transcript out of order"
+        if kind == "reply_begin":
+            assert self.phase == "thinking" and m["kind"] in self.kinds(), "TRN-3: reply"
+        if kind == "media_begin":
+            due = self.phase == "reply" and m["role"] in self.roles()
+            assert due, f"TRN-4: {m['role']} after {self.role or 'nothing'}"
+        if kind == "silence":
+            assert self.phase == "capture" and not self.sealed, "MED-7: no open upload"
+            assert m["sample"] == self.position >= self.pre, "MED-7: clock"
+        if kind == "cue":
+            assert self.phase == "playing", "TRN-4: cue without media to come"
         if kind == "playout":
-            assert self.accepted <= m["accepted"] <= self.packets, "MED-9: accepted"
-            assert self.played <= m["played"] <= self.position, "MED-9: played"
-            done = self.phase == "draining" and m["played"] == self.position
-            assert done or not m["drained"], "MED-9: drained before the end"
+            self._check_playout(m)
+
+    def _check_playout(self, m: Message) -> None:
+        frame = self.frame["down"]
+        assert self.phase in {"playing", "draining"}, "MED-9: nothing plays"
+        assert self.accepted <= m["accepted"] <= self.packets, "MED-9: accepted"
+        prefix = min(m["accepted"] * frame, self.position)
+        assert self.played <= m["played"] <= prefix, "MED-9: played"
+        assert m["underruns"] >= self.underruns, "MED-9: underruns"
+        waiting = m["accepted"] * frame - m["played"]
+        assert m["queued_ms"] * RATE["down"] <= waiting * 1000, "MED-9: queued"
+        whole = (m["accepted"], m["played"]) == (self.packets, self.position)
+        done = self.phase == "draining" and whole and m["queued_ms"] == 0
+        assert done or not m["drained"], "MED-9: drained before the end"
 
     def _check_end(self, role: str, m: Message) -> None:
         if m["type"] == "listen_close" and role == "S":

@@ -71,14 +71,19 @@ class Side:
         self.end.opened = {"up": opened["up"], "down": opened["down"]}
         self.end.turn = Turn(opened["turn"])
         if turn := state.get("turn"):
-            upload = opened["up"] if turn["phase"] == "capture" else 0
-            self.end.turn, self.end.active = Turn(turn["id"], turn["phase"], upload), True
+            kind = "answer" if opened["up"] else "greeting"
+            self.end.turn = Turn(turn["id"], turn["phase"], opener=kind, kind=kind)
+            self.end.active = True
         if live := state.get("stream"):
             way = "up" if live["id"] % 2 else "down"
             stream = Stream(live["id"], self.end.frame[way], live["packets"], live["samples"])
-            stream.ended = turn["phase"] == "draining"
+            stream.ended, stream.role = turn["phase"] == "draining", self.end.turn.kind
+            stream.path = [(live["packets"], live["samples"])]
             self.end.streams[way] = stream
-            self.end.turn.outputs = [stream] if way == "down" else []
+            if way == "down":
+                self.end.turn.outputs = [stream]
+            else:
+                self.end.turn.capture, self.end.turn.upload = stream, stream.id
 
     def _negotiating(self, given: Message) -> None:
         self.end.state = "negotiating"
@@ -103,18 +108,21 @@ class Side:
         frame_ms = self.end.frame[way] * 1000 // RATE[way]
         return well_formed(bytes.fromhex(media["payload"]), frame_ms)
 
-    def reconnect(self) -> Message:
-        """The same principal is admitted on a new socket before the old one is seen to close."""
-        assert isinstance(self.end, Server)
+    def local(self, event: str) -> Message:
+        """Something that happens to the side under test without a message."""
+        if event in {"block", "unblock"}:
+            effects = self.end.step(Do(event)).effects
+            return {"result": "committed", "messages": [e["message"] for e in effects]}
+        assert event == "reconnect" and isinstance(self.end, Server)
         step = self.end.step(Do("admit", {"scope": self.end.scope}), 100_000)
+        if not step.effects:
+            return {"result": step.verdict}
         (closed,) = step.effects
         return {"result": closed.pop("effect")} | closed
 
     def _decode(self, raw: bytes, text: bool, sender: str) -> Message:
         if text:
-            message = parse_text(raw)
-            check_control(message, sender, self.end.sid, self.end.caps)
-            return message
+            return check_control(parse_text(raw), sender, self.end.sid, self.end.caps)
         if self.end.state == "negotiating":
             return {"type": "media"}
         way = "up" if sender == "D" else "down"
@@ -164,16 +172,20 @@ class Side:
             result["replies"] = sent
         return result
 
-    def emit(self, raw: bytes, text: bool) -> None:
+    def emit(self, raw: bytes, text: bool) -> Message:
         """Replay a local decision and require exactly the message that the vector shows."""
         m = self._decode(raw, text, self.role)
         step = self.end.step(self._decision(m), 0)
         assert step.verdict == "accept", f"{step.rule}: cannot emit {m}"
         sent = [e["message"] for e in step.effects if e["effect"] == "send"]
+        if waiting := self.end.blocked:
+            assert not sent, "FEN-1: written to a blocked socket"
+            sent = self.end.queue[-1:]
         assert len(sent) == 1
-        chosen_freely = {"text", "source", "origin", "kind", "next", "name"}
+        chosen_freely = {"text", "source", "origin", "ref", "args", "name"}
         for name, value in sent[0].items():
             assert name in chosen_freely or m[name] == value, f"{name}: {m[name]} != {value}"
+        return {"result": "queued" if waiting else "sent"}
 
     def _decision(self, m: Message) -> Do:
         tag = {"sid": SID, "turn": m.get("turn", self.end.turn.id)}
@@ -183,6 +195,8 @@ class Side:
         media = {"valid": valid, "payload": m.get("payload")}
         device = {
             "wake_event": lambda: Do("wake", {"greeting": m["greeting"]}),
+            "notify": lambda: Do("notify", {"kind": m["kind"]}),
+            "silence": lambda: Do("silence", {"samples": m["samples"]}),
             "listen_open": lambda: Do("listen", {"mode": m["mode"], "pre": m["pre_samples"]}),
             "media": lambda: Do("frame", media),
             "listen_close": lambda: Do("stop", {"reason": m["reason"]}),
@@ -196,7 +210,9 @@ class Side:
             "media_begin": lambda: Do("begin", tag | {"role": m["role"]}),
             "media": lambda: Do("pcm", on_stream | media),
             "media_end": lambda: Do("finish", on_stream),
-            "turn_end": lambda: Do("complete", tag | {"outcome": m["outcome"]}),
+            "turn_end": lambda: Do(
+                "complete", tag | {"outcome": m["outcome"], "following": m["next"]}
+            ),
             "cancel": lambda: Do("cancel", {"reason": m["reason"]}),
         }
         return (device if self.role == "D" else server)[m["type"]]()
@@ -209,13 +225,12 @@ def test_message_vector(vector: Message) -> None:
     assert len(vector["input"]) == len(vector["expected"])
     for step, expected in zip(vector["input"], vector["expected"], strict=True):
         if "event" in step:
-            assert (step, side.reconnect()) == ({"event": "reconnect"}, expected)
+            assert side.local(step["event"]) == expected
             continue
         raw = bytes.fromhex(step["hex"]) if "hex" in step else step["text"].encode()
         text = "text" in step or step.get("frame") == "text"
         if step["from"] == side.role:
-            assert expected == {"result": "sent"}
-            side.emit(raw, text)
+            assert side.emit(raw, text) == expected
             continue
         actual, decided = side.receive(raw, text)
         assert actual == expected, f"{decided}: {step}"
@@ -274,8 +289,8 @@ def test_vectors_cover_the_topics_and_cite_existing_rules() -> None:
     assert RULES - cited - set(re.findall(r"[A-Z]{3}-\d+", model)) == NOT_EXECUTED
 
 
-# ERR-1 is checked below. The deadlines need a clock and a transport, see SV-006 and FW-020.
-NOT_EXECUTED = {"ERR-1", "FEN-7", "FEN-8"}
+# The deadlines need a clock and a transport, see SV-006 and FW-020.
+NOT_EXECUTED = {"FEN-7", "FEN-8"}
 
 
 def test_close_numbers_follow_the_error_table() -> None:

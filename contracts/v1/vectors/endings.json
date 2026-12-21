@@ -1,0 +1,382 @@
+{
+ "theme": "endings",
+ "kind": "messages",
+ "vectors": [
+  {"id": "outcome-ok-without-audio", "topic": "outcome", "direction": "S->D",
+   "description": "ok without a playback stream.",
+   "rules": ["TRN-5"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"wake_event\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"source\":\"button\",\"greeting\":true}"},
+   {"from": "S", "text": "{\"type\":\"turn_end\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"outcome\":\"ok\",\"next\":\"idle\"}"}
+  ],
+   "expected": [
+   {"result": "sent"},
+   {"result": "close", "code": "invalid_control", "close": 1002}
+  ]},
+  {"id": "outcome-ok-after-empty-synthesis", "topic": "outcome", "direction": "S->D",
+   "description": "ok after a stream without audio.",
+   "rules": ["TRN-5"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"wake_event\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"source\":\"button\",\"greeting\":true}"},
+   {"from": "S", "text": "{\"type\":\"reply_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"kind\":\"greeting\"}"},
+   {"from": "S", "text": "{\"type\":\"media_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"role\":\"greeting\"}"},
+   {"from": "S", "text": "{\"type\":\"media_end\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"packets\":0,\"samples\":0}"},
+   {"from": "D", "text": "{\"type\":\"playout\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"accepted\":0,\"played\":0,\"queued_ms\":0,\"underruns\":0,\"drained\":true}"},
+   {"from": "S", "text": "{\"type\":\"turn_end\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"outcome\":\"ok\",\"next\":\"idle\"}"}
+  ],
+   "expected": [
+   {"result": "sent"},
+   {"result": "accept"},
+   {"result": "accept"},
+   {"result": "accept", "packets": 0, "valid_samples": 0, "trimmed_samples": 0},
+   {"result": "sent"},
+   {"result": "close", "code": "invalid_control", "close": 1002}
+  ]},
+  {"id": "outcome-empty-after-empty-synthesis", "topic": "outcome", "direction": "S->D",
+   "description": "Empty synthesis is failed. empty means empty recognition.",
+   "rules": ["TRN-5"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"wake_event\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"source\":\"button\",\"greeting\":true}"},
+   {"from": "S", "text": "{\"type\":\"reply_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"kind\":\"greeting\"}"},
+   {"from": "S", "text": "{\"type\":\"media_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"role\":\"greeting\"}"},
+   {"from": "S", "text": "{\"type\":\"media_end\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"packets\":0,\"samples\":0}"},
+   {"from": "D", "text": "{\"type\":\"playout\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"accepted\":0,\"played\":0,\"queued_ms\":0,\"underruns\":0,\"drained\":true}"},
+   {"from": "S", "text": "{\"type\":\"turn_end\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"outcome\":\"empty\",\"next\":\"idle\"}"}
+  ],
+   "expected": [
+   {"result": "sent"},
+   {"result": "accept"},
+   {"result": "accept"},
+   {"result": "accept", "packets": 0, "valid_samples": 0, "trimmed_samples": 0},
+   {"result": "sent"},
+   {"result": "close", "code": "invalid_control", "close": 1002}
+  ]},
+  {"id": "outcome-busy-after-empty-synthesis", "topic": "outcome", "direction": "S->D",
+   "description": "Neither is it any other outcome.",
+   "rules": ["TRN-5"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"wake_event\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"source\":\"button\",\"greeting\":true}"},
+   {"from": "S", "text": "{\"type\":\"reply_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"kind\":\"greeting\"}"},
+   {"from": "S", "text": "{\"type\":\"media_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"role\":\"greeting\"}"},
+   {"from": "S", "text": "{\"type\":\"media_end\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"packets\":0,\"samples\":0}"},
+   {"from": "D", "text": "{\"type\":\"playout\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"accepted\":0,\"played\":0,\"queued_ms\":0,\"underruns\":0,\"drained\":true}"},
+   {"from": "S", "text": "{\"type\":\"turn_end\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"outcome\":\"busy\",\"next\":\"idle\"}"}
+  ],
+   "expected": [
+   {"result": "sent"},
+   {"result": "accept"},
+   {"result": "accept"},
+   {"result": "accept", "packets": 0, "valid_samples": 0, "trimmed_samples": 0},
+   {"result": "sent"},
+   {"result": "close", "code": "invalid_control", "close": 1002}
+  ]},
+  {"id": "outcome-empty-without-upload", "topic": "outcome", "direction": "S->D",
+   "description": "A greeting turn recognized nothing because it had no upload.",
+   "rules": ["TRN-5"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"wake_event\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"source\":\"button\",\"greeting\":true}"},
+   {"from": "S", "text": "{\"type\":\"turn_end\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"outcome\":\"empty\",\"next\":\"idle\"}"}
+  ],
+   "expected": [
+   {"result": "sent"},
+   {"result": "close", "code": "invalid_control", "close": 1002}
+  ]},
+  {"id": "outcome-empty-recognition", "topic": "outcome", "direction": "S->D",
+   "description": "An upload without a final transcript.",
+   "rules": ["TRN-5"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"listen_open\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":1,\"origin\":\"button\",\"mode\":\"auto\",\"pre_samples\":0}"},
+   {"from": "D", "text": "{\"type\":\"listen_close\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":1,\"reason\":\"stop\",\"packets\":0,\"samples\":0}"},
+   {"from": "S", "text": "{\"type\":\"turn_end\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"outcome\":\"empty\",\"next\":\"idle\"}"}
+  ],
+   "expected": [
+   {"result": "sent"},
+   {"result": "sent"},
+   {"result": "accept"}
+  ]},
+  {"id": "outcome-empty-after-transcript", "topic": "outcome", "direction": "S->D",
+   "description": "The final transcript was already sent.",
+   "rules": ["TRN-5"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"listen_open\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":1,\"origin\":\"button\",\"mode\":\"auto\",\"pre_samples\":0}"},
+   {"from": "D", "text": "{\"type\":\"listen_close\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":1,\"reason\":\"stop\",\"packets\":0,\"samples\":0}"},
+   {"from": "S", "text": "{\"type\":\"transcript\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"text\":\"szia\",\"final\":true}"},
+   {"from": "S", "text": "{\"type\":\"turn_end\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"outcome\":\"empty\",\"next\":\"idle\"}"}
+  ],
+   "expected": [
+   {"result": "sent"},
+   {"result": "sent"},
+   {"result": "accept"},
+   {"result": "close", "code": "invalid_control", "close": 1002}
+  ]},
+  {"id": "goodbye-mid-turn", "topic": "session-end", "direction": "D->S",
+   "description": "goodbye ends the session. Later input is discarded.",
+   "rules": ["SES-2", "SES-3"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"listen_open\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":1,\"origin\":\"button\",\"mode\":\"auto\",\"pre_samples\":0}"},
+   {"from": "D", "text": "{\"type\":\"goodbye\",\"v\":1,\"sid\":\"s1\",\"reason\":\"sleep\"}"},
+   {"from": "D", "hex": "0100000000000001000000000000000048010203"}
+  ],
+   "expected": [
+   {"result": "accept"},
+   {"result": "accept"},
+   {"result": "discard"}
+  ]},
+  {"id": "error-recoverable", "topic": "session-end", "direction": "S->D",
+   "description": "A recoverable error changes nothing. The cancel that follows ends the turn.",
+   "rules": ["ERR-3", "FEN-3"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"listen_open\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":1,\"origin\":\"button\",\"mode\":\"auto\",\"pre_samples\":0}"},
+   {"from": "S", "text": "{\"type\":\"error\",\"v\":1,\"sid\":\"s1\",\"code\":\"retry_capture\",\"fatal\":false,\"turn\":1}"},
+   {"from": "S", "text": "{\"type\":\"cancel\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"reason\":\"backpressure\"}"}
+  ],
+   "expected": [
+   {"result": "sent"},
+   {"result": "accept"},
+   {"result": "accept", "replies": [{"type": "cancelled", "turn": 1}]}
+  ]},
+  {"id": "notice-next-listen", "topic": "outcome", "direction": "S->D",
+   "description": "No automatic listening after a notice.",
+   "rules": ["TRN-5"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout", "schedule"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"notify\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"kind\":\"departure\",\"ref\":\"r1\",\"args\":{}}"},
+   {"from": "S", "text": "{\"type\":\"turn_end\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"outcome\":\"failed\",\"next\":\"listen\"}"}
+  ],
+   "expected": [
+   {"result": "sent"},
+   {"result": "close", "code": "invalid_control", "close": 1002}
+  ]},
+  {"id": "outcome-ok-after-filler", "topic": "outcome", "direction": "S->D",
+   "description": "A filler was heard, an answer was not.",
+   "rules": ["TRN-5"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"listen_open\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":1,\"origin\":\"button\",\"mode\":\"auto\",\"pre_samples\":0}"},
+   {"from": "D", "text": "{\"type\":\"listen_close\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":1,\"reason\":\"stop\",\"packets\":0,\"samples\":0}"},
+   {"from": "S", "text": "{\"type\":\"reply_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"kind\":\"answer\"}"},
+   {"from": "S", "text": "{\"type\":\"media_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"role\":\"filler\"}"},
+   {"from": "S", "hex": "01000000000000020000000000000000d8010203"},
+   {"from": "S", "text": "{\"type\":\"media_end\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"packets\":1,\"samples\":480}"},
+   {"from": "D", "text": "{\"type\":\"playout\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"accepted\":1,\"played\":480,\"queued_ms\":0,\"underruns\":0,\"drained\":true}"},
+   {"from": "S", "text": "{\"type\":\"turn_end\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"outcome\":\"ok\",\"next\":\"idle\"}"}
+  ],
+   "expected": [
+   {"result": "sent"},
+   {"result": "sent"},
+   {"result": "accept"},
+   {"result": "accept"},
+   {"result": "accept", "media": {"stream": 2, "seq": 0, "sample": 0, "final": false, "payload_bytes": 4, "duration_ms": 20, "samples": 480, "end": 480}},
+   {"result": "accept", "packets": 1, "valid_samples": 480, "trimmed_samples": 0},
+   {"result": "sent"},
+   {"result": "close", "code": "invalid_control", "close": 1002}
+  ]},
+  {"id": "outcome-busy-after-filler", "topic": "outcome", "direction": "S->D",
+   "description": "No reply stream was opened.",
+   "rules": ["TRN-5"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"listen_open\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":1,\"origin\":\"button\",\"mode\":\"auto\",\"pre_samples\":0}"},
+   {"from": "D", "text": "{\"type\":\"listen_close\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":1,\"reason\":\"stop\",\"packets\":0,\"samples\":0}"},
+   {"from": "S", "text": "{\"type\":\"reply_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"kind\":\"answer\"}"},
+   {"from": "S", "text": "{\"type\":\"media_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"role\":\"filler\"}"},
+   {"from": "S", "hex": "01000000000000020000000000000000d8010203"},
+   {"from": "S", "text": "{\"type\":\"media_end\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"packets\":1,\"samples\":480}"},
+   {"from": "D", "text": "{\"type\":\"playout\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"accepted\":1,\"played\":480,\"queued_ms\":0,\"underruns\":0,\"drained\":true}"},
+   {"from": "S", "text": "{\"type\":\"turn_end\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"outcome\":\"busy\",\"next\":\"idle\"}"}
+  ],
+   "expected": [
+   {"result": "sent"},
+   {"result": "sent"},
+   {"result": "accept"},
+   {"result": "accept"},
+   {"result": "accept", "media": {"stream": 2, "seq": 0, "sample": 0, "final": false, "payload_bytes": 4, "duration_ms": 20, "samples": 480, "end": 480}},
+   {"result": "accept", "packets": 1, "valid_samples": 480, "trimmed_samples": 0},
+   {"result": "sent"},
+   {"result": "accept"}
+  ]},
+  {"id": "outcome-ok-after-filler-and-empty-answer", "topic": "outcome", "direction": "S->D",
+   "description": "The filler played and the answer stream was empty.",
+   "rules": ["TRN-5"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"listen_open\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":1,\"origin\":\"button\",\"mode\":\"auto\",\"pre_samples\":0}"},
+   {"from": "D", "text": "{\"type\":\"listen_close\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":1,\"reason\":\"stop\",\"packets\":0,\"samples\":0}"},
+   {"from": "S", "text": "{\"type\":\"reply_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"kind\":\"answer\"}"},
+   {"from": "S", "text": "{\"type\":\"media_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"role\":\"filler\"}"},
+   {"from": "S", "hex": "01000000000000020000000000000000d8010203"},
+   {"from": "S", "text": "{\"type\":\"media_end\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"packets\":1,\"samples\":480}"},
+   {"from": "D", "text": "{\"type\":\"playout\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"accepted\":1,\"played\":480,\"queued_ms\":0,\"underruns\":0,\"drained\":true}"},
+   {"from": "S", "text": "{\"type\":\"media_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":4,\"role\":\"answer\"}"},
+   {"from": "S", "text": "{\"type\":\"media_end\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":4,\"packets\":0,\"samples\":0}"},
+   {"from": "D", "text": "{\"type\":\"playout\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":4,\"accepted\":0,\"played\":0,\"queued_ms\":0,\"underruns\":0,\"drained\":true}"},
+   {"from": "S", "text": "{\"type\":\"turn_end\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"outcome\":\"ok\",\"next\":\"idle\"}"}
+  ],
+   "expected": [
+   {"result": "sent"},
+   {"result": "sent"},
+   {"result": "accept"},
+   {"result": "accept"},
+   {"result": "accept", "media": {"stream": 2, "seq": 0, "sample": 0, "final": false, "payload_bytes": 4, "duration_ms": 20, "samples": 480, "end": 480}},
+   {"result": "accept", "packets": 1, "valid_samples": 480, "trimmed_samples": 0},
+   {"result": "sent"},
+   {"result": "accept"},
+   {"result": "accept", "packets": 0, "valid_samples": 0, "trimmed_samples": 0},
+   {"result": "sent"},
+   {"result": "close", "code": "invalid_control", "close": 1002}
+  ]},
+  {"id": "outcome-failed-after-filler-and-empty-answer", "topic": "outcome", "direction": "S->D",
+   "description": "The only outcome that fits it.",
+   "rules": ["TRN-5"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"listen_open\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":1,\"origin\":\"button\",\"mode\":\"auto\",\"pre_samples\":0}"},
+   {"from": "D", "text": "{\"type\":\"listen_close\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":1,\"reason\":\"stop\",\"packets\":0,\"samples\":0}"},
+   {"from": "S", "text": "{\"type\":\"reply_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"kind\":\"answer\"}"},
+   {"from": "S", "text": "{\"type\":\"media_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"role\":\"filler\"}"},
+   {"from": "S", "hex": "01000000000000020000000000000000d8010203"},
+   {"from": "S", "text": "{\"type\":\"media_end\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"packets\":1,\"samples\":480}"},
+   {"from": "D", "text": "{\"type\":\"playout\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"accepted\":1,\"played\":480,\"queued_ms\":0,\"underruns\":0,\"drained\":true}"},
+   {"from": "S", "text": "{\"type\":\"media_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":4,\"role\":\"answer\"}"},
+   {"from": "S", "text": "{\"type\":\"media_end\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":4,\"packets\":0,\"samples\":0}"},
+   {"from": "D", "text": "{\"type\":\"playout\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":4,\"accepted\":0,\"played\":0,\"queued_ms\":0,\"underruns\":0,\"drained\":true}"},
+   {"from": "S", "text": "{\"type\":\"turn_end\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"outcome\":\"failed\",\"next\":\"idle\"}"}
+  ],
+   "expected": [
+   {"result": "sent"},
+   {"result": "sent"},
+   {"result": "accept"},
+   {"result": "accept"},
+   {"result": "accept", "media": {"stream": 2, "seq": 0, "sample": 0, "final": false, "payload_bytes": 4, "duration_ms": 20, "samples": 480, "end": 480}},
+   {"result": "accept", "packets": 1, "valid_samples": 480, "trimmed_samples": 0},
+   {"result": "sent"},
+   {"result": "accept"},
+   {"result": "accept", "packets": 0, "valid_samples": 0, "trimmed_samples": 0},
+   {"result": "sent"},
+   {"result": "accept"}
+  ]},
+  {"id": "outcome-empty-next-listen", "topic": "outcome", "direction": "S->D",
+   "description": "Empty recognition with next=listen.",
+   "rules": ["TRN-5"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"listen_open\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":1,\"origin\":\"button\",\"mode\":\"auto\",\"pre_samples\":0}"},
+   {"from": "D", "text": "{\"type\":\"listen_close\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":1,\"reason\":\"stop\",\"packets\":0,\"samples\":0}"},
+   {"from": "S", "text": "{\"type\":\"turn_end\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"outcome\":\"empty\",\"next\":\"listen\"}"}
+  ],
+   "expected": [
+   {"result": "sent"},
+   {"result": "sent"},
+   {"result": "accept"}
+  ]},
+  {"id": "outcome-empty-next-sleep", "topic": "outcome", "direction": "S->D",
+   "description": "Empty recognition with next=sleep.",
+   "rules": ["TRN-5"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"listen_open\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":1,\"origin\":\"button\",\"mode\":\"auto\",\"pre_samples\":0}"},
+   {"from": "D", "text": "{\"type\":\"listen_close\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":1,\"reason\":\"stop\",\"packets\":0,\"samples\":0}"},
+   {"from": "S", "text": "{\"type\":\"turn_end\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"outcome\":\"empty\",\"next\":\"sleep\"}"}
+  ],
+   "expected": [
+   {"result": "sent"},
+   {"result": "sent"},
+   {"result": "close", "code": "invalid_control", "close": 1002}
+  ]},
+  {"id": "error-fatal-code-recoverable", "topic": "error-severity", "direction": "S->D",
+   "description": "`policy` always ends the session.",
+   "rules": ["ENV-4", "ERR-3"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [{"from": "S", "text": "{\"type\":\"error\",\"v\":1,\"sid\":\"s1\",\"code\":\"policy\",\"fatal\":false}"}],
+   "expected": [{"result": "close", "code": "invalid_control", "close": 1002}]},
+  {"id": "error-recoverable-code-fatal", "topic": "error-severity", "direction": "S->D",
+   "description": "`busy` never does.",
+   "rules": ["ENV-4", "ERR-3"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [{"from": "S", "text": "{\"type\":\"error\",\"v\":1,\"sid\":\"s1\",\"code\":\"busy\",\"fatal\":true}"}],
+   "expected": [{"result": "close", "code": "invalid_control", "close": 1002}]},
+  {"id": "error-stream-without-turn", "topic": "error-severity", "direction": "S->D",
+   "description": "A stream is named together with its turn.",
+   "rules": ["ENV-4", "ERR-3"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"listen_open\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":1,\"origin\":\"button\",\"mode\":\"auto\",\"pre_samples\":0}"},
+   {"from": "S", "text": "{\"type\":\"error\",\"v\":1,\"sid\":\"s1\",\"code\":\"media_gap\",\"fatal\":false,\"stream\":1}"}
+  ],
+   "expected": [
+   {"result": "sent"},
+   {"result": "close", "code": "invalid_control", "close": 1002}
+  ]},
+  {"id": "error-names-unused-stream", "topic": "error-severity", "direction": "S->D",
+   "description": "The turn never used stream 3.",
+   "rules": ["IDS-3"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"listen_open\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":1,\"origin\":\"button\",\"mode\":\"auto\",\"pre_samples\":0}"},
+   {"from": "S", "text": "{\"type\":\"error\",\"v\":1,\"sid\":\"s1\",\"code\":\"media_gap\",\"fatal\":false,\"turn\":1,\"stream\":3}"}
+  ],
+   "expected": [
+   {"result": "sent"},
+   {"result": "close", "code": "invalid_control", "close": 1002}
+  ]},
+  {"id": "goodbye-with-foreign-member", "topic": "session-end", "direction": "D->S",
+   "description": "`goodbye` has no `turn`. An unknown member with that name does not make it stale.",
+   "rules": ["SES-2", "SES-3", "ENV-4"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}, "state": {"opened": {"turn": 1, "up": 1, "down": 2}}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"goodbye\",\"v\":1,\"sid\":\"s1\",\"reason\":\"sleep\",\"turn\":1}"},
+   {"from": "D", "hex": "0100000000000001000000000000000048010203"}
+  ],
+   "expected": [
+   {"result": "accept"},
+   {"result": "discard"}
+  ]},
+  {"id": "health-with-foreign-member", "topic": "session-end", "direction": "D->S",
+   "description": "`health` has no `turn` either, whatever its value is.",
+   "rules": ["SES-4", "ENV-4"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}, "state": {"opened": {"turn": 1, "up": 1, "down": 2}}},
+   "input": [{"from": "D", "text": "{\"type\":\"health\",\"v\":1,\"sid\":\"s1\",\"uptime_ms\":1,\"counters\":{},\"turn\":\"later\"}"}],
+   "expected": [{"result": "accept"}]},
+  {"id": "timing-of-active-turn", "topic": "session-end", "direction": "D->S",
+   "description": "D reports a turn only when it is over.",
+   "rules": ["SES-4"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"wake_event\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"source\":\"button\",\"greeting\":true}"},
+   {"from": "D", "text": "{\"type\":\"timing\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"marks\":{}}"}
+  ],
+   "expected": [
+   {"result": "accept"},
+   {"result": "close", "code": "invalid_control", "close": 1002}
+  ]},
+  {"id": "timing-of-future-turn", "topic": "session-end", "direction": "D->S",
+   "description": "Turn 2 was never opened.",
+   "rules": ["IDS-1"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}, "state": {"opened": {"turn": 1, "up": 1, "down": 2}}},
+   "input": [{"from": "D", "text": "{\"type\":\"timing\",\"v\":1,\"sid\":\"s1\",\"turn\":2,\"marks\":{}}"}],
+   "expected": [{"result": "close", "code": "invalid_control", "close": 1002}]},
+  {"id": "uptime-decreases", "topic": "session-end", "direction": "D->S",
+   "description": "A device that restarted has a new session.",
+   "rules": ["SES-4"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"health\",\"v\":1,\"sid\":\"s1\",\"uptime_ms\":5,\"counters\":{}}"},
+   {"from": "D", "text": "{\"type\":\"health\",\"v\":1,\"sid\":\"s1\",\"uptime_ms\":5,\"counters\":{}}"},
+   {"from": "D", "text": "{\"type\":\"health\",\"v\":1,\"sid\":\"s1\",\"uptime_ms\":4,\"counters\":{}}"}
+  ],
+   "expected": [
+   {"result": "accept"},
+   {"result": "accept"},
+   {"result": "close", "code": "invalid_control", "close": 1002}
+  ]}
+ ]
+}

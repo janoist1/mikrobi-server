@@ -30,7 +30,7 @@ class Device(Endpoint):
     def __init__(self, up: tuple[int, ...] = (20, 60), down: tuple[int, ...] = (20, 60)) -> None:
         self.speaker = "idle"  # idle, playing or tail
         self.previous: tuple[str, int] | None = None
-        caps = [*MANDATORY, "silence", "tools", "expressions", "resume"]
+        caps = [*MANDATORY, "silence", "tools", "expressions", "resume", "schedule"]
         self.offer: Message = {"minor": 0, "board": "t25s", "build": "sim", "max_payload": 512}
         self.offer |= {"up": list(up), "down": list(down), "caps": caps}
         super().__init__()
@@ -49,6 +49,9 @@ class Device(Endpoint):
             sid, turn = self.previous
             self.offer["resume"] = {"sid": sid, "turn": turn, "jobs": []}
         self._send("hello", **self.offer)
+
+    def _may_start(self, m: Message) -> bool:
+        return bool(m["type"] == "hello_ack" or (m["type"] == "error" and m["fatal"]))
 
     def on_hello_ack(self, m: Message) -> None:
         confirm_selection(self.offer, m)
@@ -84,7 +87,14 @@ class Device(Endpoint):
     def do_wake(self, greeting: bool) -> None:
         refuse_unless(self._may_open(), "TRN-2")
         self._open_turn(self.turn.id + 1, "thinking" if greeting else "reserved")
+        self.turn.opener, self.turn.reserved = "greeting" if greeting else "answer", not greeting
         self._send_turn("wake_event", source="button", greeting=greeting)
+
+    def do_notify(self, kind: str) -> None:
+        refuse_unless(self._may_open(), "TRN-2")
+        self._open_turn(self.turn.id + 1, "thinking")
+        self.turn.opener = "notice"
+        self._send_turn("notify", kind=kind, ref="r1", args={})
 
     def do_listen(self, mode: str, pre: int) -> None:
         reserved = self.active and self.turn.phase == "reserved"
@@ -94,7 +104,6 @@ class Device(Endpoint):
             self._open_turn(self.turn.id + 1, "capture")
         self._open_stream("up", self._next_stream("up"))
         self.turn.phase, self.turn.mode, self.turn.pre = "capture", mode, pre
-        self.turn.upload = self.opened["up"]
         fields = {"origin": "button", "mode": mode, "pre_samples": pre}
         self._send_turn("listen_open", stream=self.turn.upload, **fields)
 
@@ -113,7 +122,7 @@ class Device(Endpoint):
         allowed = "silence" in self.caps and not stream.held and stream.position >= self.turn.pre
         refuse_unless(allowed, "MED-7")
         self._send_turn("silence", stream=stream.id, sample=stream.position, samples=samples)
-        stream.position += samples
+        stream.advance(0, samples)
 
     def do_stop(self, reason: str) -> None:
         stream = self._capture()
@@ -123,17 +132,15 @@ class Device(Endpoint):
         self._send_turn("listen_close", stream=stream.id, reason=reason, **fields)
 
     def _close_upload(self, packets: int, samples: int) -> None:
-        self.turn.boundary = packets, samples
         self.turn.phase, self.streams["up"] = "thinking", None
-        self._report_boundary(self.turn.upload, self.turn.boundary)
+        self._report_boundary(self.turn.upload, (packets, samples))
 
     def on_listen_close(self, m: Message) -> None:
         self._repeat_close(m)
-        fatal_unless(self.turn.phase in {"capture", "thinking"}, "CLO-2")
-        live = self.streams["up"]
-        packets, samples = (live.packets, live.position) if live else self.turn.boundary
-        within = m["packets"] <= packets and m["samples"] <= samples
-        fatal_unless(within and (m["reason"], self.turn.mode) != ("endpoint", "manual"), "CLO-2")
+        early = self.turn.phase in {"capture", "thinking"} and not self.turn.final_text
+        fatal_unless(early and (m["reason"], self.turn.mode) != ("endpoint", "manual"), "CLO-2")
+        sent = self.turn.capture
+        fatal_unless(sent is not None and (m["packets"], m["samples"]) in sent.path, "CLO-2")
         self._close_upload(m["packets"], m["samples"])
 
     # Reply
@@ -142,24 +149,39 @@ class Device(Endpoint):
         early = self.turn.phase == "capture" and not m["final"]
         ordered = self.turn.upload and not self.turn.final_text
         fatal_unless(bool(ordered and (early or self.turn.phase == "thinking")), "TRN-3")
+        fatal_unless(bool(m["text"]) or not m["final"], "TRN-3")
         self.turn.final_text = m["final"]
         self._effect("show", what="transcript")
 
-    def on_reply_begin(self, _m: Message) -> None:
-        fatal_unless(self.turn.phase == "thinking", "TRN-3")
-        self.turn.phase = "reply"
+    def _follow(self, m: Message) -> None:
+        turn, kind = self.turn, m["type"]
+        if kind == "turn_end":
+            turn.phase = "ended"
+        elif kind == "listen_close" and turn.phase == "capture":
+            turn.phase = "thinking"
+        elif kind == "reply_begin" and turn.phase == "thinking" and m["kind"] in turn.replies():
+            turn.phase, turn.kind = "reply", m["kind"]
+
+    def on_reply_begin(self, m: Message) -> None:
+        legal = self.turn.phase == "thinking" and m["kind"] in self.turn.replies()
+        fatal_unless(legal, "TRN-3")
+        self.turn.phase, self.turn.kind = "reply", m["kind"]
         self._effect("show", what="thinking")
 
     def on_media_begin(self, m: Message) -> None:
+        fatal_unless(m["turn"] <= self.turn.id, "IDS-1")
         if not self._is_active(m["turn"]):
+            fatal_unless(self.turn.admits(m["role"]), "FEN-5")
             self._retire_open("down", m["turn"], m["stream"])
-        fatal_unless(self.turn.phase == "reply", "TRN-4")
+        fatal_unless(self.turn.admits(m["role"]), "TRN-4")
         fatal_unless(m["stream"] == self._next_stream("down"), "IDS-2")
         self._open_stream("down", m["stream"])
-        self.turn.phase = "playing"
+        self.turn.phase, self.turn.outputs[-1].role = "playing", m["role"]
 
     def on_cue(self, m: Message) -> None:
-        if m["sample"] < self._lookup("down", m["stream"]).played:
+        stream = self._lookup("down", m["stream"])
+        fatal_unless(not stream.ended, "TRN-4")
+        if m["sample"] < stream.played:
             discard("TRN-4")
         self._effect("show", what="cue")
 
@@ -192,8 +214,9 @@ class Device(Endpoint):
 
     def on_turn_end(self, m: Message) -> None:
         settled = self.turn.phase in {"thinking", "reply"}
-        fatal_unless(settled and self.turn.allows(m["outcome"]), "TRN-5")
+        fatal_unless(settled and self.turn.allows(m["outcome"], m["next"]), "TRN-5")
         self._fence()
+        self.turn.phase = "ended"
 
     def on_call(self, m: Message) -> None:
         self._effect("execute", id=m["id"])
@@ -225,7 +248,8 @@ class Server(Endpoint):
         self.scope = Scope()
         self.sessions = 0
         self.records: dict[str, Record] = {}
-        self.unconfirmed: tuple[str, ...] = ()  # Records to delete once the device has spoken.
+        self.unconfirmed: tuple[str, ...] = ()  # Records to delete once this socket confirms.
+        self.uptime = 0
         self.context: tuple[tuple[str, int], ...] = ()
         super().__init__()
 
@@ -236,7 +260,7 @@ class Server(Endpoint):
         self._close_socket()
         old = {sid: r.scope for sid, r in self.records.items()}
         self._forget([s for s, o in old.items() if o.principal == scope.principal and o != scope])
-        self.state, self.scope = "negotiating", scope
+        self.state, self.scope, self.unconfirmed = "negotiating", scope, ()
 
     def _close_socket(self) -> None:
         if self.state != "closed":
@@ -247,14 +271,27 @@ class Server(Endpoint):
         for sid in sids:
             self.records.pop(sid, None)
 
+    def _may_start(self, m: Message) -> bool:
+        return bool(m["type"] == "hello")
+
     def _receive(self, m: Message) -> None:
+        pending = self.unconfirmed
         super()._receive(m)
-        if m["type"] != "hello":
-            self._forget(self.unconfirmed)
+        # A device that refuses the acknowledgement answers with a fatal error.
+        if m["type"] != "hello" and not (m["type"] == "error" and m["fatal"]):
+            self._forget(pending)
             self.unconfirmed = ()
 
+    def _correlate(self, m: Message) -> None:
+        super()._correlate(m)
+        if m["type"] == "timing":
+            fatal_unless(not self._is_active(m["turn"]), "SES-4")
+        if m["type"] == "health":
+            fatal_unless(m["uptime_ms"] >= self.uptime, "SES-4")
+            self.uptime = m["uptime_ms"]
+
     def on_hello(self, m: Message) -> None:
-        chosen, self.unconfirmed = select_profile(m, self.policy), ()
+        chosen, self.uptime = select_profile(m, self.policy), 0
         state, self.context = self._resume(m.get("resume"), "resume" in chosen["caps"])
         self.sessions += 1
         self._reset(f"s{self.sessions}", chosen["up"], chosen["down"], tuple(chosen["caps"]))
@@ -303,9 +340,11 @@ class Server(Endpoint):
 
     def on_wake_event(self, m: Message) -> None:
         self._accept_turn(m["turn"], "thinking" if m["greeting"] else "reserved")
+        self.turn.opener = "greeting" if m["greeting"] else "answer"
 
     def on_notify(self, m: Message) -> None:
         self._accept_turn(m["turn"], "thinking")
+        self.turn.opener = "notice"
 
     def on_listen_open(self, m: Message) -> None:
         turn, stream = m["turn"], m["stream"]
@@ -317,7 +356,7 @@ class Server(Endpoint):
         else:
             self._accept_turn(turn, "capture")
         self._open_stream("up", stream)
-        self.turn.phase, self.turn.upload = "capture", stream
+        self.turn.phase = "capture"
         self.turn.mode, self.turn.pre = m["mode"], m["pre_samples"]
 
     def _heard(self, stream: Stream, samples: int) -> None:
@@ -340,10 +379,14 @@ class Server(Endpoint):
 
     def on_listen_close(self, m: Message) -> None:
         self._repeat_close(m)
-        stream = self.streams["up"]
-        if stream is None:
-            discard("CLO-3")
         fatal_unless(m["samples"] >= self.turn.pre, "CLO-1")
+        stream, accepted = self.streams["up"], self.turn.capture
+        assert accepted is not None
+        if stream is None:
+            silence = "silence" in self.caps
+            crossed = accepted.extends_to(m["packets"], m["samples"], silence)
+            fatal_unless(crossed, "CLO-3")
+            discard("CLO-3")
         self._commit_end(stream, m)
         self.turn.phase, self.streams["up"] = "thinking", None
 
@@ -366,15 +409,16 @@ class Server(Endpoint):
 
     def do_reply(self, sid: str, turn: int, kind: str) -> None:
         self._callback(sid, turn)
-        refuse_unless(self.turn.phase == "thinking", "TRN-3")
-        self.turn.phase = "reply"
+        legal = self.turn.phase == "thinking" and kind in self.turn.replies()
+        refuse_unless(legal, "TRN-3")
+        self.turn.phase, self.turn.kind = "reply", kind
         self._send_turn("reply_begin", kind=kind)
 
     def do_begin(self, sid: str, turn: int, role: str) -> None:
         self._callback(sid, turn)
-        refuse_unless(self.turn.phase == "reply", "TRN-4")
+        refuse_unless(self.turn.admits(role), "TRN-4")
         self._open_stream("down", self._next_stream("down"))
-        self.turn.phase = "playing"
+        self.turn.phase, self.turn.outputs[-1].role = "playing", role
         self._send_turn("media_begin", stream=self.opened["down"], role=role)
 
     def _playing(self, sid: str, turn: int, stream: int) -> Stream:
@@ -398,11 +442,15 @@ class Server(Endpoint):
 
     def on_playout(self, m: Message) -> None:
         stream = self._lookup("down", m["stream"])
-        forward = (stream.reported or 0) <= m["accepted"] <= stream.packets
-        forward = forward and stream.played <= m["played"] <= stream.position
-        complete = (m["accepted"], m["played"]) == (stream.packets, stream.position)
-        fatal_unless(forward and (not m["drained"] or stream.ended and complete), "MED-9")
-        stream.reported, stream.played = m["accepted"], m["played"]
+        accepted, played = m["accepted"], m["played"]
+        forward = (stream.reported or 0) <= accepted <= stream.packets
+        forward = forward and stream.played <= played <= stream.playable(accepted)
+        fatal_unless(forward and m["underruns"] >= stream.underruns, "MED-9")
+        waiting = accepted * stream.frame - played
+        fatal_unless(m["queued_ms"] <= waiting * 1000 // RATE["down"], "MED-9")
+        complete = (accepted, played, m["queued_ms"]) == (stream.packets, stream.position, 0)
+        fatal_unless(not m["drained"] or (stream.ended and complete), "MED-9")
+        stream.reported, stream.played, stream.underruns = accepted, played, m["underruns"]
         if m["drained"]:
             self.streams["down"], self.turn.phase = None, "reply"
 
@@ -416,16 +464,19 @@ class Server(Endpoint):
             return
         latest, played = opened[-1], m.get("played", -1)
         named = m.get("playback_stream") == latest.id
-        fatal_unless(named and latest.played <= played <= latest.position, "FEN-3")
+        within = latest.played <= played <= latest.playable(latest.packets)
+        fatal_unless(named and within, "FEN-3")
 
     def do_tool(self, sid: str, turn: int, call: str) -> None:
         self._callback(sid, turn)
         refuse_unless("tools" in self.caps, "ENV-5")
         self._send_turn("call", id=call, name="status", args={}, ttl_ms=1000)
 
-    def do_complete(self, sid: str, turn: int, outcome: str) -> None:
+    def do_complete(self, sid: str, turn: int, outcome: str, following: str = "idle") -> None:
         self._callback(sid, turn)
         refuse_unless(self.turn.phase in {"thinking", "reply"}, "TRN-5")
-        refuse_unless(self.turn.allows(outcome), "TRN-5")
+        refuse_unless(self.turn.allows(outcome, following), "TRN-5")
+        waiting, self.queue = self.queue, []
         self._fence()
-        self._send_turn("turn_end", outcome=outcome, next="idle")
+        self.queue = waiting  # `turn_end` waits behind the rest of its turn.
+        self._send_turn("turn_end", outcome=outcome, next=following)
