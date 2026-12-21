@@ -5,10 +5,10 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from tests.pr_001.validator import JsonObject, load_object
 from tools.compare.__main__ import main
 from tools.compare.join import REGISTRY, join
 from tools.compare.report import report
+from tools.metrics.contract import JsonObject, load_object
 
 ROOT = Path(__file__).resolve().parents[2] / "contracts/metrics"
 WRITE = "opus_to_socket_write"
@@ -29,7 +29,7 @@ def trace(clock: str, attempt: int = 1, **changes: object) -> JsonObject:
 
 def row(result: JsonObject, interval: str = WRITE) -> JsonObject:
     data: JsonObject = result["blocks"]["warm/wake/ordinary"][0]["intervals"][interval]
-    assert data["attempts"] == data["valid"] + data["missing"] + data["failed"]
+    assert data["attempts"] == data["valid_not_failed"] + data["missing"] + data["failed"]
     return data
 
 
@@ -130,7 +130,7 @@ def test_legacy_repeated_ordinals_and_unpaired_spans() -> None:
     )
     assert ["server" in turn["markers"] for turn in joined.turns] == [True, False, False]
     summary = row(report(joined))
-    assert (summary["attempts"], summary["valid"], summary["missing"]) == (3, 1, 2)
+    assert (summary["attempts"], summary["valid_not_failed"], summary["missing"]) == (3, 1, 2)
     assert row(report(join(devices, [], [], legacy=True), [WRITE]))["p95_us"] is None
     devices[1]["ordinal"] = 1
     assert join(devices, servers, [], legacy=True).counts["server"]["paired"] == 0
@@ -145,7 +145,12 @@ def test_failed_and_censored_attempts_preserve_observations() -> None:
     for server in servers[1:5]:
         server["markers"]["server"]["server_socket_write"] = None
     summary = row(report(join(devices, servers, [])))
-    assert (summary["attempts"], summary["failed"], summary["missing"], summary["valid"]) == (
+    assert (
+        summary["attempts"],
+        summary["failed"],
+        summary["missing"],
+        summary["valid_not_failed"],
+    ) == (
         6,
         3,
         2,
@@ -176,19 +181,33 @@ def test_p95_definition(values: list[int]) -> None:
     assert 100 * sum(v < p95 for v in values) < target <= 100 * sum(v <= p95 for v in values)
 
 
+def block(count: int, **environment: object) -> list[JsonObject]:
+    devices = [trace("device", n) for n in range(1, count + 1)]
+    for device in devices:
+        device["environment"].update(environment)
+    return devices
+
+
 def test_matched_baseline_only() -> None:
-    device = trace("device")
-    base = report(join([device], [], []))
-    device["environment"].update(server_revision=2, slot_role="candidate")
-    device["markers"]["device"]["device_first_uplink_write"] -= 10
-    current = join([device], [], [])
+    base = report(join(block(20, provider_class="legacy", build_profile="legacy"), [], []))
+    devices = block(
+        21,
+        provider_class="managed",
+        model_manifest_revision=2,
+        firmware_revision=2,
+        server_revision=2,
+        build_profile="release",
+        slot_role="candidate",
+    )
+    for device in devices:
+        device["markers"]["device"]["device_first_uplink_write"] -= 10
+    current = join(devices, [], [])
     assert set(row(report(current, baseline=base), UPLINK)["delta"].values()) == {-10}
-    for key, value in [("fixture_id", 4), ("load", "mixed"), ("block", 3)]:
-        other = trace("device")
-        other["environment"][key] = value
-        assert set(row(report(join([other], [], []), baseline=base), UPLINK)["delta"].values()) == {
-            None
-        }
+    for key, value in [("fixture_id", 4), ("load", "mixed"), ("block", 3), ("board", "t25s")]:
+        other = block(20, **{key: value})
+        scored = row(report(join(other, [], []), baseline=base), UPLINK)
+        assert set(scored["delta"].values()) == {None}
+        assert scored["baseline_candidates"] == scored["mismatched_fields"] == 1
     assert row(report(current, [WRITE], base))["delta"]["median_us"] is None
 
 
@@ -227,7 +246,7 @@ def test_cli_numeric_and_redacted(tmp_path: Path, capsys: pytest.CaptureFixture[
     args = ["report", str(source), "--interval", UPLINK]
     assert main(args) == 0
     result = capsys.readouterr().out
-    assert row(json.loads(result), UPLINK)["valid"] == 1
+    assert row(json.loads(result), UPLINK)["valid_not_failed"] == 1
     assert "session" not in result and "markers" not in result
     baseline = tmp_path / "baseline.json"
     baseline.write_text(result)
@@ -253,7 +272,7 @@ def test_failure_seen_only_by_server() -> None:
     for interval in (WRITE, AUDIBLE):
         scored = row(result, interval)
         assert scored["outcomes"]["expired"] == scored["failed"] == scored["observed"] == 1
-        assert scored["valid"] == 0
+        assert scored["valid_not_failed"] == 0
 
 
 def test_absent_is_not_null_and_zero_duration_is_valid() -> None:
@@ -285,7 +304,7 @@ def test_cli_legacy_inputs(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -
         args.append(str(path))
     assert main(args) == 0
     result = json.loads(capsys.readouterr().out)
-    assert row(result)["valid"] == row(result, AUDIBLE)["valid"] == 1
+    assert row(result)["valid_not_failed"] == row(result, AUDIBLE)["valid_not_failed"] == 1
 
 
 def test_unpaired_inputs_still_validated() -> None:
@@ -298,4 +317,127 @@ def test_same_session_turn_in_separate_runs() -> None:
     servers = [trace("server", run=n) for n in (2, 1)]
     joined = join(devices, servers, [])
     assert joined.counts["server"]["paired"] == 2
-    assert row(report(joined))["valid"] == 2
+    assert row(report(joined))["valid_not_failed"] == 2
+
+
+def test_registry_resolves_interval_artifact() -> None:
+    assert REGISTRY["intervals"][UPLINK]["start"] == "device_wake_detected"
+
+
+def test_legacy_contradictory_media() -> None:
+    device = trace("device")
+    result = join([device], [trace("server", sequence=3)], [], legacy=True)
+    assert result.counts["server"]["mismatched"] == 1
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("origin", "voice"),
+        ("cohort", "cold"),
+        ("reply_class", "direct"),
+        ("planned_reply_class", "tool"),
+    ],
+)
+def test_join_classification_mismatch(key: str, value: str) -> None:
+    result = join([trace("device")], [trace("server") | {key: value}], [])
+    assert result.counts["server"]["mismatched"] == 1
+
+
+def test_duplicate_device_conflict() -> None:
+    with pytest.raises(ValueError, match="conflicting device"):
+        join([trace("device"), trace("device", outcome="expired")], [], [])
+
+
+def test_duplicate_device_discards_measurements() -> None:
+    device = trace("device")
+    assert row(report(join([device, device], [], [])), UPLINK)["observed"] == 0
+
+
+def test_multiple_matching_baselines() -> None:
+    inputs = join(block(20), [], [])
+    base = report(inputs)
+    base["blocks"]["warm/wake/ordinary"] *= 2
+    scored = row(report(inputs, baseline=base), UPLINK)
+    assert scored["delta"]["median_us"] is None
+    assert scored["baseline_candidates"] == 2 and scored["mismatched_fields"] == 0
+
+
+@pytest.mark.parametrize("counts", [(19, 20), (20, 19)])
+def test_both_sides_need_minimum(counts: tuple[int, int]) -> None:
+    base = report(join(block(counts[0]), [], []))
+    scored = row(report(join(block(counts[1]), [], []), baseline=base), UPLINK)
+    assert scored["delta"]["median_us"] is None
+    assert scored["baseline_attempts"] == counts[0]
+    assert scored["minimum_attempts"] == 20
+
+
+def test_fixture_partition_and_plan() -> None:
+    devices = block(40)
+    for device in devices:
+        device["planned_reply_class"] = "non_tool"
+    for device in devices[20:]:
+        device["environment"]["fixture_id"] = 4
+    devices[0].update(reply_class="unknown", outcome="failed")
+    base = report(join(devices, [], []), [UPLINK, AUDIBLE])
+    devices[-1]["markers"]["device"]["device_first_uplink_write"] += 50
+    result = report(join(devices, [], []), [UPLINK, AUDIBLE], base)
+    first, second = result["blocks"]["warm/wake/non_tool"]
+    assert first["intervals"][AUDIBLE]["attempts"] == 20
+    assert first["intervals"][AUDIBLE]["failed"] == 1
+    assert first["intervals"][UPLINK]["delta"]["max_us"] == 0
+    assert second["intervals"][UPLINK]["delta"]["max_us"] == 50
+    for device in devices:
+        device["planned_reply_class"] = "other"
+    changed = report(join(devices, [], []), [UPLINK], base)
+    scored = changed["blocks"]["warm/wake/other"][0]["intervals"][UPLINK]
+    assert scored["delta"]["median_us"] is None
+    assert scored["mismatched_fields"] == 1
+
+
+def test_wake_phrases_separate() -> None:
+    devices = block(2)
+    devices[1]["environment"]["wake_phrase_id"] = 24
+    blocks = report(join(devices, [], []))["blocks"]["warm/wake/ordinary"]
+    assert [b["intervals"][UPLINK]["wake_phrase_id"] for b in blocks] == [23, 24]
+
+
+def test_rejected_declaration_survives_partial_join() -> None:
+    servers = [trace("server", markers={"server": {}}), trace("server", 2, sequence=3)]
+    result = report(join(block(2), servers, []))
+    assert row(result)["missing"] == 2
+    assert row(result)["median_us"] is None
+
+
+@pytest.mark.parametrize("markdown", [False, True])
+def test_skipped_request_is_visible(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], markdown: bool
+) -> None:
+    source = tmp_path / "synthetic.json"
+    source.write_text(json.dumps([trace("device", reply_class="tool")]))
+    args = ["report", str(source), "--interval", AUDIBLE, "--interval", UPLINK]
+    if markdown:
+        args.append("--markdown")
+    assert main(args) == 3
+    output = capsys.readouterr().out
+    assert UPLINK in output and AUDIBLE in output
+    if markdown:
+        assert "reason" in output and f"{AUDIBLE}|1" in output
+    else:
+        assert json.loads(output)["blocks"]["warm/wake/tool"][0]["skipped"] == {AUDIBLE: 1}
+
+
+def test_indexed_numeric_errors(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    device = tmp_path / "device.json"
+    server = tmp_path / "server.json"
+    device.write_text(json.dumps(block(2)))
+    args = ["report", str(device), "--server", str(server), "--interval", WRITE]
+    invalid = trace("server", 1, outcome="failed")
+    del invalid["markers"]["server"]["server_socket_write"]
+    server.write_text(json.dumps([trace("server", 2), invalid]))
+    assert main(args) == 2
+    assert json.loads(capsys.readouterr().err) == {"error": 4, "source": 2, "index": 2}
+    invalid["counters"] = {"synthetic_extra": 1}
+    server.write_text(json.dumps([invalid]))
+    assert main(args) == 2
+    assert json.loads(capsys.readouterr().err) == {"error": 3, "source": 2, "index": 1}

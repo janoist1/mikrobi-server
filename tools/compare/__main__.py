@@ -8,10 +8,10 @@ import wave
 from pathlib import Path
 from typing import Never
 
-from tests.pr_001.validator import JsonObject, load_object, unique_fields
-from tools.compare.join import REGISTRY, join
+from tools.compare.join import REGISTRY, RecordError, join
 from tools.compare.onset import onset
-from tools.compare.report import STATS, report
+from tools.compare.report import PHRASE, STATS, report
+from tools.metrics.contract import JsonObject, load_object, unique_fields
 
 
 class Parser(argparse.ArgumentParser):
@@ -24,6 +24,12 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
     commands = parser.add_subparsers(dest="command", required=True)
     acoustic = commands.add_parser("onset", help="estimate recorder markers in microseconds")
     acoustic.add_argument("wav", help="mono S16 WAV path or - for stdin")
+    acoustic.add_argument(
+        "--reference-us",
+        required=True,
+        type=int,
+        help="stimulus duration from first onset, in microseconds",
+    )
     compare = commands.add_parser("report", help="compare single-clock JSON arrays")
     compare.add_argument("device", type=Path)
     compare.add_argument("--server", type=Path)
@@ -39,26 +45,44 @@ def _records(path: Path | None) -> list[JsonObject]:
     if path is None:
         return []
     data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
-    if not isinstance(data, list) or not all(isinstance(item, dict) for item in data):
+    if not isinstance(data, list):
         raise ValueError("expected records")
     return data
 
 
 def _markdown(result: JsonObject) -> str:
-    fields = ["attempts", "valid", "missing", "failed", "observed", *STATS]
-    headers = ["cohort/origin/reply", "block", "interval", *fields, *("Δ" + k for k in STATS)]
+    fields = [
+        "attempts",
+        "valid_not_failed",
+        "missing",
+        "failed",
+        "observed",
+        *STATS,
+        "minimum_attempts",
+        "baseline_attempts",
+        "baseline_candidates",
+        "matching_baselines",
+        "mismatched_fields",
+    ]
+    context = ["cohort/origin/reply", "block", "fixture_id", PHRASE, "planned", "interval"]
+    headers = [*context, *fields, *("Δ" + k for k in STATS)]
     lines = ["|".join(headers), "|".join(["---"] * len(headers))]
+    skipped = [f"null|null|null|null|null|{k}|{v}" for k, v in result["skipped"].items()]
     for label, blocks in result["blocks"].items():
         for block in blocks:
+            env = block["environment"]
+            prefix = f"{label}|{env['block']}|{env['fixture_id']}|{env.get(PHRASE, 'null')}|{block['planned']}"
             for name, row in block["intervals"].items():
-                cells = [
-                    label,
-                    block["environment"]["block"],
-                    name,
-                    *(row[k] for k in fields),
-                    *row["delta"].values(),
-                ]
+                cells = [prefix, name, *(row[k] for k in fields), *row["delta"].values()]
                 lines.append("|".join("null" if v is None else str(v) for v in cells))
+            skipped.extend(f"{prefix}|{k}|{v}" for k, v in block["skipped"].items())
+    if skipped:
+        lines += [
+            "",
+            "|".join([*context, "reason"]),
+            "|".join(["---"] * (len(context) + 1)),
+            *skipped,
+        ]
     counters = ["paired", "ambiguous", "mismatched", "unpaired_attempts", "unpaired_records"]
     lines += ["", "|".join(["clock", *counters]), "|".join(["---"] * (len(counters) + 1))]
     for clock in ("server", "recorder"):
@@ -66,23 +90,34 @@ def _markdown(result: JsonObject) -> str:
     return "\n".join(lines)
 
 
-def _run(args: argparse.Namespace) -> str:
+def _run(args: argparse.Namespace) -> int:
     if args.command == "onset":
         if args.wav == "-":
-            return json.dumps(onset(sys.stdin.buffer))
+            print(json.dumps(onset(sys.stdin.buffer, reference_us=args.reference_us)))
+            return 0
         with Path(args.wav).open("rb") as source:
-            return json.dumps(onset(source))
+            print(json.dumps(onset(source, reference_us=args.reference_us)))
+        return 0
     joined = join(
         _records(args.device), _records(args.server), _records(args.acoustic), legacy=args.legacy
     )
     baseline = load_object(args.baseline) if args.baseline else None
     result = report(joined, args.interval, baseline)
-    return _markdown(result) if args.markdown else json.dumps(result, allow_nan=False)
+    print(_markdown(result) if args.markdown else json.dumps(result, allow_nan=False))
+    if result["skipped"] or any(b["skipped"] for group in result["blocks"].values() for b in group):
+        return 3
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
+    code = 1
     try:
-        print(_run(_arguments(argv)))
+        args = _arguments(argv)
+        code = 5 if args.command == "onset" else 2
+        return _run(args)
+    except RecordError as exc:
+        print(json.dumps(exc.diagnostic), file=sys.stderr)
+        return 2
     except (
         ValueError,
         KeyError,
@@ -96,9 +131,8 @@ def main(argv: list[str] | None = None) -> int:
         OverflowError,
     ):
         # Parser and filesystem exceptions can contain paths or rejected input.
-        print("2", file=sys.stderr)
+        print(json.dumps({"error": code, "source": 0, "index": 0}), file=sys.stderr)
         return 2
-    return 0
 
 
 if __name__ == "__main__":
