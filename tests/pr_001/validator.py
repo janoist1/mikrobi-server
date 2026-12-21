@@ -57,6 +57,11 @@ def validate_registry(registry: JsonObject, server_scorecard: str) -> None:
     fields = registry["privacy"]["record"]["fields"]
     for event in registry["events"].values():
         assert set(event.get("counters", [])) <= fields["counters"]["fields"].keys()
+    environment_fields = fields["environment"]["fields"]
+    for cohort, conditions in registry["cohort_environment"].items():
+        assert cohort in registry["cohorts"]
+        for field, value in conditions.items():
+            validate_value(registry, environment_fields[field], value)
     for interval in registry["intervals"].values():
         interval_clock(registry, interval)
         if interval["scorecard_row"] not in rows:
@@ -64,8 +69,9 @@ def validate_registry(registry: JsonObject, server_scorecard: str) -> None:
         if interval["cohorts"] != "all":
             assert set(interval["cohorts"]) <= set(registry["cohorts"])
         assert set(interval.get("origins", [])) <= set(registry["origins"])
+        assert set(interval.get("reply_classes", [])) <= set(registry["reply_classes"])
         for field, value in interval.get("environment", {}).items():
-            validate_value(registry, fields["environment"]["fields"][field], value)
+            validate_value(registry, environment_fields[field], value)
         if interval["gate"] is not None:
             assert interval["gate"].keys() <= set(registry["interval_statistics"])
     envelope = registry["ha_reference_envelope"]
@@ -125,6 +131,34 @@ def validate_object(registry: JsonObject, fields: JsonObject, value: object) -> 
 def validate_record(registry: JsonObject, record: JsonObject) -> None:
     """Accept only typed allowlisted metadata; do not echo rejected field names or values."""
     validate_value(registry, registry["privacy"]["record"], record)
+    conditions = registry["cohort_environment"].get(record["cohort"], {})
+    if any(record["environment"][key] != value for key, value in conditions.items()):
+        raise ValueError("inconsistent cohort environment")
+    if "samples" in record:
+        samples = record["samples"]
+        limits = registry["sample_ranges"]
+        if samples["rate_hz"] not in limits["rates_hz"][samples["domain"]]:
+            raise ValueError("invalid directional sample rate")
+        if samples["start"] + samples["count"] > limits["exclusive_end_maximum"]:
+            raise ValueError("exclusive sample end exceeds uint32")
+    validate_capture_projection(registry, record)
+
+
+def validate_capture_projection(registry: JsonObject, record: JsonObject) -> None:
+    """An observed last-voiced offset must be projected from this stream's fixed PCM anchor."""
+    spec = registry["server_capture_projection"]
+    marks = record["markers"].get("server", {})
+    projected = marks.get(spec["projected_event"])
+    if projected is None:
+        return
+    anchor_us = marks.get(spec["anchor_event"])
+    samples = record.get("server_capture_samples")
+    if anchor_us is None or samples is None or samples["last_voiced"] < samples["anchor"]:
+        raise ValueError("invalid server capture projection")
+    elapsed_us = (samples["last_voiced"] - samples["anchor"]) * 1000000 // spec["rate_hz"]
+    endpoint = marks.get("server_endpoint_decided")
+    if projected != anchor_us + elapsed_us or (endpoint is not None and projected > endpoint):
+        raise ValueError("invalid server capture projection")
 
 
 def duration(record: JsonObject, interval: JsonObject, clock: str) -> int | None:
@@ -162,6 +196,7 @@ def applies(interval: JsonObject, record: JsonObject) -> bool:
     return (
         (cohorts == "all" or record["cohort"] in cohorts)
         and ("origins" not in interval or record["origin"] in interval["origins"])
+        and ("reply_classes" not in interval or record["reply_class"] in interval["reply_classes"])
         and all(
             record["environment"][key] == value
             for key, value in interval.get("environment", {}).items()
@@ -169,16 +204,48 @@ def applies(interval: JsonObject, record: JsonObject) -> bool:
     )
 
 
-def derive_row(registry: JsonObject, name: str, records: list[JsonObject]) -> JsonObject:
+def block_metadata(spec: JsonObject, record: JsonObject) -> tuple[list[object], JsonObject]:
+    fixed_record = [record[key] for key in spec["block_record_fields"]]
+    fixed_environment = {
+        key: value
+        for key, value in record["environment"].items()
+        if key not in spec["varying_environment_fields"]
+    }
+    return fixed_record, fixed_environment
+
+
+def derive_row(
+    registry: JsonObject, name: str, records: list[JsonObject], *, corpus: JsonObject
+) -> JsonObject:
     """Score the supplied block with all attempts counted, even when a duration is unavailable."""
     interval = registry["intervals"][name]
     clock = interval_clock(registry, interval)
     counts = dict.fromkeys(registry["outcomes"], 0)
+    tool_fixtures = set(corpus["tool_fixture_ids"])
+    block = registry["aggregation"]
+    attempts: set[tuple[int, ...]] = set()
+    metadata = None
     values = []
     for record in records:
         validate_record(registry, record)
+        environment = record["environment"]
+        if environment["corpus_revision"] != corpus["revision"]:
+            raise ValueError("incompatible corpus revision")
+        if environment["fixture_id"] in tool_fixtures and record["reply_class"] in {
+            "ordinary",
+            "direct",
+        }:
+            raise ValueError("fixture requires a tool classification")
         if not applies(interval, record):
             raise ValueError("inapplicable interval")
+        identity = tuple(record[key] for key in block["attempt_identity"])
+        if identity in attempts:
+            raise ValueError("duplicate attempt")
+        attempts.add(identity)
+        current = block_metadata(block, record)
+        if metadata is not None and current != metadata:
+            raise ValueError("incompatible block")
+        metadata = current
         counts[record["outcome"]] += 1
         elapsed = duration(record, interval, clock)
         if elapsed is not None:

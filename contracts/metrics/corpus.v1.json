@@ -5,6 +5,21 @@
   "approval": "pending-owner",
   "instructions": "Each prompt array contains ordered speech segments. Insert each specified hesitation between adjacent segments; an empty segment denotes silence. Wake phrases are synthetic fixture aliases for doubles. Physical phrase mapping and the fixed one-hour negative playback set require owner approval.",
   "privacy": "Private robot-mic recordings are excluded from the repo and CI. An owner-run in-place comparison may export approved aggregate numbers only.",
+  "tool_fixture_ids": [
+    1,
+    2,
+    5,
+    9,
+    11,
+    12,
+    14,
+    17,
+    19,
+    20,
+    32,
+    36,
+    37
+  ],
   "fixtures": [
     {
       "id": 1,
@@ -31,7 +46,7 @@
         "Hány óra van?"
       ],
       "pauses_ms": [],
-      "expected_behavior": "Return a short synthetic time reply."
+      "expected_behavior": "Return the fixed synthetic time through the ordinary reply path."
     },
     {
       "id": 4,
@@ -286,6 +301,111 @@
       ],
       "pauses_ms": [],
       "expected_behavior": "Silence in an open listening window yields an empty attempt with no action."
+    },
+    {
+      "id": 30,
+      "cohort": "hesitation",
+      "prompt": [
+        "Meséld el",
+        "a csillagvonat történetét."
+      ],
+      "pauses_ms": [
+        425
+      ],
+      "expected_behavior": "Keep the request open through the pause and select the fictional train story."
+    },
+    {
+      "id": 31,
+      "cohort": "hesitation",
+      "prompt": [
+        "Szerinted",
+        "miért kék az ég?"
+      ],
+      "pauses_ms": [
+        550
+      ],
+      "expected_behavior": "Keep the two segments together and answer the question."
+    },
+    {
+      "id": 32,
+      "cohort": "hesitation",
+      "prompt": [
+        "Kapcsold ki",
+        "a holdlámpát."
+      ],
+      "pauses_ms": [
+        675
+      ],
+      "expected_behavior": "Wait for the target and request the synthetic light-off action once."
+    },
+    {
+      "id": 33,
+      "cohort": "hesitation",
+      "prompt": [
+        "Inkább",
+        "a rövidebb mesét kérem."
+      ],
+      "pauses_ms": [
+        775
+      ],
+      "expected_behavior": "Keep one turn and select the shorter synthetic story."
+    },
+    {
+      "id": 34,
+      "cohort": "hesitation",
+      "prompt": [
+        "A bejárati lámpát",
+        "még ne kapcsold fel."
+      ],
+      "pauses_ms": [
+        875
+      ],
+      "expected_behavior": "Wait for the instruction and issue no light action."
+    },
+    {
+      "id": 35,
+      "cohort": "named_entity",
+      "prompt": [
+        "Mesélj Rézrigó Pannáról."
+      ],
+      "pauses_ms": [],
+      "expected_behavior": "Preserve the fictional character name Rézrigó Panna."
+    },
+    {
+      "id": 36,
+      "cohort": "named_entity",
+      "prompt": [
+        "Hogyan jutok a Szélcsengő hídhoz?"
+      ],
+      "pauses_ms": [],
+      "expected_behavior": "Preserve the fictional place name Szélcsengő híd."
+    },
+    {
+      "id": 37,
+      "cohort": "named_entity",
+      "prompt": [
+        "Mikor ér ide a Csillagkomp?"
+      ],
+      "pauses_ms": [],
+      "expected_behavior": "Preserve the fictional service name Csillagkomp."
+    },
+    {
+      "id": 38,
+      "cohort": "named_entity",
+      "prompt": [
+        "Mi történt Ködmanó Miklós kastélyában?"
+      ],
+      "pauses_ms": [],
+      "expected_behavior": "Preserve the fictional character name Ködmanó Miklós."
+    },
+    {
+      "id": 39,
+      "cohort": "named_entity",
+      "prompt": [
+        "Mondd ki újra, hogy Ezüstmakk-völgy."
+      ],
+      "pauses_ms": [],
+      "expected_behavior": "Preserve and repeat the fictional place name Ezüstmakk-völgy."
     }
   ]
 }

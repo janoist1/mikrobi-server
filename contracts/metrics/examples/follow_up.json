@@ -10,7 +10,7 @@
     "phase": "capture",
     "environment": {
       "block": 1,
-      "fixture_id": 1,
+      "fixture_id": 4,
       "corpus_revision": "corpus-v1.0-proposed",
       "firmware_revision": 1,
       "server_revision": 1,
@@ -45,7 +45,8 @@
       }
     },
     "session": 1,
-    "turn": 2
+    "turn": 2,
+    "reply_class": "direct"
   },
   "expected_row": {
     "interval": "speaker_tail_to_clean_resume",

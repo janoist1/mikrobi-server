@@ -10,7 +10,7 @@
     "phase": "abort",
     "environment": {
       "block": 1,
-      "fixture_id": 1,
+      "fixture_id": 6,
       "corpus_revision": "corpus-v1.0-proposed",
       "firmware_revision": 1,
       "server_revision": 1,
@@ -46,16 +46,18 @@
         "server_abort_turn_fenced": 1600101,
         "server_abort_output_dropped": 1602001,
         "server_abort_local_work_stopped": 1670001,
-        "server_cancel_dispatch_complete": 1730001,
+        "server_cancel_dispatch_complete": 1690001,
         "server_workers_reclaimed": 2100001,
-        "server_tts_cancel_dispatched": 1730001,
-        "server_tts_cancel_acknowledged": null
+        "server_tts_cancel_dispatched": 1690001,
+        "server_tts_cancel_acknowledged": null,
+        "server_tts_cancel_completed": null
       },
       "recorder": {
         "recorder_abort_received": 3000001,
         "recorder_abort_output_silent": 3090001
       }
-    }
+    },
+    "reply_class": "other"
   },
   "expected_row": {
     "interval": "abort_to_audible_silence",

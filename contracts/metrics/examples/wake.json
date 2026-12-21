@@ -10,7 +10,7 @@
     "phase": "send",
     "environment": {
       "block": 1,
-      "fixture_id": 1,
+      "fixture_id": 3,
       "corpus_revision": "corpus-v1.0-proposed",
       "firmware_revision": 1,
       "server_revision": 1,
@@ -56,7 +56,8 @@
     },
     "counters": {
       "drops": 0
-    }
+    },
+    "reply_class": "ordinary"
   },
   "expected_row": {
     "interval": "wake_to_first_uplink",

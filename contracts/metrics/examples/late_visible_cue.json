@@ -1,0 +1,70 @@
+{
+  "record": {
+    "revision": "metrics-v1.0",
+    "run": 1,
+    "attempt": 5,
+    "ordinal": 5,
+    "origin": "wake",
+    "cohort": "warm",
+    "outcome": "ok",
+    "phase": "playout",
+    "environment": {
+      "block": 1,
+      "fixture_id": 3,
+      "corpus_revision": "corpus-v1.0-proposed",
+      "firmware_revision": 1,
+      "server_revision": 1,
+      "model_manifest_revision": 1,
+      "build_profile": "sim",
+      "board": "host_sim",
+      "server_host": "host",
+      "slot_role": "sim",
+      "provider_class": "double",
+      "power_mode": "host",
+      "signal_band": "sim",
+      "link_cohort": "ready",
+      "route_class": "loopback",
+      "display": "sim",
+      "load": "isolated",
+      "source_distance": "sim",
+      "input_level": "sim",
+      "output_level": "sim",
+      "endpoint_mode": "automatic",
+      "turn_length": "short",
+      "capture_state": "clean_eligible"
+    },
+    "markers": {
+      "recorder": {
+        "recorder_authoritative_endpoint_received": 3000001,
+        "recorder_panel_heard_you": 3200001
+      }
+    },
+    "session": 1,
+    "turn": 1,
+    "stream": 1,
+    "sequence": 0,
+    "counters": {
+      "drops": 0
+    },
+    "reply_class": "ordinary"
+  },
+  "expected_row": {
+    "interval": "endpoint_receipt_to_visible_heard_you_cue",
+    "attempted": 1,
+    "valid": 1,
+    "missing": 0,
+    "failures": 0,
+    "outcomes": {
+      "ok": 1,
+      "empty": 0,
+      "failed": 0,
+      "busy": 0,
+      "expired": 0,
+      "cancelled": 0
+    },
+    "median_us": 200000,
+    "p95_us": 200000,
+    "p99_us": 200000,
+    "max_us": 200000
+  }
+}

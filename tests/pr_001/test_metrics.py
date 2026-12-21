@@ -26,6 +26,10 @@ def example(name: str) -> JsonObject:
     return load_object(METRICS / "examples" / f"{name}.json")
 
 
+def score(registry: JsonObject, name: str, records: list[JsonObject]) -> JsonObject:
+    return derive_row(registry, name, records, corpus=load_object(METRICS / "corpus.v1.json"))
+
+
 def test_registry_is_consistent(registry: JsonObject) -> None:
     server_scorecard = (ROOT / "docs/SCORECARD.md").read_text()
     validate_registry(registry, server_scorecard)
@@ -37,7 +41,7 @@ def test_rejects_cross_clock_interval(registry: JsonObject, end: str) -> None:
     with pytest.raises(ValueError, match="different clock domains"):
         validate_registry(registry, (ROOT / "docs/SCORECARD.md").read_text())
     with pytest.raises(ValueError, match="different clock domains"):
-        derive_row(registry, "wake_to_first_uplink", [example("wake")["record"]])
+        score(registry, "wake_to_first_uplink", [example("wake")["record"]])
 
 
 def test_rejects_unmapped_gate(registry: JsonObject) -> None:
@@ -60,20 +64,33 @@ def test_abort_tiers_have_distinct_clock_boundaries_and_targets(registry: JsonOb
         "device_abort_to_local_work_stopped": ("perceived", {"lte_us": 100000}, 30000),
         "server_abort_to_local_work_stopped": ("perceived", {"lte_us": 100000}, 70000),
         "server_abort_to_cancel_dispatch_complete": (
-            "background_teardown",
-            {"target_lte_us": 1000000},
-            130000,
+            "cancel_dispatch",
+            {"lte_us": 100000},
+            90000,
         ),
         "server_abort_to_workers_reclaimed": (
             "background_teardown",
             {"target_lte_us": 1000000},
             500000,
         ),
+        "server_abort_to_tts_cancel_completed": (
+            "background_teardown",
+            {"target_lte_us": 1000000},
+            None,
+        ),
     }
     for name, (tier, limit, duration) in expected.items():
         assert intervals[name]["tier"] == tier
         assert intervals[name]["gate"] == {"max": limit}
-        assert derive_row(registry, name, [record])["max_us"] == duration
+        assert score(registry, name, [record])["max_us"] == duration
+
+
+def test_abort_dispatch_over_100_ms_misses_deadline(registry: JsonObject) -> None:
+    name = "server_abort_to_cancel_dispatch_complete"
+    record = example("abort")["record"]
+    record["markers"]["server"]["server_cancel_dispatch_complete"] = 1730001
+    observed = score(registry, name, [record])["max_us"]
+    assert observed == 130000 > registry["intervals"][name]["gate"]["max"]["lte_us"]
 
 
 @pytest.mark.parametrize("name", ["wake", "follow_up", "abort", "missing_marker"])
@@ -82,7 +99,59 @@ def test_hand_computed_rows(registry: JsonObject, name: str) -> None:
     record = vector["record"]
     expected = vector["expected_row"]
     validate_record(registry, record)
-    assert derive_row(registry, expected["interval"], [record]) == expected
+    assert score(registry, expected["interval"], [record]) == expected
+
+
+def test_late_visible_heard_you_cue_misses_gate(registry: JsonObject) -> None:
+    vector = example("late_visible_cue")
+    record = vector["record"]
+    expected = vector["expected_row"]
+    name = expected["interval"]
+    interval = registry["intervals"][name]
+    assert interval["start"] == "recorder_authoritative_endpoint_received"
+    assert interval["end"] == "recorder_panel_heard_you"
+    assert interval["same_recording"] is True
+    row = score(registry, name, [record])
+    assert row == expected
+    assert row["median_us"] == 200000 > interval["gate"]["median"]["lte_us"] == 100000
+
+
+@pytest.mark.parametrize("display", ["dim", "asleep", "sim"])
+def test_awake_wake_cohort_rejects_other_display_states(registry: JsonObject, display: str) -> None:
+    assert registry["intervals"]["wake_to_visible_ack"]["environment"] == {"display": "awake"}
+    record = example("wake")["record"]
+    record["cohort"] = "wake_display_awake"
+    record["markers"]["recorder"] = {
+        "recorder_wake_detected": 3000001,
+        "recorder_panel_wake_ack": 3030001,
+    }
+    record["environment"]["display"] = "awake"
+    assert score(registry, "wake_to_visible_ack", [record])["median_us"] == 30000
+    record["environment"]["display"] = display
+    with pytest.raises(ValueError, match="inconsistent cohort environment"):
+        score(registry, "wake_to_visible_ack", [record])
+
+
+@pytest.mark.parametrize(
+    "fixture_id, reply_class",
+    [(1, "tool"), (1, "ordinary"), (1, "direct"), (3, "tool"), (3, "unknown")],
+)
+def test_warm_answer_rejects_tool_and_unclassified_paths(
+    registry: JsonObject, fixture_id: int, reply_class: str
+) -> None:
+    record = example("wake")["record"]
+    record["markers"]["recorder"] = {
+        "recorder_speech_end": 3000001,
+        "recorder_first_audible_answer": 4100001,
+    }
+    name = "speech_end_to_audible_answer"
+    assert score(registry, name, [record])["median_us"] == 1100000
+    record["environment"]["fixture_id"] = fixture_id
+    record["reply_class"] = reply_class
+    with pytest.raises(
+        ValueError, match="inapplicable interval|fixture requires a tool classification"
+    ):
+        score(registry, name, [record])
 
 
 @pytest.mark.parametrize("location", ["record", "environment", "counters", "markers", "device"])
@@ -118,6 +187,57 @@ def test_sample_range_requires_its_own_domain(registry: JsonObject) -> None:
         validate_record(registry, record)
 
 
+@pytest.mark.parametrize(
+    "domain, rate, start, count, reason",
+    [
+        ("capture", 24000, 0, 320, "directional sample rate"),
+        ("playout", 16000, 0, 320, "directional sample rate"),
+        ("capture", 16000, 4294967294, 2, "exclusive sample end"),
+    ],
+)
+def test_rejects_invalid_directional_sample_ranges(
+    registry: JsonObject, domain: str, rate: int, start: int, count: int, reason: str
+) -> None:
+    record = example("wake")["record"]
+    record["samples"].update(domain=domain, rate_hz=rate, start=start, count=count)
+    with pytest.raises(ValueError, match=reason):
+        validate_record(registry, record)
+
+
+def test_accepts_last_representable_sample_end(registry: JsonObject) -> None:
+    record = example("wake")["record"]
+    record["samples"].update(domain="playout", rate_hz=24000, start=4294967294, count=1)
+    validate_record(registry, record)
+
+
+@pytest.mark.parametrize("delayed_packet_receipt", [1090001, 1170001])
+def test_last_voice_uses_fixed_pcm_anchor_after_delayed_delivery(
+    registry: JsonObject, delayed_packet_receipt: int
+) -> None:
+    record = example("wake")["record"]
+    record["server_capture_samples"] = {"anchor": 160, "last_voiced": 800}
+    server = record["markers"]["server"]
+    server.update(
+        server_first_usable_pcm=1000001,
+        server_last_voiced_sample=1040001,
+        server_endpoint_decided=1200001,
+    )
+    assert score(registry, "last_voice_to_endpoint", [record])["median_us"] == 160000
+    server["server_last_voiced_sample"] = delayed_packet_receipt
+    with pytest.raises(ValueError, match="invalid server capture projection"):
+        validate_record(registry, record)
+
+
+def test_last_voice_stays_unknown_without_anchor(registry: JsonObject) -> None:
+    record = example("wake")["record"]
+    server = record["markers"]["server"]
+    server.update(server_last_voiced_sample=None, server_endpoint_decided=1200001)
+    assert score(registry, "last_voice_to_endpoint", [record])["median_us"] is None
+    server["server_last_voiced_sample"] = 1040001
+    with pytest.raises(ValueError, match="invalid server capture projection"):
+        validate_record(registry, record)
+
+
 def test_duplicate_json_field_is_rejected(tmp_path: Path) -> None:
     path = tmp_path / "duplicate.json"
     path.write_text('{"fixture_id": "synthetic content", "fixture_id": 1}')
@@ -135,28 +255,28 @@ def test_rejects_zero_marker(registry: JsonObject) -> None:
 def test_missing_marker_cannot_be_zero_or_inherited(registry: JsonObject) -> None:
     complete = example("wake")["record"]
     missing = example("missing_marker")["record"]
-    row = derive_row(registry, "opus_to_socket_write", [complete, missing])
+    row = score(registry, "opus_to_socket_write", [complete, missing])
     assert (row["attempted"], row["valid"], row["missing"], row["failures"]) == (2, 1, 1, 1)
     assert (row["median_us"], row["p95_us"], row["p99_us"], row["max_us"]) == (5000,) * 4
     del missing["markers"]["server"]["server_socket_write"]
     validate_record(registry, missing)
     with pytest.raises(ValueError, match="applicable marker is absent"):
-        derive_row(registry, "opus_to_socket_write", [missing])
+        score(registry, "opus_to_socket_write", [missing])
 
 
 def test_equal_offsets_are_valid_and_reversed_offsets_fail(registry: JsonObject) -> None:
     record = example("wake")["record"]
     device = record["markers"]["device"]
     device["device_first_uplink_write"] = device["device_wake_detected"]
-    assert derive_row(registry, "wake_to_first_uplink", [record])["median_us"] == 0
+    assert score(registry, "wake_to_first_uplink", [record])["median_us"] == 0
     device["device_first_uplink_write"] -= 1
     with pytest.raises(ValueError, match="end precedes start"):
-        derive_row(registry, "wake_to_first_uplink", [record])
+        score(registry, "wake_to_first_uplink", [record])
 
 
 def test_interval_rejects_wrong_cohort(registry: JsonObject) -> None:
     with pytest.raises(ValueError, match="inapplicable interval"):
-        derive_row(registry, "wake_to_first_uplink", [example("follow_up")["record"]])
+        score(registry, "wake_to_first_uplink", [example("follow_up")["record"]])
 
 
 def test_warm_gates_require_ready_media_and_automatic_short_speech(registry: JsonObject) -> None:
@@ -169,7 +289,7 @@ def test_warm_gates_require_ready_media_and_automatic_short_speech(registry: Jso
     record = example("wake")["record"]
     record["environment"]["capture_state"] = "gated"
     with pytest.raises(ValueError, match="inapplicable interval"):
-        derive_row(registry, "wake_to_first_uplink", [record])
+        score(registry, "wake_to_first_uplink", [record])
 
 
 def test_even_median_and_attempt_outcomes(registry: JsonObject) -> None:
@@ -177,7 +297,7 @@ def test_even_median_and_attempt_outcomes(registry: JsonObject) -> None:
     second = example("wake")["record"]
     second.update(attempt=2, ordinal=2, outcome="expired")
     second["markers"]["device"]["device_first_uplink_write"] += 1
-    row = derive_row(registry, "wake_to_first_uplink", [first, second])
+    row = score(registry, "wake_to_first_uplink", [first, second])
     assert (row["attempted"], row["valid"], row["failures"]) == (2, 2, 1)
     assert (row["median_us"], row["p95_us"], row["p99_us"], row["max_us"]) == (
         90000.5,
@@ -185,6 +305,59 @@ def test_even_median_and_attempt_outcomes(registry: JsonObject) -> None:
         90001,
         90001,
     )
+
+
+def test_block_rejects_duplicate_attempts(registry: JsonObject) -> None:
+    record = example("wake")["record"]
+    with pytest.raises(ValueError, match="duplicate attempt"):
+        score(registry, "wake_to_first_uplink", [record] * 20)
+
+
+@pytest.mark.parametrize("field, value", [("block", 2), ("build_profile", "diagnostic")])
+def test_block_rejects_incompatible_environment(
+    registry: JsonObject, field: str, value: object
+) -> None:
+    first = example("wake")["record"]
+    second = example("wake")["record"]
+    second.update(attempt=2, ordinal=2)
+    second["environment"][field] = value
+    with pytest.raises(ValueError, match="incompatible block"):
+        score(registry, "wake_to_first_uplink", [first, second])
+
+
+def test_block_accepts_distinct_runs_and_fixtures(registry: JsonObject) -> None:
+    first = example("wake")["record"]
+    second = example("wake")["record"]
+    second["run"] = 2
+    second["environment"]["fixture_id"] = 4
+    assert score(registry, "wake_to_first_uplink", [first, second])["valid"] == 2
+
+
+@pytest.mark.parametrize(
+    "name, limits",
+    [
+        (
+            "speech_end_to_audible_answer",
+            {"median": {"lte_us": 1500000}, "p95": {"lte_us": 2500000}},
+        ),
+        ("wake_to_first_uplink", {"median": {"lte_us": 100000}, "p95": {"lt_us": 200000}}),
+        ("wake_to_visible_ack", {"median": {"lte_us": 50000}}),
+        ("resume_to_first_uplink", {"median": {"lte_us": 100000}, "p95": {"lte_m0_ratio": [1, 1]}}),
+        ("speaker_tail_to_clean_resume", {"median": {"lte_us": 100000}}),
+        ("reset_to_boot_feedback", {"max": {"lte_us": 1000000}}),
+        (
+            "reset_to_wake_ready",
+            {"max": {"lte_us": 2500000}, "median": {"lte_m0_ratio": [75, 100]}},
+        ),
+        *[
+            (f"{clock}_abort_to_{stage}", {"max": {"lte_us": 100000}})
+            for clock in ("device", "server")
+            for stage in ("output_dropped", "turn_fenced", "local_work_stopped")
+        ],
+    ],
+)
+def test_required_gate_limits(registry: JsonObject, name: str, limits: JsonObject) -> None:
+    assert registry["intervals"][name]["gate"] == limits
 
 
 def test_ha_envelope_remains_pending_owner(registry: JsonObject) -> None:
@@ -205,12 +378,31 @@ def test_ha_envelope_remains_pending_owner(registry: JsonObject) -> None:
     }
 
 
+def test_task_acceptance_stays_open_for_pending_owner_decisions(registry: JsonObject) -> None:
+    corpus = load_object(METRICS / "corpus.v1.json")
+    assert corpus["approval"] == registry["ha_reference_envelope"]["approval"] == "pending-owner"
+    task = (ROOT / "docs/TASKS.md").read_text().split("### PR-001", 1)[1].split("\n### ", 1)[0]
+    assert "**Status** Acceptance open pending owner approval" in task
+
+
+def test_corpus_has_20_additional_hesitation_or_named_entity_cases() -> None:
+    corpus = load_object(METRICS / "corpus.v1.json")
+    cases = [
+        fixture
+        for fixture in corpus["fixtures"]
+        if fixture["cohort"] in {"hesitation", "named_entity"}
+    ]
+    assert len({tuple(case["prompt"]) for case in cases}) >= 20
+
+
 def test_corpus_has_synthetic_hungarian_cohorts(registry: JsonObject) -> None:
     corpus = load_object(METRICS / "corpus.v1.json")
     assert corpus["revision"] == "corpus-v1.0-proposed"
     assert corpus["language"] == "hu-HU" and corpus["synthetic_only"] is True
     fixtures = corpus["fixtures"]
-    assert len({fixture["id"] for fixture in fixtures}) == len(fixtures) >= 20
+    ids = {fixture["id"] for fixture in fixtures}
+    assert len(ids) == len(fixtures)
+    assert set(corpus["tool_fixture_ids"]) <= ids
     assert {fixture["cohort"] for fixture in fixtures} >= {
         "short_command",
         "hesitation",

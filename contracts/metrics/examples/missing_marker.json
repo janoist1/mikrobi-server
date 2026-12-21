@@ -10,7 +10,7 @@
     "phase": "send",
     "environment": {
       "block": 1,
-      "fixture_id": 1,
+      "fixture_id": 3,
       "corpus_revision": "corpus-v1.0-proposed",
       "firmware_revision": 1,
       "server_revision": 1,
@@ -38,7 +38,8 @@
         "server_first_opus": 2500001,
         "server_socket_write": null
       }
-    }
+    },
+    "reply_class": "ordinary"
   },
   "expected_row": {
     "interval": "opus_to_socket_write",
