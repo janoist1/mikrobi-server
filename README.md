@@ -8,14 +8,14 @@ Use Python with one asyncio session owner per socket, bounded shared workers for
 
 ## First milestone
 
-Run the Python service against the [macOS/Linux sim robot](../mikrobi-firmware/docs/ARCHITECTURE.md#sim-robot) before building the ESP-IDF target. Exercise synthetic audio, cross-language conformance, cancellation and N-client isolation offline. The first end-to-end exit requires an approved live Hungarian conversation and follow-up on the host. Independent hardware measurements remain mandatory.
+Run the Python service against the [macOS/Linux sim robot](../mikrobi-firmware/docs/ARCHITECTURE.md#sim-robot) before building the ESP-IDF target. Exercise synthetic audio, cross-language conformance, cancellation and N-client isolation offline. The first end-to-end exit requires an approved live Hungarian conversation and follow-up on the host. Continue on the Mac through household and peripheral parity. The [flash gate](docs/MIGRATION.md#flash-gate) permits one early architecture probe. Device qualification follows the complete sim build.
 
 ## Start here
 
 1. [Quality](docs/QUALITY.md) defines contract, CI, review and release regression gates.
 2. [Architecture](docs/ARCHITECTURE.md) defines process boundaries, stores, budgets and source rights.
 3. [Protocol](docs/PROTOCOL.md) defines v1 admission, client profiles, media, control and conformance for both repositories.
-4. [Work breakdown](docs/TASKS.md) owns server tasks and all shared PR tasks. The [joint schedule](docs/SCHEDULE.md) books 152 tasks across four parallel AI sessions and one robot. Start with the [four path reservations](docs/SCHEDULE.md#start-together).
+4. [Work breakdown](docs/TASKS.md) owns server tasks and all shared PR tasks. The [joint schedule](docs/SCHEDULE.md) books 155 tasks across four parallel AI sessions and one robot. Start with the [four path reservations](docs/SCHEDULE.md#start-together).
 5. [Migration](docs/MIGRATION.md) is the runbook for baseline, reversible trials, cutover and acceptance. Read [agent rules](AGENTS.md) before implementation.
 
 ## Run the quality gates

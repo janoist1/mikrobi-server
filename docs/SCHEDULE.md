@@ -1,21 +1,21 @@
 # Phase 1 joint schedule
 
-**Plan for 21–24 calendar days** with the proposed 72-hour daily trial. Allow **25–28 days** with the existing seven-day trial. These estimates assume the owner can staff one four-hour T25S slot every day and approve live operations when scheduled. The first Hungarian conversation on the host takes an estimated **12–16 working hours** across D1–2. Only the separately approved W7 cutover changes production.
+Develop on the Mac. Reach a live Hungarian conversation on the sim robot in **12–16 working hours** over D1–2. Cross-build from W2. Reserve just one short architecture probe before the complete feature set passes on the sim. Household and peripheral development can proceed without the board. Only a separately approved W7 cutover changes production.
 
-The [server and shared backlog](TASKS.md) and [firmware backlog](../../mikrobi-firmware/docs/TASKS.md) contain **152 active tasks** (60 SV, 24 PR and 68 FW). The nine [retired IDs](TASKS.md#retired-ids) have no bookings. The [firmware schedule](../../mikrobi-firmware/docs/SCHEDULE.md) uses the same waves and windows.
+Plan **19–22 calendar days** under the existing seven-day rule, or **15–18 days** only if the owner chooses the [72-hour option](MIGRATION.md#daily-use-rule). Six scripted sessions replace sixteen daily slots. The [flash gate](MIGRATION.md#flash-gate) applies to every reservation. Keep the original pair A in service between trials.
 
 ## Planning assumptions
 
 | Resource | Basis of estimate |
 |---|---|
-| AI sessions | Four concurrent Codex/Claude sessions with distinct output trees, up to 8 active hours per lane per day. 7 S (≤15 min), 118 M (≤45 min), 27 L (≤2 h). Split larger work. Task estimates total **94 h 10 min**, including tests and handoff. The three later cleanup sessions add **90 min of agent effort**, for **95 h 40 min** in total. Perfect division by four gives a lower bound of 23 h 55 min. Dependencies, CI and hardware determine elapsed time. |
-| Host milestone | W0 and W1 together book 35 h of agent effort across four lanes. Allow 12–16 working hours for dependencies, cross-model review, clean builds, integration and a capped live listening check. |
-| Robot and operator | One T25S, one console, one operator for all board, Pi and route work. **16 slots**, one per day, each up to 4 h. Tasks occupy **40 h 30 min** overall. Reserve up to 64 h including staging, safe return and spare capacity. Keep at least 60 min per window outside the listed task minutes for setup and return. Rebook before running over. |
-| Owner | **12 h 35 min** of decisions, review, listening and attendance, often during trials. An owner who also operates the bench must cover those windows too. Reserve PR-023 (20 min live providers), PR-024 (45 min Pi) and PR-018 (45 min Pi) outside robot slots. These use sim clients. Allow no concurrent live operations. |
-| Calendar | D1–2 cover the host milestone. Fourteen daily windows cover baseline through rehearsal. Cut over in B15 on D17, wait ≥72 real hours, review in B16 on D21, then allow up to three extra days for integration or retests. Long negative playback runs are inside B1, B3 and B12. No clock compression for real use. |
-| Holds | Assumes reviewed ports and rights, working toolchains and provider access, safe installed layout, working archived rescue, independent acoustic pickup, authorized operator and sufficient everyday traffic. A missed window costs at least the next available slot. Material changes reopen affected gates. Major redesign, unresolved rights and unavailable equipment are outside the range. |
+| Work | [Server and shared tasks](TASKS.md) and [firmware tasks](../../mikrobi-firmware/docs/TASKS.md) book **155 active tasks** (60 SV, 24 PR, 71 FW). The nine [retired IDs](TASKS.md#retired-ids) stay unbooked. FW-069 separates the one probe from FW-016 qualification. FW-070 and FW-071 keep board facts and adapter checks reusable for a later board. The [firmware schedule](../../mikrobi-firmware/docs/SCHEDULE.md) uses the same windows. |
+| AI sessions | Four concurrent lanes with separate outputs, up to 8 active hours per lane per day. 6 S (≤15 min), 117 M (≤45 min), 32 L (≤2 h). Tasks total **98 h 30 min** including tests and handoff. Three additional cleanups bring the total to **100 h**. W0–W1 take 35 agent hours including PR-029. Allow for cross-model review and CI. |
+| T25S | One board, one console, one exclusive operator. **20 h staffed + 15 h unattended = 35 h** of task time. Add 60 staffed minutes per session for setup and safe return. Reserve **26 operator hours and 41 board hours**. The previous 16 slots booked 40 h 30 min of bench work without a separate unattended allowance, plus at least 16 h for setup and return. |
+| Availability | Replace the four-hour daily assumption with pre-agreed outages up to 14 h 45 min and split duty totaling up to 8 h 45 min on the longest day. Confirm this before scheduling. If unavailable, extend the calendar and rebook safely. One outage runs from preflight through verified return, including automated intervals. |
+| Owner | **12 h 50 min** of approvals, decisions, listening and review can overlap operator time. Outside T25S bookings reserve PR-023 (20 min live providers), PR-024 and PR-018 (45 min Pi each) with sim clients only. Serialize live work. An owner operating the board must cover all staffed time as well. |
+| Calendar | D1–7 cover the Mac work, B1 and separate service checks. D8–10 cover selection, qualification and both return drills. Start observation after D11 cutover checks. Allow seven full days, then audit on D19, or three full days then D15 if shortened. Include up to three extra integration/retest days. Delayed approvals, unavailable tools, rescue or evidence, longer cohorts, redesign and sparse traffic can extend this range. |
 
-The [daily-use rule](MIGRATION.md#daily-use-rule) is an **owner choice**. The shorter proposal keeps ≥50 completed real turns and requires ≥10 in each of three 24-hour periods, including two overnight transitions and the named journeys. Prior churn, fault and structured quality tests support this minimum. It gives weaker evidence for rare events and weekday variation. Keep seven consecutive days with ≥50 turns across ≥5 days unless explicitly shortened. Extend sparse runs and restart the clean interval after material fixes.
+Keep seven consecutive days with ≥50 completed real turns across ≥5 days by default. The shorter proposal needs ≥50 turns, ≥10 per 24-hour period, two overnight transitions and the named journeys. It samples less weekday and rare-event variation. Extend insufficient traffic and restart after material fixes. PR-026 is normal use with passive counters, outside both bench totals.
 
 ## Start together
 
@@ -32,32 +32,32 @@ PR-005 alone edits the v1 document and voice vectors. PR-028 owns the shared sch
 
 ## Wave exits
 
-Use the [server](SCORECARD.md) and [firmware](../../mikrobi-firmware/docs/SCORECARD.md) scorecards for exact cohorts and thresholds. These summaries identify promotion decisions. M0 is the physical reference dataset collected in W2. W0 freezes how to score it before any candidate results. For every exit publish revisions, attempts, failures, distributions, deltas and tested undo per [MIGRATION](MIGRATION.md#measurement-contract). Earlier passes guide development. W6 repeats the release matrix and W7 adds actual daily-use acceptance.
+Use the [server](SCORECARD.md) and [firmware](../../mikrobi-firmware/docs/SCORECARD.md) scorecards without relaxing thresholds. Simulation, emulation and B1 cannot close device rows. Publish paired revisions, attempts, failures, distributions, deltas and undo under the [measurement contract](MIGRATION.md#measurement-contract). Task minutes below exclude the three additional cleanups and setup/return.
 
-| Wave | Nominal day | Tasks | Agent effort | Robot slots and task time | Owner | Required exit |
-|---|---|---:|---|---|---:|---|
-| W0 · Contracts and host foundations | D1 | 22 | 12 h 25 min | — · 0 min | 55 min | Freeze metrics, HA headroom and the approved corpus in PR-001. PR-005/PR-028/PR-016 freeze the v1 schema, bindings contract, services and denial vectors. Establish the locked host and server CI jobs. Approve reuse before importing anything. Both host builds and the locked server harness run offline. |
-| W1 · Hungarian conversation on the sim robot | D1–2 | 37 | 22 h 35 min | — · 0 min | 30 min | Pass synthetic golden audio, eye parity, independent v1 decoders and N=4 isolation with two active households (PR-017, SV-064). Require commit and nightly fleet CI, coverage and property tests (SV-065), stack checks and map fixtures (FW-068), and the first joint cleanup (PR-029). PR-023 requires a live Hungarian host exchange, audible answer and follow-up with owner approval. No IDF target or T25S needed. |
-| W2 · T25S builds and the M0 reference | D3–4 | 22 | 14 h 10 min | B1–B2 · 300 min | 100 min | Identify A and its rescue archive. Freeze physical M0 with PR-020/PR-003. Both ESP-IDF profiles build from the same core, ≤3.5 MiB packaged, settings and app-only preflight pass. Confirm isolated Pi ingress and route denial using the sim client. No app install, settings migration or route switch. |
-| W3 · Boot, speech and latency on the robot | D5–7 | 8 | 4 h 45 min | B3–B5 · 525 min | 120 min | Pass local boot, offline phrases, rollback, kernel and credential checks. Select TLS, model and cue. Measure the separate local acknowledgement at ≤100 ms median. PR-019/PR-008 require visible wake ≤50 ms, warm upload and resume ≤100 ms medians, warm upload p95 <200 ms, clean tail ≤100 ms median, audible answer ≤1.5 s median and ≤2.5 s p95, local abort ≤100 ms maximum and no quality regression. |
-| W4 · Household parity | D8 | 19 | 12 h 10 min | B6 · 180 min | 50 min | SV-034, FW-029 and PR-009 pass 100 interleaved turns with zero scope leaks, story, HA, memory, voiceprint, private admin, tuning, battery, controls and eyes. Idle internal ≥95 KiB, voice ≥40 KiB, largest internal DMA ≥32 KiB and core 1 idle ≥25% with eyes. |
-| W5 · Peripherals and demo | D9–10 | 22 | 14 h 20 min | B7–B8 · 285 min | 80 min | FW-037/FW-052 and PR-010 pass QR, camera, BLE, cloud, transit and v1 demo success and failure paths. Require ≥20 real BLE handoffs, ≥40 KiB mixed internal low-water, ≥32 KiB largest DMA and no lost capture or unexplained underruns. |
-| W6 · Release qualification and rescue | D11–16 | 17 | 12 h 05 min | B9–B14 · 885 min | 210 min | Confirm both Mikrobi slots, OTA/pack recovery, 100-cycle churn, battery policy, CI and ARM64 package. Prove Supervisor/route reversal and Pi load. PR-027/PR-022 requalify the release pair. PR-012 verifies prior native and full archived legacy recovery ≤30 min each. Require every pre-cutover row and every parity journey. Restore A pending approval. |
-| W7 · Cutover, daily use and acceptance | D17–21 | 5 | 1 h 40 min | B15, then B16 · 255 min | 110 min | PR-013 flashes both qualified Mikrobi slots and switches the matching server and writer. PR-026 observes real use. FW-043 and SV-048 audit both sides, then PR-014 requires all rows, a final turn, tested rescue and owner sign-off. |
+| Wave | Nominal day | Tasks | Agent effort | Robot | Operator min | Unattended min | Owner min | Required exit |
+|---|---|---:|---|---|---:|---:|---:|---|
+| W0 · Contracts and host foundations | D1 | 22 | 12 h 25 min | — | 0 | 0 | 55 | PR-001 freezes metrics, HA headroom and corpus. PR-005, PR-028 and PR-016 freeze v1 contracts, bindings and denial vectors. Approve reuse and establish the locked offline builds and harnesses. |
+| W1 · Hungarian conversation on the sim robot | D1–2 | 37 | 22 h 35 min | — | 0 | 0 | 30 | Pass golden audio, eyes, two-way decoding, N=4 isolation with two active households, fleet CI, coverage, properties, stack/map fixtures and PR-029. PR-023 requires a live Hungarian answer and follow-up on the host. |
+| W2 · Target builds and one risk probe | D3–4 | 25 | 17 h 30 min | B1 | 30 | 0 | 85 | Freeze available M0 evidence and gaps. Build both profiles, enforce ≤3.5 MiB, maps, stacks, QEMU and rescue dry runs. PR-024 checks isolated Pi ingress and route denial. Schedule FW-069 immediately after the first integrated build. Only W5 waits on its result. |
+| W3 · Household parity on the sim | D5 | 17 | 11 h | — | 0 | 0 | 0 | SV-034 runs the full household journeys with simulated controls, eyes, battery, tuning and audio. Require zero scope leaks in 100 interleaved turns, story, HA doubles, memory, enrollment and private admin denials. |
+| W4 · Peripherals, recovery and release preparation | D6–7 | 28 | 20 h 05 min | — | 0 | 0 | 20 | FW-037 passes QR, camera, BLE, cloud and transit on doubles. Pass demo isolation, load, OTA and migration faults, reversal, ARM64 smoke and scripted dry runs. PR-018 proves actual isolated route undo with a sim client. Freeze all images and test variants. |
+| W5 · Device selection and parity | D8–9 | 12 | 7 h 45 min | B2–B3 | 495 | 495 | 280 | Finish M0 before comparison. Prove boot, wake, recovery, identity, TLS, cue, acoustics, local abort and listening. Select profiles. Confirm household and peripheral journeys, memory, real BLE handoffs and audio integrity. |
+| W6 · Release qualification and rescue | D10 | 9 | 5 h 30 min | B4 | 465 | 360 | 190 | Pass two-slot and interrupted updates, churn, battery, Pi load, every parity journey and all pre-cutover rows on the frozen pair. Rehearse both returns ≤30 min each. Leave A in charge. |
+| W7 · Cutover, daily use and acceptance | D11–19 or D11–15 | 5 | 1 h 40 min | B5 → PR-026 → B6 | 210 | 45 | 110 | Install two qualified slots with the matching service, route and one writer. Observe daily use. Require both audits, release-critical repeats, every row, a final turn, tested rescue and explicit acceptance. |
 
 ## Parallel sessions
 
-Each task appears once in this booking. Arrows order work within each lane. Wait for **all** listed prerequisites in TASKS across lanes and the previous wave exit. An empty lane is available for tests, retries and review. Dedicated build and fixture roots avoid shared writers. A lane holding an operator reservation can prepare offline checks, then pause for its slot. Only one operator touches live targets. A blocked exit never authorizes a live shortcut.
+Arrows serialize each lane. Wait for **all Needs** in both task lists across lanes and the previous wave exit, with one exception. Book FW-069 in W2 without blocking W3–W4 Mac work. Resolve findings offline before W5 and verify corrections in B2. Use idle lanes for fixture preparation, reviews and automated report checks. Stage scripts, conditional steps and artifacts offline. Within a batch require each predecessor’s evaluated pass before advancing.
 
 | Wave | A | B | C | D |
 |---|---|---|---|---|
 | W0 | PR-001 → PR-005 → PR-028 → PR-016 → SV-005 | FW-058 → FW-006 → FW-008 → FW-059 → FW-060 | FW-003 → FW-061 → FW-002 → FW-050 → FW-049 | SV-003 → SV-002 → SV-001 → PR-002 → SV-004 → SV-058 → SV-049 |
 | W1 | SV-006 → SV-052 → SV-012 → SV-013 → SV-017 → SV-021 → SV-063 → PR-017 → SV-064 → PR-023 | FW-018 → FW-020 → FW-014 → FW-025 → FW-017 → FW-062 → FW-064 → FW-068 | FW-012 → FW-019 → FW-022 → FW-021 → SV-015 → SV-018 → SV-054 → FW-063 → PR-029 | SV-061 → SV-019 → SV-022 → SV-011 → SV-016 → SV-020 → SV-014 → SV-023 → SV-053 → SV-065 |
-| W2 | FW-001 → FW-044 → PR-020 → PR-003 → PR-024 | FW-004 → FW-005 → FW-007 → FW-011 → FW-067 → FW-015 → FW-066 | FW-045 → FW-046 → FW-055 → FW-009 → FW-010 → FW-065 | SV-050 → SV-051 → FW-013 → FW-048 |
-| W3 | FW-016 → FW-057 → FW-047 → FW-023 → FW-051 → PR-019 → PR-008 | FW-056 | — | — |
-| W4 | SV-025 → SV-027 → SV-060 → SV-030 → SV-034 → PR-009 | SV-026 → SV-031 → SV-032 → SV-033 → FW-028 → FW-029 | SV-028 → SV-029 → SV-055 → SV-062 | FW-024 → FW-026 → FW-027 |
-| W5 | SV-036 → SV-038 → SV-059 → SV-039 → FW-037 → FW-052 → PR-010 | SV-037 → SV-035 → FW-036 → FW-035 → SV-040 | FW-033 → FW-034 → FW-054 → SV-043 → SV-041 → SV-042 → SV-056 | FW-030 → FW-031 → FW-032 |
-| W6 | PR-025 → FW-040 → FW-053 → FW-041 → FW-042 → PR-011 → PR-027 → PR-022 → PR-012 | SV-044 → SV-057 → SV-045 → SV-047 → PR-018 | SV-046 → FW-038 | FW-039 |
+| W2 | FW-001 → FW-044 → PR-020 → PR-024 | FW-004 → FW-065 → FW-066 → FW-070 → FW-005 → FW-011 → FW-067 → FW-071 → FW-015 → FW-069 | FW-007 → FW-009 → FW-045 → FW-010 → FW-056 | SV-050 → SV-051 → FW-046 → FW-055 → FW-013 → FW-048 |
+| W3 | SV-025 → SV-027 → SV-060 → SV-030 → SV-034 | SV-026 → SV-031 → SV-032 → SV-033 → FW-028 | SV-028 → SV-029 → SV-055 → SV-062 | FW-024 → FW-026 → FW-027 |
+| W4 | SV-036 → SV-038 → SV-059 → SV-039 → SV-057 → SV-045 → SV-047 → PR-018 | SV-037 → SV-035 → FW-036 → SV-040 → FW-035 → FW-037 → FW-039 | FW-033 → FW-034 → FW-054 → SV-041 → SV-042 → SV-056 → SV-046 | FW-030 → FW-031 → FW-032 → SV-043 → FW-038 → SV-044 |
+| W5 | PR-003 → FW-016 → FW-057 → FW-047 → FW-023 → FW-051 → PR-019 → PR-008 → FW-029 → PR-009 → FW-052 → PR-010 | — | — | — |
+| W6 | PR-025 → FW-040 → FW-053 → FW-041 → FW-042 → PR-011 → PR-027 → PR-022 → PR-012 | — | — | — |
 | W7 | PR-013 → PR-026 → FW-043 → PR-014 | SV-048 | — | — |
 
 ## Quality cleanup sessions
@@ -66,41 +66,38 @@ Reserve one dedicated joint session before closing every second wave. PR-029 inc
 
 ## Robot reservations
 
-Numbers in parentheses are physical minutes from the task cards. Complete the synthetic portion of **Both** before physical execution. Use prepared images, automation and filtered capture. AI analysis and review can overlap collection. For a dependent task in the same slot, finish the previous check first and budget any remaining integration within its reservation. Move unfinished checks to a new slot. Never cut a cohort or skip the safe return to meet a booking.
+Use the [flash gate](MIGRATION.md#flash-gate) and [runbook](MIGRATION.md#runbook). Each row is one command and one continuous reservation. A session can include multiple individually approved writes for a planned comparison or recovery test. Parentheses give **operator/unattended** minutes. The last column includes the additional staffed hour. Agent review overlaps capture. Budget each timed run once. Validate durations in rehearsal and extend or rebook before overrunning. Never shorten cohorts or recovery. These are estimates for complete cohorts. B2 reserves the full baseline allowance even if existing evidence releases time. Reuse an observation only for identical revisions, conditions and denominators. Keep selection and release repeats separate.
 
-| Slot | Exclusive order (min) | Total min | Approval or evidence |
-|---|---|---:|---|
-| B1 | FW-001 (30) → FW-044 (30) → PR-020 (120) | 180 | Read-only identity, reference kernel evidence, 20 resets, 100 safe cycles and ≥1 h negatives. Confirm equipment and archive. |
-| B2 | PR-003 (120) | 120 | Freeze matched voice and acoustic baselines. Confirm ordinary A turn. Approve isolated Pi staging separately. |
-| B3 | FW-016 (75) → FW-057 (90) | 165 | Authorize the first app-only write and failed-health return. Test both phrases, core load and ≥1 h negatives. |
-| B4 | FW-047 (45) → FW-023 (60) → FW-051 (75) | 180 | Approve provisioning, native conversation and paired TLS trials on the isolated route. |
-| B5 | PR-019 (90) → PR-008 (90) | 180 | Approve model spend, acoustic pickup, listening cues and media profile. |
-| B6 | FW-029 (75) → PR-009 (105) | 180 | Approve reversible home and enrollment checks. Qualify full UI, speech memory and owner journeys. |
-| B7 | FW-037 (90) → FW-052 (90) | 180 | Approve real peripheral work and bag readback. Measure voice during BLE. |
-| B8 | PR-010 (105) | 105 | Close failure cases, demo isolation, jobs and journey parity. |
-| B9 | PR-025 (45) → FW-040 (45) → FW-053 (90) | 180 | Authorize archived re-flash proof before the second native slot. Exercise interrupted updates. |
-| B10 | FW-041 (90) → FW-042 (75) | 165 | Run release churn, power and boot tests. Owner selects the battery window. |
-| B11 | PR-011 (90) | 90 | Compare isolated and mixed Pi load with three sim peers and one separate demo. |
-| B12 | PR-027 (180) | 180 | Repeat remaining release device and feature gates, including ≥1 h negatives. |
-| B13 | PR-022 (150) | 150 | Repeat acoustic blocks, abort matrix and per-stage timing on the frozen pair. |
-| B14 | PR-012 (120) | 120 | Time two recovery paths with staged data, restore A and review the release decision. |
-| B15 | PR-013 (105) | 105 | Approve a maintenance window, install both native slots and switch service, route and writer. Begin observation after a successful turn. |
-| B16 | FW-043 (90) → PR-014 (60) | 150 | After the soak, repeat critical device and acoustic checks. Review the service audit, final turn, rescue inventory and owner decision. |
+| Session | Ordered tasks (min) | Operator min | Unattended min | Direct min | Reserved |
+|---|---|---:|---:|---:|---|
+| B1 | FW-069 (30/0) | 30 | 0 | 30 | 1 h 30 min |
+| B2 | PR-003 (60/180) → FW-016 (60/15) → FW-057 (15/75) → FW-047 (45/0) → FW-023 (15/15) → FW-051 (15/60) → PR-019 (30/60) → PR-008 (30/30) | 270 | 435 | 705 | 12 h 45 min |
+| B3 | FW-029 (15/45) → PR-009 (60/15) → FW-052 (60/0) → PR-010 (90/0) | 225 | 60 | 285 | 5 h 45 min |
+| B4 | PR-025 (45/0) → FW-040 (45/0) → FW-053 (90/0) → FW-041 (30/60) → FW-042 (30/45) → PR-011 (15/75) → PR-027 (60/90) → PR-022 (30/90) → PR-012 (120/0) | 465 | 360 | 825 | 14 h 45 min |
+| B5 | PR-013 (105/0) | 105 | 0 | 105 | 2 h 45 min |
+| B6 | FW-043 (45/45) → PR-014 (60/0) | 105 | 45 | 150 | 3 h 30 min |
+| Total | Six sessions | 1200 | 900 | 2100 | 41 h |
+
+- **B1** checks RAM and contiguous DMA with TLS, Opus, both wake models and display active, headroom on each core and duplex I2S/codec stability. Use isolated synthetic load. Restore A immediately.
+- **B2** starts on A for missing controlled cases, including ≥1 h negatives and 100 safe cycles as needed. Verify A, then test failed health, native dispatch, ≥1 h candidate negatives, provisioning and paired TLS. Select voice and cues with independent pickup. Restore A.
+- **B3** requires review of B2 voice and identity results before enabling supervised effects. Check speech memory, supervised enrollment and reversible HA, then ≥20 real voice/BLE handoffs, QR, camera, bag readback, transit and demo contention. Reconcile effects and restore A.
+- **B4** starts after the B3 parity decision. Keep both native slots through fault, load and recovery work to avoid another archive cycle. Prove archived re-flash before replacing the last legacy slot. Run ≥100 cycles over ≥60 min, power and Pi comparisons, ≥1 h release negatives, parity, acoustics, abort and both rescues. Restore A.
+- **B5 and B6** require separate approvals before and after the daily trial. Only B5 installs and switches production. B6 audits the unchanged pair. Keep the accepted pair or execute approved recovery.
 
 ## Critical path and holds
 
-1. **Contracts and rights → v1 on the host.** PR-005 and the common HAL unblock independent server and sim work. PR-017 and SV-064 join the lanes. PR-023 needs the provider budget and owner listening. CI doubles cannot close this decision.
-2. **B1–B5.** Identify the real reference, verify the archive, build both IDF profiles and obtain the private Pi window (PR-024). No first write before M0, preflight and operator approval. Boot and identity precede the real speech, TLS, model and acoustic decisions.
-3. **B6–B14.** Supervised household and hardware checks lead to archive proof, two-slot fault tests and frozen release qualification. PR-018 must finish before B11. Pi load, resource and acoustic evidence plus two successful timed return drills block cutover. Use the [runbook](MIGRATION.md#runbook) for recovery at every exit.
-4. **B15 → PR-026 → B16.** Authorize the exact install, switch and undo together. Only the daily-use row and audits remain open at handover. Observe, compare, then obtain explicit acceptance. Keep the archive and matched service recoverable for the owner's retention period.
+1. **Contracts and rights → v1 on the host.** PR-005 and FW-058 unblock server and sim. PR-017 and SV-064 join them. PR-023 needs capped provider access and owner listening. CI doubles cannot close this decision.
+2. **Target and sim → qualification.** FW-004 → FW-065 → FW-066 starts continuous target checks. Verify the archive and freeze the W2 M0 snapshot before B1. The main development path runs through FW-015, SV-034, FW-037, FW-039, SV-047 and PR-018. Join the probe result and complete M0 on unchanged A before scoring C. Late radio, acoustics or memory failures can reopen multiple rows. Reproduce offline and requalify affected cohorts.
+3. **Selection → release.** PR-008, PR-009 and PR-010 precede archive proof and two-slot tests. FW-042 fixes the release profile. PR-011 measures the Pi with three sim peers, one T25S and a separate demo. PR-027 and PR-022 repeat the release matrix. PR-012 blocks cutover until both timed rescues pass.
+4. **B5 → PR-026 → B6.** PR-013 needs fresh authority for each installation, switch and undo. Only daily acceptance and its audits may remain open. Join FW-043 and SV-048 in PR-014. Keep the archive and matching service recoverable for the agreed retention period.
 
 ## Owner decisions
 
 | Before | Decision needed |
 |---|---|
-| PR-001 and PR-023 | Freeze the synthetic Hungarian corpus, HA headroom and acceptance journeys. Confirm provider access, trial cost cap and listening availability. Decide whether the owner can run private robot-mic regression in place. |
-| B1 and the first write | Name the sole operator, approve device downtime, confirm acoustic pickup and verify access to the matching archived binary, add-on, settings readers and recovery tools. Approve the exact staged route and credential provisioning separately. |
-| B5–B10 | Confirm models and local cues from measurements, permitted HA and bag actions, retention and enrollment rules, battery policy, demo limits and N=4 target. Public demo activation remains a separate choice. |
-| B14–B16 | Select the daily-use interval, rescue retention period, maintenance window, release artifacts and operator for cutover and recovery. Accept or revert the observed pair. |
+| PR-001 and PR-023 | Freeze corpus, HA limits and journeys. Approve provider cap and listening. Decide whether to run cleared private comparisons in place. |
+| B1 | Confirm approved outage, single operator, recovery access, installed layout, prior readers and matching archived app and add-on. Verify safe unattended limits for later sessions. |
+| B2–B4 | Confirm independent pickup, staged route, credentials, spend, profiles, cues, enrollment, permitted HA/bag effects, battery, demo limits, N=4 and specific faults. Public activation remains separate. |
+| B5–B6 | Choose the observation rule, rescue retention, maintenance window, release artifacts and operator. Accept or revert. |
 
-The legacy service remains the production writer until cutover. With one board, approved hardware trials interrupt device availability. Restore the original pair between windows. If continuous robot use is required, arrange another matching board or delay trials. Additional coding lanes cannot remove those physical or approval waits.
+The legacy service remains the production writer until cutover. If uninterrupted robot access is essential, arrange a matching second board or delay trials. The installed T25S still needs its own release evidence.

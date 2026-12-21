@@ -1,14 +1,14 @@
 # Server and shared work breakdown
 
-**60 server tasks and 24 shared tasks** · 51 h 50 min of agent effort (37 h 55 min SV and 13 h 55 min PR). Count each PR once here. [Calendar](SCHEDULE.md) · [Firmware tasks](../../mikrobi-firmware/docs/TASKS.md) · [Protocol](PROTOCOL.md) · [Measurement and rollback](MIGRATION.md).
+**60 server tasks and 24 shared tasks** · 52 h 05 min of agent effort (37 h 55 min SV and 14 h 10 min PR). Count each PR once here. [Calendar](SCHEDULE.md) · [Firmware tasks](../../mikrobi-firmware/docs/TASKS.md) · [Protocol](PROTOCOL.md) · [Measurement and rollback](MIGRATION.md).
 
 ## How to take one task
 
-Use the [joint booking](SCHEDULE.md#parallel-sessions) for wave order and the **Needs** list for hard dependencies across lanes. Claim the task, paths, build revisions and shared protocol revision (proposed `v1.0-draft3`, frozen by PR-005) before editing. W0 freezes measurement rules. M0 is the physical reference dataset collected in W2. A wave exit requires its scorecard evidence.
+Use the [joint booking](SCHEDULE.md#parallel-sessions) for wave order and the **Needs** list for hard dependencies across lanes. Claim the task, paths, build revisions and shared protocol revision (proposed `v1.0-draft3`, frozen by PR-005) before editing. W0 freezes scoring. W2 freezes available M0 observations and the gap list. PR-003 completes matched A evidence in B2. Device rows stay open through sim exits.
 
-Each estimate covers one AI coding session including tests and handoff. **S** ≤15 min, **M** >15–45 min, **L** >45–120 min. Split any larger work before starting. **Bench** reserves the single T25S for flashing, measurement or recovery. **Owner** covers decisions, review, approvals and listening. **Calendar** shows minimum elapsed waits or dedicated service windows. Zero means no separate allocation. Owner time can overlap a trial. Never add a timed cohort inside a bench slot twice. Routine build time and setup allowances are in the schedule.
+Estimates include tests and handoff. **S** ≤15 min, **M** >15–45 min, **L** >45–120 min of agent effort. Split larger work. **Bench** adds direct **Operator** and **Unattended** robot minutes. **Owner** decisions, approvals and listening can overlap. **Calendar** shows minimum waits or service checks. Count timed cohorts once. The schedule reserves setup and return separately.
 
-**SIM-only** means no physical robot in this task, including documentation, host tests, cross-builds and packaging. Named hardware checks in later tasks stay open. PR-023, PR-024 and PR-018 use simulated clients and require separate live approval. **BENCH-required** needs the physical robot. PR-026 uses it in daily service without tying up a test slot. **Both** requires offline checks and real hardware in the same task. Reserve the [operator window](SCHEDULE.md#robot-reservations) separately. A reservation grants no authority to act.
+**SIM-only** uses no reserved robot time. This includes host tests, cross-builds, emulation, packaging and review of approved evidence. PR-023, PR-024 and PR-018 require separate live approval with sim clients. **BENCH-required** needs the physical robot under the [flash gate](MIGRATION.md#flash-gate). PR-026 observes daily service outside [operator windows](SCHEDULE.md#robot-reservations). Only FW-069 uses the T25S before sim feature completion. Its result gates W5, leaving W3–W4 development independent.
 
 **Own** lists future edit boundaries, relative to this repository. Each task also owns a Python namespace under `tests/`. Use the lowercase ID with an underscore, such as `tests/sv_004/` or `tests/pr_028/`. Keep its synthetic data in that directory's `fixtures/` subtree. Consumer tests read shared vectors without editing them. Directory ownership includes all descendants. Shared build files and parent composition stay with the explicitly named owner. Each component registers its own leaf metadata. An integration owner connects modules through its own composition files. Ask the named owner to make any change to a shared build file, contract or module. A gate cannot be closed on a mock if it specifies a board or service outcome.
 
@@ -495,7 +495,7 @@ Connect one v1 listener, scoped identity, turn owner, media pacing, provider dou
 Run the C++ sim robot against the Python v1 server in CI with independent two-way frame decoding. Exercise denied versions, corrupt control/media and abort against blocked endpoints.
 
 - **Accept** All required vectors pass in both languages. No scope crossover, reaccepted retired IDs or stale output. Record one contract revision and both build identities.
-- **Verify** Include mixed 20/60 ms profiles, optional accepted profile, malformed headers, stream padding, simultaneous cancellation and cross-scope resume. Exercise demo admission vectors now and re-run with SV-042 in W5.
+- **Verify** Include mixed 20/60 ms profiles, optional accepted profile, malformed headers, stream padding, simultaneous cancellation and cross-scope resume. Exercise demo admission vectors now and re-run with SV-042 in W4 and before W5 trials.
 - **Source** PROTOCOL.md interoperability gate.
 
 ### SV-064 · Exercise cross-household simulation in CI
@@ -554,35 +554,21 @@ Run the first two-wave cleanup session with both reviewers. Record the frozen in
 - **Verify** Walk the review record and a synthetic release summary. Require a seeded scorecard regression or a missing required observation to block the release decision.
 - **Source** [Server quality](QUALITY.md) and [firmware quality](../../mikrobi-firmware/docs/QUALITY.md).
 
-## W2 · T25S builds and the M0 reference
+## W2 · Target builds and one risk probe
 
-### PR-020 · Measure legacy resource, boot and long quality cohorts
+### PR-020 · Freeze the available M0 evidence and list unmatched cohorts
 
-**M · 40 min** · **BENCH-required** · **Bench** 120 min · **Owner** 15 min · **Calendar** ≥60 min within bench
+**M · 40 min** · **SIM-only** · **Bench** 0 min · **Owner** 15 min · **Calendar** 0 min
 
-**Needs** PR-002, FW-001, FW-002, SV-001, SV-002, FW-044 · **Exclusive** bench
+**Needs** PR-002, FW-001, FW-002, SV-001, SV-002, FW-044 · **Lane** Reference
 
 **Own** `tests/evidence/m0-resources/`
 
-Split boot, CPU, long negatives and mixed churn from the voice baseline session. Start on the untouched build and handle gaps in runtime diagnostics explicitly.
+Freeze the A identity, existing admissible measurements and owner-approved passive numeric observations from normal use. Check resources, boot, negatives, voice and acoustics against the [measurement contract](MIGRATION.md#measurement-contract). No dedicated session or flash.
 
-- **Accept** Ten known-network and ten unreachable-service resets, 100 safe mixed cycles and ≥1 h negative playback recorded or held open with a specific observation gap. Publish bytes, boot markers, scenario-scoped minimum, actual BLE occupancy and classified failures.
-- **Verify** Follow MIGRATION. Compare the post-fix 77/15.5 KB and later ~58/10.4 KB captures by cohort. Assess regression only from comparable states. Use existing counters only. A missing required comparison holds promotion.
+- **Accept** Publish comparable states, missing fields, attempts and failures. Separate the post-fix 77/15.5 KB and later ~58/10.4 KB observations. Preserve unknowns. Lock the gap list before B1 and reserve its controlled A cases in PR-003.
+- **Verify** Reject changed revisions, clocks, loads or stimuli. Check coverage of ten resets per cohort, 100 safe cycles, ≥1 h negatives, FW-044 windows and all voice denominators. Unmatched observations earn no credit.
 - **Source** D/OSSZEFOGLALO.md and D/OWN_STACK_ASSESSMENT.md.
-
-### PR-003 · Freeze the legacy baseline
-
-**M · 45 min** · **Both** · **Bench** 120 min · **Owner** 30 min · **Calendar** 0 min
-
-**Needs** PR-002, PR-020, FW-003, FW-044, SV-003 · **Exclusive** bench
-
-**Own** `tests/evidence/m0/`
-
-With owner freeze A after paired acoustic and voice journeys, joining resource evidence from PR-020. Check uninstrumented behavior first and document observer overhead from existing filtered diagnostics only.
-
-- **Accept** Publish exact observed identities, voice/quality cohorts and M0 metrics with explicit unavailable fields. Match the 801 ms historical cohort, preserve the corrected post-fix heap baseline and report differing states. Confirm a known-good return turn.
-- **Verify** Confirm the synthetic joins from PR-002, then replay the standard corpus on A, capture acoustic timing, examine redacted reports and repeat one cohort without the external collector.
-- **Source** `D/OWN_STACK_ASSESSMENT.md` lines 477–504, `D/NOTES.md`
 
 ### SV-050 · Specify and validate the Cloudflare route bundle
 
@@ -616,7 +602,7 @@ Build the HA Supervisor manifest, separate slug/data volume/options schema, priv
 
 **M · 25 min** · **SIM-only** · **Bench** 0 min · **Owner** 20 min · **Calendar** 45 min Pi
 
-**Needs** PR-023, SV-050, SV-051, SV-063, PR-003 · **Lane** Pi staging · owner-controlled live check
+**Needs** PR-023, SV-050, SV-051, SV-063, PR-020 · **Lane** Pi staging · owner-controlled live check
 
 **Own** `tests/evidence/w2-staging/`
 
@@ -626,37 +612,7 @@ With approval run a sim client through an isolated candidate tunnel and Supervis
 - **Verify** Check native imports, startup, a turn, restart, denial, drain and removal of the test route. Authorize re-opening only for scheduled trials.
 - **Source** SV-050 and SV-051.
 
-## W3 · Boot, speech and latency on the robot
-
-### PR-019 · Select the short-turn model and audition local acknowledgement
-
-**M · 45 min** · **Both** · **Bench** 90 min · **Owner** 30 min · **Calendar** 0 min
-
-**Needs** FW-023, FW-056, FW-051, SV-053, PR-017 · **Exclusive** bench
-
-**Own** `tests/evidence/w3-reply/`
-
-Screen variants using the SV-053 offline harness. Run the best qualified short-turn endpoint/model/TTS variants against the native pilot using approved provider budget and Hungarian corpus. Select a configuration with a separately measured local heard-you cue.
-
-- **Accept** Two matched ≥20-attempt warm automatic short non-tool blocks achieve speech end → audible answer ≤1.5 s median and ≤2.5 s p95 with zero unplanned turn failures or new onset/split failures. Document quality and cost approval. Visual cue ≤100 ms from authoritative endpoint receipt and excluded from answer timing.
-- **Verify** Use same-clock acoustic pickup, qualify source model and track stage deltas. Keep ordinary replies and fast/direct replies labeled, with a fixed eligible mix agreed before runs.
-- **Source** D/OWN_STACK_ASSESSMENT.md speech timing budget, server scorecard.
-
-### PR-008 · Qualify native voice and the listening win
-
-**M · 40 min** · **BENCH-required** · **Bench** 90 min · **Owner** 20 min · **Calendar** 0 min
-
-**Needs** PR-019, FW-023, SV-063, PR-003 · **Exclusive** bench
-
-**Own** `tests/evidence/w3/`
-
-Compare the original pair A with the T25S candidate, then compare v1 20/60 ms and visual resume within that candidate. Change one variable at a time and select the release media profile.
-
-- **Accept** Scorecard wake → visual ≤50 ms, warm wake → first write ≤100 ms (p95 <200 ms), listen-resume → first ordinary write ≤100 ms, and tail → clean capture ≤100 ms medians. Short warm answer ≤1.5 s median and ≤2.5 s p95. Require ≤100 ms maximum local abort at both ends. Zero new clips, lost packets or self-triggers. Publish all denominators and deltas.
-- **Verify** Use matched 20-turn cohorts, independent pickup, server receive counters, controlled jitter, disconnects and ten button cancels.
-- **Source** `D/OWN_STACK_ASSESSMENT.md` lines 477–541, `D/NOTES.md`
-
-## W4 · Household parity
+## W3 · Household parity on the sim
 
 ### SV-025 · Serialize scoped storage and effects
 
@@ -830,31 +786,17 @@ Implement scoped read, bounds, write, revision, effective/pending readback and o
 
 **M · 30 min** · **SIM-only** · **Bench** 0 min · **Owner** 0 min · **Calendar** 0 min
 
-**Needs** SV-030, SV-031, SV-032, SV-033, SV-062, SV-064 · **Lane** Integration
+**Needs** SV-030, SV-031, SV-032, SV-033, SV-062, SV-064, FW-024, FW-026, FW-028, FW-015 · **Lane** Integration
 
 **Own** `tests/integration/households/`, `addon/household/`
 
-Compose scoped household services with quotas, tools and admin, driving FW-064 clients during cancel and restart.
+Compose scoped services, quotas, tools and admin. Run every PR-009 journey on FW-064 clients with simulated controls, battery, tuning and playout. Exercise enrollment, admin, story and effects through scoped doubles, including failure, cancel and restart.
 
 - **Accept** Zero cross-reads of dialogue, story, memory, voices, quotas, actions and admin data over 100 interleaved turns. Rejected sessions consume no provider slot.
 - **Verify** Use distinct synthetic fixtures with same local record names, revocation mid-turn and a third denied principal.
 - **Source** `S/core/households.py`, `S/tests/test_family_memory.py`, `S/tests/test_voiceid_integration.py`
 
-### PR-009 · Accept household conversations
-
-**M · 35 min** · **BENCH-required** · **Bench** 105 min · **Owner** 40 min · **Calendar** 0 min
-
-**Needs** PR-008, SV-034, FW-029 · **Exclusive** bench
-
-**Own** `tests/evidence/w4/`
-
-Check eyes, cues, tuning, battery, admin, story, voice, HA and independent households on the native pair. Use synthetic data except for approved owner checks.
-
-- **Accept** Every W4 parity journey has success and denial/failure evidence. Zero cross-scope speaker, admin or tool outcomes. FW-029 audio and heap floors hold with full UI, and initial test state is restored.
-- **Verify** Run an owner-observed story, enrollment/forget trial, denied admin request and reversible HA action. Repeat matched speech.
-- **Source** `D/ADMIN_PANEL.md`, `D/VOICEPRINT.md`, `D/HA_CONTROL.md`
-
-## W5 · Peripherals and demo
+## W4 · Peripherals, recovery and release preparation
 
 ### SV-035 · Serve spoken and displayed departures
 
@@ -1010,22 +952,6 @@ Implement per-device, owner-selected release and artifact retrieval for exact bo
 - **Verify** Run range, interrupted fetch, changed metadata and revoked-device tests using synthetic images.
 - **Source** `S/core/api/ota_handler.py`, `B/partitions.csv`
 
-### PR-010 · Close the peripheral and demo checklist
-
-**M · 35 min** · **BENCH-required** · **Bench** 105 min · **Owner** 30 min · **Calendar** 0 min
-
-**Needs** PR-009, FW-037, FW-052, SV-040, SV-056, SV-043 · **Exclusive** bench
-
-**Own** `tests/evidence/w5/`
-
-Exercise every remaining parity journey on the real candidate, including interrupted work and anonymous demo. Record any unmet feature as a blocker.
-
-- **Accept** Every W5 feature row passes. Mixed device RAM, largest DMA and audio pass FW-052. Isolated demo passes UI, actual audio, denial and budget tests alongside robot traffic. Release OTA/reversal and full mixed load remain open until W6.
-- **Verify** Compare job ledger to BLE readback, trigger transit during voice, test QR and vision recovery, run demo denial and robot turn together.
-- **Source** `D/BAG_CLOUD_PLAN.md`, `D/WEBSITE.md`, `D/MENETREND_PROACTIVE_SERVER.md`
-
-## W6 · Release qualification and rescue
-
 ### SV-044 · Rehearse forward data migration
 
 **L · 55 min** · **SIM-only** · **Bench** 0 min · **Owner** 0 min · **Calendar** 0 min
@@ -1086,19 +1012,107 @@ Use FW-064 to drive N headless robots against the server with a separate v1 web 
 
 **M · 40 min** · **SIM-only** · **Bench** 0 min · **Owner** 0 min · **Calendar** 0 min
 
-**Needs** SV-043, SV-045, SV-046, SV-049, SV-051 · **Lane** Release
+**Needs** SV-043, SV-045, SV-046, SV-049, SV-051, FW-039 · **Lane** Release
 
 **Own** `addon/release/`, `tests/integration/release/`
 
-Pin the standalone image, health checks, private ingress, quotas, recovery artifacts and drain order. Confirm dependencies and route ownership.
+Pin the standalone image, health checks, private ingress, quotas, recovery artifacts and drain order. Confirm dependencies and route ownership. Dry-run the complete qualification and recovery scripts against doubles, including abort, HA and demo denial, and compare expected numeric reports.
 
 - **Accept** Clean locked ARM64 package of record passes native imports, startup, private ingress isolation, drain/restart and ownership checks. Verify licenses/provenance and prior digest retention. No old runtime dependency or active callback after shutdown.
 - **Verify** Rebuild from lock, inspect package and notices, start with synthetic data, exercise draining live sockets and restarting.
 - **Source** `H/ha-addons/ai_robot_server/Dockerfile`, `D/SERVER_FORK.md`
 
+### PR-018 · Prove Cloudflare, Supervisor and ingress recovery
+
+**M · 30 min** · **SIM-only** · **Bench** 0 min · **Owner** 20 min · **Calendar** 45 min Pi
+
+**Needs** SV-047, SV-050, SV-051, PR-024, FW-037 · **Lane** Pi recovery · owner-controlled live check
+
+**Own** `tests/evidence/w4-route/`
+
+Stage isolated current/prior add-on and test tunnel bundles on the Pi. Use the sim client only. Test authenticated native WSS and companion HTTPS, cover demo according to approved exposure, drain and reverse the candidate route and Supervisor restart without touching production.
+
+- **Accept** All route probes match the allowlist. Zero leaked public admin or wrong-origin requests. Prior approved route and artifacts restore, other clients unaffected, and post-restart synthetic data readable.
+- **Verify** Headless checks through actual approved topology, compare old/new route counters and prove route undo before full recovery rehearsal.
+- **Source** D/PI_MIGRATION.md, SV-050 routing matrix.
+
+## W5 · Device selection and parity
+
+### PR-003 · Complete the frozen A comparisons before scoring C
+
+**L · 60 min** · **BENCH-required** · **Bench** 240 min · **Operator** 60 min · **Unattended** 180 min · **Owner** 30 min · **Calendar** ≥60 min negatives within bench if missing
+
+**Needs** PR-002, PR-020, FW-003, FW-044, SV-003, FW-069, FW-039, PR-018 · **Exclusive** bench
+
+**Own** `tests/evidence/m0/`
+
+Use the read-only start of B2 on restored, unchanged A for the locked gaps only. No baseline flash. Confirm identities, settings compatibility, an ordinary turn and collector overhead. Append matched evidence without replacing the W2 snapshot.
+
+- **Accept** Require the full [M0 cohorts](MIGRATION.md#evidence-and-cohorts) including ten resets per network case, 100 safe cycles, ≥1 h negatives, real BLE occupancy, boot, wake, acoustic and quality blocks. Keep different historical states separate and unavailable fields explicit. Missing required evidence stops comparison.
+- **Verify** Use existing filtered counters only, independent pickup, FW-044 windows where observable and PR-002 joins. Repeat one cohort without the collector. Check the historical 801 ms boundary. Freeze before any B2 candidate write.
+- **Source** `D/OWN_STACK_ASSESSMENT.md` lines 477–504, `D/NOTES.md`
+
+### PR-019 · Select the short-turn model and audition local acknowledgement
+
+**M · 45 min** · **BENCH-required** · **Bench** 90 min · **Operator** 30 min · **Unattended** 60 min · **Owner** 30 min · **Calendar** 0 min
+
+**Needs** FW-023, FW-056, FW-051, SV-053, PR-017 · **Exclusive** bench
+
+**Own** `tests/evidence/w5-reply/`
+
+Use the SV-053 shortlist screened before B2. Run the best qualified short-turn endpoint/model/TTS variants against the native pilot using approved provider budget and Hungarian corpus. Select a configuration with a separately measured local heard-you cue.
+
+- **Accept** Two matched ≥20-attempt warm automatic short non-tool blocks achieve speech end → audible answer ≤1.5 s median and ≤2.5 s p95 with zero unplanned turn failures or new onset/split failures. Document quality and cost approval. Visual cue ≤100 ms from authoritative endpoint receipt and excluded from answer timing.
+- **Verify** Use same-clock acoustic pickup, qualify source model and track stage deltas. Keep ordinary replies and fast/direct replies labeled, with a fixed eligible mix agreed before runs.
+- **Source** D/OWN_STACK_ASSESSMENT.md speech timing budget, server scorecard.
+
+### PR-008 · Qualify native voice and the listening win
+
+**M · 40 min** · **BENCH-required** · **Bench** 60 min · **Operator** 30 min · **Unattended** 30 min · **Owner** 20 min · **Calendar** 0 min
+
+**Needs** PR-019, FW-023, SV-063, PR-003 · **Exclusive** bench
+
+**Own** `tests/evidence/w5-voice/`
+
+Compare the original pair A with the T25S candidate, then compare v1 20/60 ms and visual resume within that candidate. Change one variable at a time and select the release media profile.
+
+- **Accept** Scorecard wake → visual ≤50 ms, warm wake → first write ≤100 ms (p95 <200 ms), listen-resume → first ordinary write ≤100 ms, and tail → clean capture ≤100 ms medians. Short warm answer ≤1.5 s median and ≤2.5 s p95. Require ≤100 ms maximum local abort at both ends. Zero new clips, lost packets or self-triggers. Publish all denominators and deltas.
+- **Verify** Use matched 20-turn cohorts, independent pickup, server receive counters, controlled jitter, disconnects and ten button cancels.
+- **Source** `D/OWN_STACK_ASSESSMENT.md` lines 477–541, `D/NOTES.md`
+
+### PR-009 · Accept household conversations
+
+**M · 35 min** · **BENCH-required** · **Bench** 75 min · **Operator** 60 min · **Unattended** 15 min · **Owner** 40 min · **Calendar** 0 min
+
+**Needs** PR-008, SV-034, FW-029 · **Exclusive** bench
+
+**Own** `tests/evidence/w5-household/`
+
+Check eyes, cues, tuning, battery, admin, story, voice, HA and independent households on the native pair. Use synthetic data except for approved owner checks.
+
+- **Accept** Every W3 household journey has success and denial/failure evidence. Zero cross-scope speaker, admin or tool outcomes. FW-029 audio and heap floors hold with full UI, and initial test state is restored.
+- **Verify** Run an owner-observed story, enrollment/forget trial, denied admin request, five wake/resume pairs, battery and tuning readback, and a reversible HA action. Repeat matched speech.
+- **Source** `D/ADMIN_PANEL.md`, `D/VOICEPRINT.md`, `D/HA_CONTROL.md`
+
+### PR-010 · Close the peripheral and demo checklist
+
+**M · 35 min** · **BENCH-required** · **Bench** 90 min · **Operator** 90 min · **Unattended** 0 min · **Owner** 65 min · **Calendar** 0 min
+
+**Needs** PR-009, FW-037, FW-052, SV-040, SV-056, SV-043 · **Exclusive** bench
+
+**Own** `tests/evidence/w5-peripherals/`
+
+Confirm FW-037 journeys with real camera, QR, bag, cloud delivery and transit under supervision. Pair each success with timeout, denial or interruption. Use the isolated demo alongside robot traffic.
+
+- **Accept** Ten wakes during optional work without reset or silent loss. Require all leases back, real bag readback, restored network and settings, matching spoken/display results, FW-052 floors and demo audio, UI, denial and budget evidence. Keep release and recovery open for W6.
+- **Verify** Check interrupted delivery, ledger and BLE readback, expiry during voice, QR and vision recovery and demo denial during a turn. Require zero duplicate effects.
+- **Source** `D/BAG_CLOUD_PLAN.md`, `D/WEBSITE.md`, `D/MENETREND_PROACTIVE_SERVER.md`
+
+## W6 · Release qualification and rescue
+
 ### PR-025 · Prove the archived legacy binary can restore service
 
-**M · 20 min** · **BENCH-required** · **Bench** 45 min · **Owner** 15 min · **Calendar** 0 min
+**M · 20 min** · **BENCH-required** · **Bench** 45 min · **Operator** 45 min · **Unattended** 0 min · **Owner** 15 min · **Calendar** 0 min
 
 **Needs** PR-010, FW-045, FW-047, FW-039 · **Exclusive** bench
 
@@ -1110,23 +1124,9 @@ With an approved recovery operator stage the archived legacy binary in the inact
 - **Verify** Time the return, verify local re-entry to the pilot and check the same preflight in both directions. PR-012 repeats full rescue including add-on restart with staged state.
 - **Source** [Slot and data recovery](MIGRATION.md#slot-and-data-recovery).
 
-### PR-018 · Prove Cloudflare, Supervisor and ingress recovery
-
-**M · 30 min** · **SIM-only** · **Bench** 0 min · **Owner** 20 min · **Calendar** 45 min Pi
-
-**Needs** PR-010, SV-047, SV-050, SV-051, PR-024 · **Lane** bench · owner-controlled live check
-
-**Own** `tests/evidence/w6-route/`
-
-Stage isolated current/prior add-on and test tunnel bundles on the Pi. Use the sim client only. Test authenticated native WSS and companion HTTPS, cover demo according to approved exposure, drain and reverse the candidate route and Supervisor restart without touching production.
-
-- **Accept** All route probes match the allowlist. Zero leaked public admin or wrong-origin requests. Prior approved route and artifacts restore, other clients unaffected, and post-restart synthetic data readable.
-- **Verify** Headless checks through actual approved topology, compare old/new route counters and prove route undo before full recovery rehearsal.
-- **Source** D/PI_MIGRATION.md, SV-050 routing matrix.
-
 ### PR-011 · Qualify the Pi and tunnel
 
-**M · 35 min** · **Both** · **Bench** 90 min · **Owner** 15 min · **Calendar** 0 min
+**M · 35 min** · **BENCH-required** · **Bench** 90 min · **Operator** 15 min · **Unattended** 75 min · **Owner** 15 min · **Calendar** 0 min
 
 **Needs** PR-018, SV-046, SV-047, FW-042 · **Exclusive** bench
 
@@ -1140,13 +1140,13 @@ With owner run isolated mixed load on the Pi and a real robot through the tunnel
 
 ### PR-027 · Repeat device and feature gates on the release pair
 
-**M · 45 min** · **Both** · **Bench** 180 min · **Owner** 45 min · **Calendar** ≥60 min within bench
+**M · 45 min** · **BENCH-required** · **Bench** 150 min · **Operator** 60 min · **Unattended** 90 min · **Owner** 45 min · **Calendar** ≥60 min within bench
 
 **Needs** PR-011, FW-042, PR-010 · **Exclusive** bench
 
 **Own** `tests/evidence/w6-parity/`
 
-Repeat the conformance, golden and isolation suites before closing the release matrix on the exact frozen pair. Reuse matching release counters with identical revisions and conditions. Recheck both wake models with ≥1 h negatives, core load, BLE handoff, device controls and the remaining household and optional journeys.
+Use the conformance, golden and isolation reruns completed before B4 for the exact frozen pair. Reuse matching release counters with identical revisions and conditions. Recheck both wake models with ≥1 h negatives, core load, BLE handoff, device controls and the remaining household and optional journeys.
 
 - **Accept** Every behavior has release evidence with success and failure handling. Zero cross-scope access, audio loss or duplicate effects. Include boot, contiguous DMA, settings, asset readers, radio and power. Rebook any missing or changed cohort.
 - **Verify** Join FW-041/FW-042, PR-009/PR-010 and current evidence by build and scenario. PR-022 covers the acoustic and abort blocks. Compare to the frozen M0 set.
@@ -1154,7 +1154,7 @@ Repeat the conformance, golden and isolation suites before closing the release m
 
 ### PR-022 · Recheck release acoustics and abort across the full pair
 
-**M · 45 min** · **Both** · **Bench** 150 min · **Owner** 25 min · **Calendar** 0 min
+**M · 45 min** · **BENCH-required** · **Bench** 120 min · **Operator** 30 min · **Unattended** 90 min · **Owner** 25 min · **Calendar** 0 min
 
 **Needs** PR-011, FW-042, SV-054, PR-019, PR-027 · **Exclusive** bench
 
@@ -1168,7 +1168,7 @@ Repeat device latency, provider choice, acoustic answer and blocked-stage abort 
 
 ### PR-012 · Rehearse complete cutover and undo
 
-**M · 45 min** · **Both** · **Bench** 120 min · **Owner** 30 min · **Calendar** 0 min
+**M · 45 min** · **BENCH-required** · **Bench** 120 min · **Operator** 120 min · **Unattended** 0 min · **Owner** 30 min · **Calendar** 0 min
 
 **Needs** PR-022, PR-018, FW-053, SV-047, PR-025 · **Exclusive** bench
 
@@ -1184,7 +1184,7 @@ Rehearse both Mikrobi installs, service handover, backward data reconciliation a
 
 ### PR-013 · Start a reversible household canary
 
-**M · 30 min** · **BENCH-required** · **Bench** 105 min · **Owner** 30 min · **Calendar** 0 min
+**M · 30 min** · **BENCH-required** · **Bench** 105 min · **Operator** 105 min · **Unattended** 0 min · **Owner** 30 min · **Calendar** 0 min
 
 **Needs** PR-012 · **Exclusive** bench
 
@@ -1226,7 +1226,7 @@ After PR-026 summarize aggregate traffic by v1 client class, provider tails, eve
 
 ### PR-014 · Assess daily-use acceptance
 
-**M · 20 min** · **Both** · **Bench** 60 min · **Owner** 30 min · **Calendar** 0 min
+**M · 20 min** · **BENCH-required** · **Bench** 60 min · **Operator** 60 min · **Unattended** 0 min · **Owner** 30 min · **Calendar** 0 min
 
 **Needs** FW-043, SV-048 · **Exclusive** bench
 
@@ -1235,5 +1235,5 @@ After PR-026 summarize aggregate traffic by v1 client class, provider tails, eve
 After the chosen daily window reconcile household experience, parity, release measurements, incidents and matched legacy deltas.
 
 - **Accept** Both scorecards, all required parity journeys, absolute and relative gates and minimum traffic pass. Owner accepts daily use or canary returns to last good pair.
-- **Verify** Replay the final access denials offline. Repeat short-turn acoustic and recovery checks, then verify a final native turn, private admin and authorized demo isolation. Compare M0/W3/W6/release and review anonymized counts with owner.
+- **Verify** Check the access denials replayed offline before B6. Repeat short-turn acoustic and recovery checks, then verify a final native turn, private admin and authorized demo isolation. Compare M0/W5/W6/daily results and review anonymized counts with owner.
 - **Source** New sign-off based on MIGRATION

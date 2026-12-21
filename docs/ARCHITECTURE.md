@@ -6,7 +6,7 @@ The new service owns sessions, speech, household behavior and deployment. Use th
 
 Build the Python service and the [host-native C++ sim robot](../../mikrobi-firmware/docs/ARCHITECTURE.md#sim-robot) together. W0 pins synthetic metrics, the portable HAL and v1 fixtures. W1 first runs a deterministic two-turn Hungarian dialogue with local doubles over real loopback WSS. PR-017 decodes the wire independently in both directions. PR-023 then requires an approved live host exchange through Hungarian ASR, the gateway and TTS, including playback and automatic resume. Keep a speaker test separate from the independent acoustic measurements on the T25S.
 
-Only after that exit build the ESP-IDF target, collect the untouched physical reference and stage the separate Pi service. Measure wake, the 801 ms historical resume gap, boot, memory, CPU and real audio on the board. Production stays with the original pair until pre-cutover gates pass. A server switch always accompanies a compatible firmware installation. [Migration](MIGRATION.md#runbook) sets the return procedure.
+After PR-023 cross-build on the Mac and stage the isolated Pi service with the sim robot. Freeze admissible A evidence and gaps. Apply the [flash gate](MIGRATION.md#flash-gate) for one early load probe. Finish household and peripheral journeys with HAL doubles, synthetic fixtures and approved numeric replay. Complete M0 on unchanged A before comparing feature-complete C in W5. Real wake, resume, boot, memory, CPU and acoustics remain device gates. Keep production on the original pair through W6. Switch the service with compatible firmware under the [runbook](MIGRATION.md#runbook).
 
 ### Sim and load tests
 
