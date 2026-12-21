@@ -1,0 +1,67 @@
+"""Virtual time and process-state isolation for the runtime tests."""
+
+import asyncio
+import json
+import logging
+import selectors
+import signal
+from collections.abc import Callable, Coroutine, Iterator
+from typing import Any
+
+import pytest
+
+from mikrobi.runtime import __main__ as entry
+
+Events = Callable[[], list[dict[str, Any]]]
+RunVirtual = Callable[[Coroutine[Any, Any, Any]], Any]
+
+
+class JumpingSelector(selectors.SelectSelector):
+    """Advances a virtual clock to the next timer instead of waiting for it."""
+
+    now = 0.0
+
+    def select(self, timeout: float | None = None) -> list[tuple[selectors.SelectorKey, int]]:
+        ready = super().select(0)
+        if not ready:
+            assert timeout is not None, "nothing left that could wake the loop"
+            self.now += timeout
+        return ready
+
+
+class VirtualLoop(asyncio.SelectorEventLoop):
+    def __init__(self) -> None:
+        self.clock = JumpingSelector()
+        super().__init__(self.clock)
+
+    def time(self) -> float:
+        return self.clock.now
+
+
+def run_on_virtual_time(coroutine: Coroutine[Any, Any, Any]) -> Any:
+    return asyncio.run(coroutine, loop_factory=VirtualLoop)
+
+
+@pytest.fixture(scope="session")
+def virtual() -> RunVirtual:
+    return run_on_virtual_time
+
+
+@pytest.fixture
+def events(capsys: pytest.CaptureFixture[str]) -> Events:
+    return lambda: [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+
+
+@pytest.fixture(autouse=True)
+def process_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """main() changes signal handlers and root logging and can arm a real process exit."""
+
+    def forbidden(seconds: float, *, exit: bool) -> None:
+        raise AssertionError("a test armed the real hard exit")
+
+    monkeypatch.setattr(entry, "dump_traceback_later", forbidden)
+    monkeypatch.setattr(logging.root, "handlers", [])
+    previous = {signum: signal.getsignal(signum) for signum in (signal.SIGTERM, signal.SIGINT)}
+    yield
+    for signum, handler in previous.items():
+        signal.signal(signum, handler)

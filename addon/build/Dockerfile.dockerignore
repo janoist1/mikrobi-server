@@ -1,0 +1,9 @@
+# Allowlist. Everything else stays out of the build context. The smoke test rejects an image
+# whose package holds anything but Python files.
+*
+!docs/quality/uv-bootstrap.txt
+!pyproject.toml
+!uv.lock
+!src/mikrobi
+**/__pycache__
+**/.*

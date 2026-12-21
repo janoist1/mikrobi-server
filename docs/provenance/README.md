@@ -27,8 +27,7 @@ The `rewrite` entries provide behavioral references for scoped v1 components.
   metadata identify candidates.
   SV-004 and the consumer tasks need exact Linux ARM64 artifacts, bundled
   notices and applicable distribution terms before shipping them. SV-047
-  checks the release manifest. Native libopus has a locally verified
-  BSD-3-Clause notice and its release artifact still needs selection.
+  checks the release manifest.
 - **Models.** Require the Silero weight release and license, and the speaker
   weight digest, model card and training-data terms. A filename referencing
   VoxCeleb identifies a lead for confirmation. Use deterministic doubles and
@@ -55,5 +54,8 @@ An explicit hold blocks that fallback.
 Zlib, CC0-1.0 and PSF-2.0, including expressions made entirely of those
 licenses. Use requires verified terms and retained notices. `approved`
 records an owner decision and `pending-owner` records a decision still due.
-`NOASSERTION` marks unresolved terms. The six proposed wheel versions
-remain held pending SV-004 artifact and notice checks.
+`NOASSERTION` marks unresolved terms. SV-004 selected aiohttp, numpy,
+onnxruntime, opuslib-next and Debian libopus. The Azure SDK, websockets and
+sherpa-onnx remain held. `numpy-libgfortran` and `onnxruntime-eigen` record
+bundled code whose terms `policy` does not cover. They hold distribution of
+the image until the owner decides, while local and CI builds can use them.

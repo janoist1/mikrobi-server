@@ -550,20 +550,20 @@ distribution = "azure-cognitiveservices-speech"
 
 [[candidate]]
 id = "aiohttp"
-source = "PyPI aiohttp; legacy pin also 3.14.5"
+source = "PyPI aiohttp wheels; legacy pin also 3.14.5"
 revision = "3.14.5"
-owner = "aiohttp project; wheel copyright unverified"
+owner = "aio-libs contributors, llhttp by Fedor Indutny"
 license = "Apache-2.0 AND MIT"
 license_kind = "spdx"
-permitted_use = "Offline reference and synthetic doubles while held."
-notice_duty = "No distribution under this record. Record all applicable notices before approval."
-disposition = "hold"
+permitted_use = "HTTP and WebSocket client and server in the add-on image."
+notice_duty = "Keep the wheel's Apache-2.0 text and vendored llhttp MIT text in every image."
+disposition = "use"
 consumers = ["SV-004", "SV-015", "SV-026", "SV-051"]
-evidence = ["server/xiaozhi-esp32-server/main/xiaozhi-server/requirements.txt:20", "docs/evidence/SV-003.md:7"]
-verified = false
+evidence = ["server/xiaozhi-esp32-server/main/xiaozhi-server/requirements.txt:20", "docs/evidence/SV-003.md:7", "docs/evidence/SV-004.md"]
+verified = true
 approval = "policy"
 replacement = "Use injected HTTP doubles and review an allowed HTTP stack before packaging."
-verification_step = "Qualify the Linux ARM64 wheel for the interpreter and ABI selected by SV-004. Inspect Apache and MIT notices in the exact wheel and review HTTP transitives."
+verification_step = "Done for the interpreter and ABI selected by SV-004, docs/evidence/SV-004.md. Repeat on a version change, including the HTTP transitives."
 distribution = "aiohttp"
 
 [[candidate]]
@@ -580,7 +580,7 @@ consumers = ["SV-004", "SV-019", "SV-041", "SV-051", "SV-058"]
 evidence = ["server/xiaozhi-esp32-server/main/xiaozhi-server/requirements.txt:7", "docs/evidence/SV-003.md:7"]
 verified = false
 approval = "policy"
-replacement = "Use synthetic transport doubles pending selection of an approved asyncio WebSocket implementation."
+replacement = "Not selected. SV-004 uses aiohttp for HTTP and WebSocket."
 verification_step = "Qualify the Linux ARM64 wheel for the interpreter and ABI selected by SV-004. Confirm the v1 WebSocket implementation and inspect the shipped BSD notices."
 distribution = "websockets"
 
@@ -588,82 +588,116 @@ distribution = "websockets"
 id = "opuslib-next"
 source = "PyPI opuslib-next, a pure-Python ctypes wrapper that requires system libopus; legacy pin 1.3.1"
 revision = "1.3.2"
-owner = "opuslib-next project; wrapper copyright unverified"
+owner = "Kalicyh; LICENSE also names SvartalF in the no-endorsement clause"
 license = "BSD-3-Clause"
 license_kind = "spdx"
-permitted_use = "Offline reference and synthetic doubles while held."
-notice_duty = "No distribution under this record. Record all applicable notices before approval."
-disposition = "hold"
+permitted_use = "Thin ctypes binding to the image's libopus. The binding does not check that PCM input covers frame_size, so the codec adapter must."
+notice_duty = "Keep the wheel's BSD-3-Clause text in every image."
+disposition = "use"
 consumers = ["SV-004", "SV-011", "SV-016", "SV-020"]
-evidence = ["server/xiaozhi-esp32-server/main/xiaozhi-server/requirements.txt:11", "docs/evidence/SV-003.md:7"]
-verified = false
+evidence = ["server/xiaozhi-esp32-server/main/xiaozhi-server/requirements.txt:11", "docs/evidence/SV-003.md:7", "docs/evidence/SV-004.md"]
+verified = true
 approval = "policy"
 replacement = "Use fake codec interfaces until a verified wrapper or an original thin binding is selected."
-verification_step = "Inspect the pure-Python wheel's BSD notices. For the interpreter and ABI selected by SV-004, test ctypes loading of the separately qualified Linux ARM64 system libopus."
+verification_step = "Done for the interpreter and ABI selected by SV-004, including a loopback encode and decode against Debian libopus0. Repeat on a version change."
 distribution = "opuslib-next"
 
 [[candidate]]
 id = "libopus"
-source = "Local Homebrew Opus metadata and installed COPYING"
-revision = "host reference 1.6.1; ARM64 build unselected"
-owner = "Xiph.Org, Skype Limited, Octasic and other holders listed in COPYING"
-license = "BSD-3-Clause"
+source = "Debian trixie package libopus0, linux/arm64; Homebrew 1.6.1 was the earlier host reference"
+revision = "1.5.2-2"
+owner = "Xiph.Org, Skype Limited, Octasic and the other holders listed in the Debian copyright file"
+license = "BSD-3-Clause AND BSD-2-Clause"
 license_kind = "spdx"
-permitted_use = "Local notice review and synthetic codec fixtures pending selection of the release artifact."
-notice_duty = "Retain copyright, conditions and disclaimer in source and binary notices. Observe the no-endorsement clause."
-disposition = "hold"
+permitted_use = "Dynamic codec library in the add-on image."
+notice_duty = "Keep /usr/share/doc/libopus0/copyright in every image. Observe the no-endorsement clause."
+disposition = "use"
 consumers = ["SV-004", "SV-011", "SV-016", "SV-020", "SV-047", "SV-051"]
-evidence = ["/opt/homebrew/opt/opus/.brew/opus.rb:4-7", "/opt/homebrew/opt/opus/COPYING:1-24"]
+evidence = ["/usr/share/doc/libopus0/copyright in the image", "docs/evidence/SV-004.md"]
 verified = true
-approval = "pending-owner"
+approval = "policy"
 replacement = "Use a codec double while qualifying a pinned libopus from an approved release source."
-verification_step = "Pin the Linux ARM64 native build and review its accompanying notices and separately applicable patent terms."
+verification_step = "Done for Debian libopus0 1.5.2-2 arm64, copyright file sha256 7c9b923fe330bd98d4736866d6a0b8ca99a971c09d4a300dbfb20566a5707c60. Repeat on a version change. SV-047 reviews the separately applicable patent terms."
 
 [[candidate]]
 id = "onnxruntime"
 source = "PyPI onnxruntime; separate native host reference 1.29.0"
 revision = "1.32.0"
-owner = "Microsoft Corporation (native LICENSE); wheel contents to verify"
+owner = "Microsoft Corporation and the holders in ThirdPartyNotices.txt"
 license = "MIT"
 license_kind = "spdx"
-permitted_use = "Offline reference and synthetic doubles while held."
-notice_duty = "No distribution under this record. Record all applicable notices before approval."
-disposition = "hold"
+permitted_use = "CPU inference in the add-on image."
+notice_duty = "Keep onnxruntime/LICENSE and onnxruntime/ThirdPartyNotices.txt in every image. Bundled Eigen has its own record, onnxruntime-eigen. The wheel sends usage events to Microsoft by default, so set ORT_DISABLE_TELEMETRY=1 before every import."
+disposition = "use"
 consumers = ["SV-004", "SV-011", "SV-028", "SV-047"]
 evidence = [
     "server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/vad/silero.py:8",
     "/opt/homebrew/opt/onnxruntime/.brew/onnxruntime.rb:4-6",
     "/opt/homebrew/opt/onnxruntime/LICENSE:1-3",
     "docs/evidence/SV-003.md:7",
+    "docs/evidence/SV-004.md",
 ]
-verified = false
+verified = true
 approval = "policy"
 replacement = "Use a deterministic VAD or embedding double until a permitted runtime is qualified."
-verification_step = "Qualify the Linux ARM64 wheel for the interpreter and ABI selected by SV-004. Inspect the wheel's MIT text and bundled third-party notices."
+verification_step = "Done for the interpreter and ABI selected by SV-004. Repeat on a version change."
 distribution = "onnxruntime"
+
+[[candidate]]
+id = "onnxruntime-eigen"
+source = "Eigen, compiled into the CPU provider of the onnxruntime 1.32.0 wheels"
+revision = "as bundled in onnxruntime 1.32.0"
+owner = "Eigen contributors"
+license = "MPL-2.0"
+license_kind = "spdx"
+permitted_use = "Local and CI builds. No image distribution while held."
+notice_duty = "Keep ThirdPartyNotices.txt and tell recipients where to get the Eigen source."
+disposition = "hold"
+consumers = ["SV-004", "SV-047"]
+evidence = ["onnxruntime/ThirdPartyNotices.txt:373-754 in the wheel", "docs/evidence/SV-004.md"]
+verified = true
+approval = "pending-owner"
+replacement = "Build onnxruntime without Eigen kernels, or select another inference runtime."
 
 [[candidate]]
 id = "numpy"
 source = "PyPI numpy; legacy pin 1.26.4 and separate Homebrew host reference 2.2.4"
 revision = "2.5.5"
-owner = "NumPy Developers (host notice); wheel subcomponents to verify"
+owner = "NumPy Developers and the holders in the bundled license files"
 license = "BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0"
 license_kind = "spdx"
-permitted_use = "Offline reference and synthetic doubles while held."
-notice_duty = "No distribution under this record. Record all applicable notices before approval."
-disposition = "hold"
+permitted_use = "Array operations in the add-on image."
+notice_duty = "Keep every file under the wheel's licenses directory in every image. Bundled libgfortran has its own record, numpy-libgfortran."
+disposition = "use"
 consumers = ["SV-004", "SV-011", "SV-015", "SV-028", "SV-047"]
 evidence = [
     "server/xiaozhi-esp32-server/main/xiaozhi-server/requirements.txt:5",
     "/opt/homebrew/opt/numpy@1.26/lib/python3.12/site-packages/numpy-2.2.4.dist-info/METADATA:2-3",
     "/opt/homebrew/opt/numpy@1.26/lib/python3.12/site-packages/numpy-2.2.4.dist-info/LICENSE.txt:1-22",
     "docs/evidence/SV-003.md:7",
+    "docs/evidence/SV-004.md",
 ]
-verified = false
+verified = true
 approval = "policy"
 replacement = "Use buffers and pure Python in synthetic tests while the wheel is reviewed."
-verification_step = "Qualify the Linux ARM64 wheel for the interpreter and ABI selected by SV-004. Inspect each declared license and the notices for bundled math libraries."
+verification_step = "Done for the interpreter and ABI selected by SV-004. Repeat on a version change."
 distribution = "numpy"
+
+[[candidate]]
+id = "numpy-libgfortran"
+source = "GCC libgfortran, statically linked into OpenBLAS in the numpy 2.5.5 Linux wheels"
+revision = "as bundled in numpy 2.5.5"
+owner = "Free Software Foundation"
+license = "GPL-3.0-or-later WITH GCC-exception-3.1"
+license_kind = "spdx"
+permitted_use = "Local and CI builds. No image distribution while held."
+notice_duty = "Keep the wheel's LICENSE.txt, which carries the GPL text and the runtime exception."
+disposition = "hold"
+consumers = ["SV-004", "SV-047"]
+evidence = ["licenses/LICENSE.txt:131-135 in the wheel", "docs/evidence/SV-004.md"]
+verified = true
+approval = "pending-owner"
+replacement = "Build numpy without a Fortran BLAS."
 
 [[candidate]]
 id = "sqlite"

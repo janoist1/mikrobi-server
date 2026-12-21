@@ -17,7 +17,11 @@ After PR-023 cross-build on the Mac and stage the isolated Pi service with the s
 
 ## Process boundaries
 
-Use a fresh ARM64 Linux image with a locked supported CPython 3.11 baseline, asyncio, aiohttp for HTTP, a pinned asyncio WebSocket implementation, native Opus and ONNX libraries. Confirm the selected interpreter, native wheels, Azure SDK, memory and gateway on the actual Pi before freezing the runtime. Never layer over the historical server image. Use a distinct add-on identity, ports, release ID and data root during trials.
+Use the fresh ARM64 image from `addon/build/`: CPython 3.12.12, the same interpreter as the gates, on Debian 13, pinned by digest, with only locked runtime packages. Every selected wheel has a CPython 3.12 Linux aarch64 build. aiohttp serves both HTTP and WebSocket, so there is no separate WebSocket package. opuslib-next binds Debian's libopus, and onnxruntime runs with its telemetry disabled (`ORT_DISABLE_TELEMETRY=1`). The Azure SDK is absent until the owner approves its terms. Confirm the interpreter, native wheels, Azure SDK, memory and gateway on the actual Pi before freezing the runtime.
+
+The process moves from starting to ready, draining and stopped. The first SIGTERM or SIGINT closes admission and starts the drain deadline (5 s by default). The deadline or a second signal cancels leftover work. A native timer ends the process two seconds after the deadline, also when work ignores cancellation or blocks the event loop. The Supervisor stop timeout must be longer than that. Exit status is 0 after a clean drain, 1 after a failure or the native timer, 2 for a rejected config and 3 when work was cancelled. By default no socket listens. The optional health listener binds only to 127.0.0.1.
+
+Never layer over the historical server image. Use a distinct add-on identity, ports, release ID and data root during trials.
 
 | Planned module under `src/mikrobi/` | Responsibility |
 |---|---|

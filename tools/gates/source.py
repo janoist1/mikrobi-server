@@ -12,11 +12,14 @@ from tools.gates.inventory import PACKAGE, ROOT, inventory, python_files, size_c
 
 # Mixed modules expose only named members, including to owning adapters.
 COMPONENT_STDLIB = """
-    __future__.annotations asyncio.CancelledError asyncio.Event asyncio.Lock asyncio.Queue
-    asyncio.TaskGroup asyncio.sleep asyncio.timeout collections.deque collections.abc.Callable
-    collections.abc.Iterable collections.abc.Mapping dataclasses.dataclass enum.Enum
-    enum.StrEnum json.dumps json.loads math.isfinite time.monotonic time.monotonic_ns
-    typing.Protocol typing.TypedDict
+    __future__.annotations asyncio.AbstractEventLoop asyncio.CancelledError asyncio.Event
+    asyncio.Lock asyncio.Queue asyncio.Task asyncio.TaskGroup asyncio.get_running_loop asyncio.run
+    asyncio.sleep asyncio.timeout collections.deque collections.abc.AsyncIterator
+    collections.abc.Callable collections.abc.Coroutine collections.abc.Iterable
+    collections.abc.Mapping contextlib.asynccontextmanager dataclasses.dataclass enum.Enum
+    enum.StrEnum faulthandler.dump_traceback_later json.dumps json.loads logging.Handler
+    logging.LogRecord logging.basicConfig math.isfinite signal.SIGINT signal.SIGTERM signal.signal
+    sys.argv time.monotonic time.monotonic_ns typing.Any typing.Protocol typing.TypedDict
 """.split()
 LOOP_NETWORK = """
     create_connection create_datagram_endpoint create_server create_unix_connection

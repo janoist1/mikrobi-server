@@ -40,6 +40,7 @@ The permanent regressions run from `tests/test_quality.py` and `tests/test_gate_
 | W0 · Provenance, fixtures and properties | Owned provenance metadata and 601-line synthetic data in task fixtures passed inventory. Unclassified roots still failed. The smoke suite discovered both cases of an unregistered parameterized property, and the example-floor regressions rejected counts below 200. |
 | Low · Test namespace | Strict mypy accepted the same `test_smoke.py` basename in `tests/sv_004/` and `tests/sv_005/` in one invocation. |
 | SV-003 · Runtime provenance | The installed gate follows locked runtime dependencies and activated extras across platforms. Direct wheels and explicit transitive records require verified `use` with matching SPDX terms under `policy` or owner approval. An unlisted transitive can use the wheel policy when its entire license expression is permissive. Held Windows-only colorama fails on the host. [Evidence](../evidence/SV-003.md) |
+| SV-004 · Runtime imports | The component catalog gained the exact event-loop, signal, logging, `sys.argv` and hard-exit members that `mikrobi.runtime` uses. `tests/sv_004/test_import_policy.py` rejects whole-module and neighboring imports even when a component declares them, and rejects the web server outside `mikrobi.runtime.health`. Two older tests now set their own runtime requirements and branch targets instead of relying on an empty project. [Evidence](../evidence/SV-004.md) |
 
 ## Results
 

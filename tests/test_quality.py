@@ -159,6 +159,7 @@ def test_coverage_floors_reject_invalid_numbers(tmp_path: Path) -> None:
 
 def test_missing_critical_targets_bad_counts_and_exclusions(tmp_path: Path) -> None:
     policy: CoveragePolicy = load("pyproject.toml")["tool"]["mikrobi"]["quality"]["coverage"]
+    policy = {**policy, "branch_modules": [str(SMOKE)]}
     declarations = Path("src/mikrobi/sessions/core/types.py")
     authored = {
         SMOKE: {"covered_branches": 2, "num_branches": 2},

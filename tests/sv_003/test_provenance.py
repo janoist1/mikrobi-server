@@ -256,6 +256,7 @@ def test_package_gate_requires_verified_runtime_use(
     policy = dependencies.load("docs/quality/dependencies.toml")
     requirement = "Packaging>=26; python_version >= '3.12'"
     if outcome.startswith("optional-"):
+        project["project"]["dependencies"] = []
         project["project"]["optional-dependencies"] = {"fixture": [requirement]}
     else:
         project["project"]["dependencies"] = [requirement]
