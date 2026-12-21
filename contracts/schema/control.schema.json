@@ -410,7 +410,11 @@
         "packets": {"$ref": "#/$defs/uint"},
         "samples": {"$ref": "#/$defs/uint"}
       },
-      "required": ["type", "v", "sid", "turn", "stream", "packets", "samples"]
+      "required": ["type", "v", "sid", "turn", "stream", "packets", "samples"],
+      "anyOf": [
+        {"properties": {"packets": {"const": 0}, "samples": {"const": 0}}},
+        {"properties": {"packets": {"minimum": 1}, "samples": {"minimum": 1}}}
+      ]
     },
     "playout": {
       "type": "object",
@@ -426,7 +430,14 @@
         "underruns": {"$ref": "#/$defs/uint"},
         "drained": {"type": "boolean"}
       },
-      "required": ["type", "v", "sid", "turn", "stream", "accepted", "played", "queued_ms", "underruns", "drained"]
+      "required": ["type", "v", "sid", "turn", "stream", "accepted", "played", "queued_ms", "underruns", "drained"],
+      "allOf": [
+        {"anyOf": [
+          {"properties": {"accepted": {"minimum": 1}}},
+          {"properties": {"played": {"const": 0}, "queued_ms": {"const": 0}}}
+        ]},
+        {"anyOf": [{"properties": {"drained": {"const": false}}}, {"properties": {"queued_ms": {"const": 0}}}]}
+      ]
     },
     "turn_end": {
       "type": "object",
@@ -438,7 +449,8 @@
         "outcome": {"enum": ["ok", "empty", "failed", "busy", "expired"]},
         "next": {"enum": ["listen", "idle", "sleep"]}
       },
-      "required": ["type", "v", "sid", "turn", "outcome", "next"]
+      "required": ["type", "v", "sid", "turn", "outcome", "next"],
+      "not": {"properties": {"outcome": {"const": "empty"}, "next": {"const": "sleep"}}}
     },
     "cancel": {
       "type": "object",

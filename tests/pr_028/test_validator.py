@@ -137,3 +137,70 @@ def test_service_fields() -> None:
     for sender in "DS":
         assert schema.matches(job, sender)
         assert not schema.matches(job | {"progress": 101}, sender)
+
+
+@pytest.mark.parametrize(
+    "message,change",
+    [
+        (dict(type="turn_end", outcome="empty", next="idle"), dict(next="sleep")),
+        (
+            dict(
+                type="playout",
+                stream=2,
+                accepted=1,
+                played=480,
+                queued_ms=0,
+                underruns=0,
+                drained=True,
+            ),
+            dict(queued_ms=1),
+        ),
+        (
+            dict(
+                type="playout",
+                stream=2,
+                accepted=0,
+                played=0,
+                queued_ms=0,
+                underruns=0,
+                drained=False,
+            ),
+            dict(played=480),
+        ),
+        (
+            dict(
+                type="playout",
+                stream=2,
+                accepted=0,
+                played=0,
+                queued_ms=0,
+                underruns=0,
+                drained=False,
+            ),
+            dict(queued_ms=1),
+        ),
+        (dict(type="media_end", stream=2, packets=0, samples=0), dict(samples=480)),
+        (dict(type="media_end", stream=2, packets=1, samples=1), dict(samples=0)),
+    ],
+)
+def test_context_free_denials(message: dict[str, Any], change: dict[str, Any]) -> None:
+    schema = Schema(DOC)
+    valid = dict(v=1, sid="x", turn=1, **message)
+    assert schema.matches(valid)
+    assert not schema.matches(valid | change)
+
+
+def test_names_and_tools() -> None:
+    schema = Schema(DOC)
+    offer = dict(
+        type="hello", v=1, minor=0, board="sim", build="x", up=[20], down=[20], max_payload=512
+    )
+    cue = dict(type="cue", v=1, sid="s1", turn=1, stream=2, sample=0)
+    for name in ("future_2-A", "a" * 64, "tools.v2", "", "a" * 65):
+        allowed = name in ("future_2-A", "a" * 64)
+        caps = ["half_duplex", "cancel", "playout", name]
+        assert schema.matches(offer | {"caps": caps}, "D") == allowed
+        assert schema.matches(cue | {"emotion": name}, "S") == allowed
+    msg = dict(type="capabilities", v=1, sid="s1", revision=1)
+    assert schema.matches(msg | {"tools": ["volume", "status"]}, "D")
+    assert not schema.matches(msg | {"tools": ["volume", "volume"]}, "D")

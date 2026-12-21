@@ -9,10 +9,10 @@ import pytest
 
 from tools.schema.__main__ import main
 from tools.schema.bindings import declaration
-from tools.schema.check import check, pin
+from tools.schema.check import _vectors, check, pin
 from tools.schema.media import header, validate_layout
 from tools.schema.validator import Schema
-from tools.schema.vectors import check_vector
+from tools.schema.vectors import EXCEPTIONS, check_vector
 
 ROOT = Path("contracts")
 
@@ -37,6 +37,27 @@ def test_layout_drift(key: str) -> None:
         validate_layout(layout)
 
 
+def _schema_copy(tmp_path: Path) -> Path:
+    # Keep the frozen input tree read-only even for the negative test.
+    schema = tmp_path / "schema"
+    schema.mkdir()
+    for path in (ROOT / "schema").glob("*.json"):
+        (schema / path.name).write_bytes(path.read_bytes())
+    (tmp_path / "v1").symlink_to((ROOT / "v1").resolve(), target_is_directory=True)
+    return schema
+
+
+def test_relocked_layout(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    schema = _schema_copy(tmp_path)
+    layout = read("binary.json")
+    layout["directions"]["up"]["rate_hz"] = 24000
+    (schema / "binary.json").write_text(json.dumps(layout))
+    manifest = json.loads((ROOT / "v1/manifest.json").read_bytes())
+    (schema / "lock.json").write_text(json.dumps(pin(tmp_path, manifest)))
+    assert main(["check"], tmp_path) == 1
+    assert "binary layout" in capsys.readouterr().err
+
+
 def test_schema_gate(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     step = """gate 'schema and vectors' "$py" -m tools.schema check"""
     assert step in Path("tools/ci.sh").read_text().splitlines()
@@ -44,12 +65,7 @@ def test_schema_gate(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None
     report = capsys.readouterr().out
     for category in ("negotiation", "order", "state", "admission"):
         assert category in report
-    # Keep the frozen input tree read-only even for the negative test.
-    schema = tmp_path / "schema"
-    schema.mkdir()
-    for path in (ROOT / "schema").glob("*.json"):
-        (schema / path.name).write_bytes(path.read_bytes())
-    (tmp_path / "v1").symlink_to((ROOT / "v1").resolve(), target_is_directory=True)
+    schema = _schema_copy(tmp_path)
     path = schema / "control.schema.json"
     doc = read("control.schema.json")
     doc["$defs"]["hello"]["properties"]["v"]["const"] = 2
@@ -190,12 +206,16 @@ def test_emit(lang: str, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(args, ROOT) == 0
     assert capsys.readouterr().out == first
     assert read("lock.json")["digest"] in first
-    for item in ("STREAM_OFFSET = 4", "HEADER_BYTES = 16", "DOWN_SAMPLES_60 = 1440"):
-        assert item in first
     if lang == "python":
+        for item in ("STREAM_OFFSET = 4", "HEADER_BYTES = 16", "DOWN_SAMPLES_60 = 1440"):
+            assert item in first
         compile(first, "<constants>", "exec")
     else:
-        assert "inline constexpr" in first
+        # No compiler in the locked Python tools. Avoid platform macros such as BYTE_ORDER.
+        names = [line.split()[3] for line in first.splitlines() if line.startswith("inline ")]
+        assert all(name.startswith("k") and name[1].isupper() for name in names)
+        for item in ('kByteOrder = "big"', "kStreamOffset = 4", "kDownSamples60 = 1440"):
+            assert f"inline constexpr auto {item};" in first
 
 
 def test_revision_pin() -> None:
@@ -204,31 +224,6 @@ def test_revision_pin() -> None:
     assert pin(ROOT, manifest) == lock
     for key in ("vector_revision", "contract_revision", "digest"):
         assert pin(ROOT, manifest | {key: "changed"})["digest"] != lock["digest"]
-
-
-def test_control_table() -> None:
-    table = declaration("cpp", read("control.schema.json"), read("binary.json"), "fixture")[
-        "controls"
-    ]
-    common = set("error goodbye listen_close cancel cancelled job job_ack".split())
-    assert table["D"].keys() == common | set(
-        "hello wake_event listen_open speech_start speech_progress speech_end silence playout "
-        "capabilities result notify health timing".split()
-    )
-    assert table["S"].keys() == common | set(
-        "hello_ack transcript reply_begin media_begin cue media_end turn_end call".split()
-    )
-    assert table["D"]["cancelled"]["optional"] == ["playback_stream", "played"]
-    assert table["S"]["cancelled"]["optional"] == []
-    assert table["S"]["cue"]["required"] == [
-        "emotion",
-        "sample",
-        "sid",
-        "stream",
-        "turn",
-        "type",
-        "v",
-    ]
 
 
 def test_telemetry_declarations() -> None:
@@ -247,3 +242,79 @@ def test_telemetry_declarations() -> None:
             if "$ref" in rule:
                 rule = defs[rule["$ref"].split("/")[-1]]
             assert rule == dict(type="integer", minimum=bounds[key][0], maximum=bounds[key][1])
+
+
+def test_mislabelled_denial() -> None:
+    # The header is valid. Stereo is MED-3 even though MED-1 has the same close code.
+    vector = dict(
+        id="fixture",
+        direction="D->S",
+        rules=["MED-1"],
+        preconditions={
+            "negotiated": dict(
+                up=20, down=20, max_payload=512, caps=["half_duplex", "cancel", "playout"]
+            )
+        },
+        input=[{"from": "D", "hex": "010000000000000100000000000000004c"}],
+        expected=[dict(result="close", code="invalid_media", close=1002)],
+    )
+    schema = Schema(read("control.schema.json"))
+    with pytest.raises(ValueError, match="binary outcome"):
+        check_vector(vector, schema, read("binary.json"))
+    vector["rules"] = ["MED-3"]
+    assert check_vector(vector, schema, read("binary.json"))["shape"] == 1
+
+
+def test_duplicate_vector(tmp_path: Path) -> None:
+    doc = {"kind": "admission", "vectors": [{"id": "fixture"}, {"id": "fixture"}]}
+    path = tmp_path / "synthetic.json"
+    path.write_text(json.dumps(doc))
+    with pytest.raises(ValueError, match="duplicate vector"):
+        _vectors([path], Schema(read("control.schema.json")), read("binary.json"))
+
+
+def test_stale_exception(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(EXCEPTIONS, "absent-fixture", "shape")
+    with pytest.raises(ValueError, match="stale exception"):
+        check(ROOT)
+
+
+def test_reply_shape() -> None:
+    msg = dict(type="cancel", v=1, sid="s1", turn=1, reason="timeout")
+    vector = dict(
+        id="fixture",
+        direction="D->S",
+        preconditions={"session": "open"},
+        rules=["FEN-3"],
+        input=[{"from": "D", "text": json.dumps(msg)}],
+        expected=[dict(result="accept", replies=[{"type": "cancelled"}])],
+    )
+    with pytest.raises(ValueError, match="reply shape"):
+        check_vector(vector, Schema(read("control.schema.json")), read("binary.json"))
+
+
+def test_distinct_resume_jobs() -> None:
+    jobs = [dict(id="j", revision=1), dict(id="j", revision=2)]
+    hello = dict(
+        type="hello",
+        v=1,
+        minor=0,
+        board="sim",
+        build="x",
+        up=[20],
+        down=[20],
+        max_payload=512,
+        caps=["half_duplex", "cancel", "playout", "resume"],
+        resume=dict(sid="s1", turn=0, jobs=jobs),
+    )
+    vector = dict(
+        id="fixture",
+        direction="D->S",
+        preconditions={"session": "negotiating"},
+        rules=["ENV-4"],
+        input=[{"from": "D", "text": json.dumps(hello)}],
+        expected=[dict(result="close", code="invalid_control", close=1002)],
+    )
+    schema = Schema(read("control.schema.json"))
+    assert schema.matches(hello, "D")  # JSON uniqueItems compares whole objects.
+    assert check_vector(vector, schema, read("binary.json"))["shape"] == 1

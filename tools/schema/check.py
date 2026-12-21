@@ -7,9 +7,9 @@ from pathlib import Path
 
 from tools.schema.media import validate_layout
 from tools.schema.validator import Object, Schema, canonical, document, require
-from tools.schema.vectors import check_vector
+from tools.schema.vectors import EXCEPTIONS, check_vector
 
-REVISION = "schema-v1.0-rc3"
+REVISION = "schema-v1.0-rc3.1"
 
 
 @dataclass(frozen=True)
@@ -63,6 +63,7 @@ def _vectors(paths: list[Path], schema: Schema, layout: Object) -> Counter[str]:
                 counts["admission"] += 1
             else:
                 counts.update(check_vector(vector, schema, layout))
+    require(EXCEPTIONS.keys() <= seen, "stale exception")
     require(counts["positive"] and counts["shape"], "empty wire coverage")
     return counts
 

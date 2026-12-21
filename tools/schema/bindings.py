@@ -39,7 +39,8 @@ def emit(lang: str, contract: Checked) -> str:
     cpp = lang == "cpp"
     lines = ["#pragma once", "namespace mikrobi::v1 {"] if cpp else []
     for key, value in values.items():
-        line = f"{key.upper()} = {json.dumps(value)}"
+        name = "k" + "".join(part.capitalize() for part in key.split("_")) if cpp else key.upper()
+        line = f"{name} = {json.dumps(value)}"
         lines.append(f"inline constexpr auto {line};" if cpp else line)
     if cpp:
         lines.append("}  // namespace mikrobi::v1")
