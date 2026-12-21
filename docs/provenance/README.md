@@ -33,15 +33,18 @@ The `rewrite` entries provide behavioral references for scoped v1 components.
   Confirm rights for demo-specific contributions, deployment identity with
   SV-002, and the owner account's Azure Speech and gateway/upstream terms.
   The owner must resolve public demo use, retention, output rights and spend.
+- **Peripheral services.** Hold HomeStop and upstream feed use, photo vision,
+  bag catalog and storage, and paid generation pending owner review. Use
+  fabricated schedules, synthetic images and local service doubles.
 - **Content and admin.** Author original prompts and private ingress UI,
   generate synthetic sounds and use a system font stack. Clear any proposed
   third-party prompt text, media, fonts or UI assets individually.
 
 For Python distributions, `distribution` identifies the package by its
 normalized name. The package gate requires a verified, approved `use`
-record at the same version as the [wheel policy](../quality/dependencies.toml)
-for each direct runtime requirement and extra. That policy continues to
-cover locked wheels, transitive dependencies and installed notices.
+record for each wheel reachable in the lock from runtime requirements and
+activated extras across platforms. Each record must match the locked version
+and canonical SPDX expression in the [wheel policy](../quality/dependencies.toml).
 `verified` applies to the evidence named in the record. `NOASSERTION`
 marks unresolved terms, and `pending-owner` marks an open owner decision.
 Code-only `port` decisions carry the notice and scope conditions above.

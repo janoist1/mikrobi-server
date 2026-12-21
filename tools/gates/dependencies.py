@@ -95,29 +95,67 @@ def validate_terms(name: str, entry: dict[str, Any]) -> None:
         notice_selector(name, notice)
 
 
-def validate_runtime_provenance(
-    project: dict[str, Any], candidates: list[dict[str, Any]], packages: dict[str, Any]
-) -> None:
-    """Require one verified, approved use record at the wheel-policy version for each requirement."""
+def locked_runtime_versions(
+    project: dict[str, Any], locked: list[dict[str, Any]]
+) -> dict[str, str]:
+    """Find locked runtime wheels across platforms, including extras activated by requirements."""
     from packaging.requirements import Requirement
     from packaging.utils import canonicalize_name
 
-    by_name = {}
-    for candidate in candidates:
-        if "distribution" not in candidate:
-            continue
-        name = canonicalize_name(candidate["distribution"], validate=True)
-        if name in by_name:
-            raise ValueError(f"runtime provenance for {name}: duplicate distribution")
-        by_name[name] = candidate
-
-    # Check every shipped requirement, including extras and other platforms' markers.
     requirements = [
         *project.get("dependencies", []),
         *(item for extra in project.get("optional-dependencies", {}).values() for item in extra),
     ]
-    for requirement in requirements:
-        name = canonicalize_name(Requirement(requirement).name)
+    pending: list[tuple[str, str]] = []
+    for requirement in map(Requirement, requirements):
+        root_name = canonicalize_name(requirement.name)
+        pending.append((root_name, ""))
+        pending.extend(
+            (root_name, canonicalize_name(extra)) for extra in sorted(requirement.extras)
+        )
+
+    by_name = {package["name"]: package for package in locked}
+    visited: set[tuple[str, str]] = set()
+    versions: dict[str, str] = {}
+    while pending:
+        name, extra = pending.pop()
+        if (name, extra) in visited:
+            continue
+        visited.add((name, extra))
+        if name not in by_name:
+            raise ValueError(f"runtime provenance for {name}: missing locked distribution")
+        package = by_name[name]
+        versions[name] = package["version"]
+        if extra:
+            edges = package.get("optional-dependencies", {}).get(extra, [])
+        else:
+            edges = package.get("dependencies", [])
+        for edge in edges:
+            pending.append((edge["name"], ""))
+            pending.extend((edge["name"], requested) for requested in edge.get("extra", []))
+    return versions
+
+
+def validate_runtime_provenance(
+    project: dict[str, Any],
+    candidates: list[dict[str, Any]],
+    packages: dict[str, Any],
+    locked: list[dict[str, Any]],
+) -> None:
+    """Require verified use and matching SPDX terms for every reachable locked wheel."""
+    from packaging.licenses import InvalidLicenseExpression, canonicalize_license_expression
+    from packaging.utils import canonicalize_name
+
+    by_name: dict[str, dict[str, Any]] = {}
+    for candidate in candidates:
+        if "distribution" not in candidate:
+            continue
+        distribution = canonicalize_name(candidate["distribution"], validate=True)
+        if distribution in by_name:
+            raise ValueError(f"runtime provenance for {distribution}: duplicate distribution")
+        by_name[distribution] = candidate
+
+    for name, version in locked_runtime_versions(project, locked).items():
         candidate = by_name.get(name, {})
         package = packages.get(name)
         if (
@@ -126,11 +164,19 @@ def validate_runtime_provenance(
             or candidate.get("approval") != "approved"
             or candidate.get("license", "").strip() in {"", "NOASSERTION"}
             or not package
-            or candidate.get("revision") != package["version"]
+            or candidate.get("revision") != version
+            or package["version"] != version
         ):
             raise ValueError(
                 f"runtime provenance for {name}: expected verified use at locked version"
             )
+        try:
+            declared = canonicalize_license_expression(candidate["license"])
+            approved = canonicalize_license_expression(package["license"])
+        except InvalidLicenseExpression:
+            raise ValueError(f"runtime provenance for {name}: invalid license expression") from None
+        if declared != approved:
+            raise ValueError(f"runtime provenance for {name}: license differs from wheel approval")
 
 
 def notice_selector(name: str, notice: str) -> tuple[str | None, str]:
@@ -255,7 +301,10 @@ def main() -> None:
     if args.installed:
         project = load(PROJECT)["project"]
         validate_runtime_provenance(
-            project, load("docs/provenance/server.toml")["candidate"], policy["packages"]
+            project,
+            load("docs/provenance/server.toml")["candidate"],
+            policy["packages"],
+            load("uv.lock")["package"],
         )
         for name, entry in policy["packages"].items():
             validate_terms(name, entry)

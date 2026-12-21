@@ -545,7 +545,7 @@ evidence = ["server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/asr/
 verified = false
 approval = "pending-owner"
 replacement = "Use the deterministic recognizer double until a permitted SDK or owner-approved service adapter is selected."
-verification_step = "Pin Linux ARM64 CPython 3.12 SDK wheel and audit its SDK terms, bundled libraries and notices."
+verification_step = "Pin the Linux ARM64 SDK wheel for the interpreter and ABI selected by SV-004. Audit SDK terms, bundled libraries and notices."
 distribution = "azure-cognitiveservices-speech"
 
 [[candidate]]
@@ -563,7 +563,7 @@ evidence = ["server/xiaozhi-esp32-server/main/xiaozhi-server/requirements.txt:20
 verified = false
 approval = "pending-owner"
 replacement = "Use injected HTTP doubles and review an allowed HTTP stack before packaging."
-verification_step = "Review the exact wheel and HTTP transitives. Pin and verify Linux ARM64 CPython 3.12 artifacts."
+verification_step = "Pin Linux ARM64 artifacts for the interpreter and ABI selected by SV-004. Review the exact wheel and HTTP transitives."
 distribution = "aiohttp"
 
 [[candidate]]
@@ -581,7 +581,7 @@ evidence = ["server/xiaozhi-esp32-server/main/xiaozhi-server/requirements.txt:7"
 verified = false
 approval = "pending-owner"
 replacement = "Use synthetic transport doubles pending selection of an approved asyncio WebSocket implementation."
-verification_step = "Confirm the v1 WebSocket implementation and wheel notices. Pin and verify Linux ARM64 CPython 3.12 artifacts."
+verification_step = "Pin Linux ARM64 artifacts for the interpreter and ABI selected by SV-004. Confirm the v1 WebSocket implementation and wheel notices."
 distribution = "websockets"
 
 [[candidate]]
@@ -599,7 +599,7 @@ evidence = ["server/xiaozhi-esp32-server/main/xiaozhi-server/requirements.txt:11
 verified = false
 approval = "pending-owner"
 replacement = "Use fake codec interfaces until a verified wrapper or an original thin binding is selected."
-verification_step = "Audit the Python wrapper license and test linking to the selected native libopus. Pin and verify Linux ARM64 CPython 3.12 artifacts."
+verification_step = "Pin Linux ARM64 artifacts for the interpreter and ABI selected by SV-004. Audit the wrapper license and test linking to the selected libopus."
 distribution = "opuslib-next"
 
 [[candidate]]
@@ -799,6 +799,86 @@ verified = false
 approval = "pending-owner"
 replacement = "Use deterministic generated tones or a voice with verified delivery and output rights."
 verification_step = "Owner confirms voice, SSML, output playback, storage and redistribution, retention, public demo terms and spending."
+
+[[candidate]]
+id = "transit-service-terms"
+source = "HomeStop departures service and its upstream transit feeds"
+revision = "Legacy endpoint at d1aba69b; service and feed terms versions unverified"
+owner = "HomeStop operator and upstream data rightsholders to confirm"
+license = "NOASSERTION"
+license_kind = "unresolved"
+permitted_use = "Use fabricated timetables for offline spoken and display tests."
+notice_duty = "Confirm source attribution, cache limits and data redistribution terms before approval."
+disposition = "hold"
+consumers = ["SV-035", "SV-039"]
+evidence = [
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/plugins_func/functions/get_departures.py:106",
+    "docs/TASKS.md:857-869",
+]
+verified = false
+approval = "pending-owner"
+replacement = "Use a synthetic transit feed or select a feed with verified usage and display rights."
+verification_step = "Confirm API terms, upstream feed licenses, spoken and displayed output rights, caching, attribution, quotas and permitted data redistribution."
+
+[[candidate]]
+id = "vision-service-terms"
+source = "Configured legacy vision service used by the photo handler"
+revision = "Legacy handler at d1aba69b; provider, model and terms version unverified"
+owner = "Vision service and upstream model operators to confirm"
+license = "NOASSERTION"
+license_kind = "unresolved"
+permitted_use = "Use synthetic JPEGs with a local vision double."
+notice_duty = "Confirm any provider or output notices before using or distributing generated descriptions."
+disposition = "hold"
+consumers = ["SV-036", "SV-038"]
+evidence = [
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/core/api/vision_handler.py:147-174",
+    "docs/TASKS.md:871-883",
+]
+verified = false
+approval = "pending-owner"
+replacement = "Use deterministic local descriptions and simulated timeout and cancellation."
+verification_step = "Confirm the operator and model, permitted image processing, region, retention, deletion, training use, output rights and the owner's approved purpose and audience."
+
+[[candidate]]
+id = "bag-cloud-service-terms"
+source = "Existing bag catalog and lease API; Cloudflare D1 and R2 appear in the legacy design plan"
+revision = "Legacy API operator, deployed backend and account terms version unverified"
+owner = "Bag service operator and any confirmed storage providers"
+license = "NOASSERTION"
+license_kind = "unresolved"
+permitted_use = "Replay fabricated bag claims, catalog, leases and playlists with a cloud double."
+notice_duty = "Confirm account terms and applicable conditions for catalog and asset delivery before approval."
+disposition = "hold"
+consumers = ["SV-037", "SV-059"]
+evidence = [
+    "/Users/i/Dev/ai-robot/docs/BAG_CLOUD_PLAN.md:12-39",
+    "docs/TASKS.md:885-897",
+]
+verified = false
+approval = "pending-owner"
+replacement = "Use a local synthetic catalog and storage double."
+verification_step = "Confirm the actual API operator and deployed services with the owner. Verify storage region, access and deletion, retention, API quotas, delivery rights and egress charges."
+
+[[candidate]]
+id = "paid-generation-service-terms"
+source = "Paid text and photo generation for durable bag jobs"
+revision = "Provider, model, account and terms version unverified"
+owner = "Generation service and upstream model operators to confirm"
+license = "NOASSERTION"
+license_kind = "unresolved"
+permitted_use = "Exercise job lifecycle with a local fake and synthetic generated assets."
+notice_duty = "Confirm input rights and output delivery, reuse, redistribution and attribution terms before approval."
+disposition = "hold"
+consumers = ["SV-038", "SV-059"]
+evidence = [
+    "/Users/i/Dev/ai-robot/docs/BAG_CLOUD_PLAN.md:38-39",
+    "docs/TASKS.md:899-911",
+]
+verified = false
+approval = "pending-owner"
+replacement = "Use a deterministic paid-job double with simulated callbacks, cancellation and charging."
+verification_step = "Confirm model and service terms for text and photos, retention, training use and output rights. Agree on spend, retries, cancellation and charge reconciliation before enabling paid jobs."
 
 [[candidate]]
 id = "robot-prompt"
