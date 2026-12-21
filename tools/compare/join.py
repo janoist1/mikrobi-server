@@ -40,6 +40,11 @@ class Joined:
     counts: JsonObject
     declared: set[str]
     positions: dict[Key, dict[str, int]]
+    clipping: dict[Key, list[int | None]]
+
+    def clipping_for(self, turn: JsonObject) -> list[int | None]:
+        """One reading per contributing source. Preserve unknowns and never sum peer counts."""
+        return self.clipping[_identity(turn)]
 
     def index(self, turn: JsonObject, clock: str) -> int:
         return self.positions[_identity(turn)].get(clock, 0)
@@ -134,6 +139,7 @@ def _pair(
             ambiguous += 1
         elif _compatible(device, peer, legacy):
             _attach(device, peer)
+            joined.clipping_for(device).append(peer.get("counters", {}).get("clipped_prefixes"))
             joined.positions[_identity(device)][clock] = peers.indices[key]
             paired += 1
         else:
@@ -168,7 +174,10 @@ def join(
         turns.append(device | {"markers": markers})
     counts: JsonObject = {"attempts": len(turns), "duplicate_devices": len(devices) - len(turns)}
     positions = {key: {"device": n} for key, n in index.indices.items()}
-    joined = Joined(turns, counts, set(), positions)
+    clipping = {
+        key: [row.get("counters", {}).get("clipped_prefixes")] for key, row in index.by_key.items()
+    }
+    joined = Joined(turns, counts, set(), positions, clipping)
     counts["server"] = _pair(index, joined, servers, "server", legacy)
     counts["recorder"] = _pair(index, joined, acoustic, "recorder", legacy)
     # Rejected peers declare names only. Their offsets never enter the score.

@@ -447,9 +447,17 @@ def test_indexed_numeric_errors(tmp_path: Path, capsys: pytest.CaptureFixture[st
 def mixed_block(values: list[int], *, clipped: bool = False) -> JsonObject:
     devices, acoustic = [], []
     for i, duration in enumerate(values, 1):
-        device = trace("device", i)
+        device = trace(
+            "device", i, planned_reply_class="non_tool", counters={"clipped_prefixes": 0}
+        )
         device["environment"]["fixture_id"] = (3, 4, 6, 7, 8)[(i - 1) % 5]
-        peer = trace("recorder", i, environment=device["environment"])
+        peer = trace(
+            "recorder",
+            i,
+            environment=device["environment"],
+            planned_reply_class="non_tool",
+            counters={"clipped_prefixes": 0},
+        )
         peer["markers"]["recorder"]["recorder_first_audible_answer"] = 21 + duration
         devices.append(device)
         acoustic.append(peer)
@@ -467,7 +475,7 @@ def test_pooled_mixed_fixture_gate() -> None:
     assert score["scope"] == 2 and score["attempts"] == score["observed"] == 20
     assert score["median_us"] == 1500000 and score["p95_us"] == 2500000
     assert score["gate_pass"] == 1
-    fixtures = result["blocks"]["warm/wake/ordinary"]
+    fixtures = result["blocks"]["warm/wake/non_tool"]
     assert len(fixtures) == 5
     for fixture in fixtures:
         row_data = fixture["intervals"][AUDIBLE]

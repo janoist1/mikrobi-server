@@ -75,6 +75,11 @@ def _markdown(result: JsonObject) -> str:
     fields = [
         "scope",
         "gate_pass",
+        "unplanned_attempts",
+        "unplanned_exclusions",
+        "unknown_clipping",
+        "clipped_attempts",
+        "unresolved_limits",
         "attempts",
         "valid_not_failed",
         "missing",

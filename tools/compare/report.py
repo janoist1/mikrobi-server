@@ -19,6 +19,7 @@ WAKE = REGISTRY["aggregation"]["wake_phrase"]
 PHRASE = WAKE["environment_field"]
 FIXTURE_SCOPE = 1
 BLOCK_SCOPE = 2
+type BlockKey = tuple[str, int]
 type PoolKey = tuple[str, int, int]
 type Pools = dict[PoolKey, dict[str, list[JsonObject]]]
 
@@ -100,32 +101,53 @@ def _observations(
     return observations, failed_observed
 
 
-def _gate_pass(name: str, row: JsonObject, turns: list[JsonObject]) -> int | None:
-    """Decide block timing only. Missing evidence and relative M0 rules stay open."""
-    interval = REGISTRY["intervals"][name]
+def _gate_evidence(
+    joined: Joined, interval: JsonObject, turns: list[JsonObject], unplanned: int
+) -> JsonObject:
+    """Count gaps independently of the PR-001 statistical denominator."""
+    excluded = 0
+    if "planned_reply_class" in interval:
+        excluded = unplanned - sum("planned_reply_class" not in t for t in turns)
+    else:
+        unplanned = 0
+    readings = []
+    if interval["scorecard_row"] == "audible_answer" and interval["gate"]:
+        readings = [joined.clipping_for(t) for t in turns]
+    limits = interval["gate"] or {}
+    return {
+        "unplanned_attempts": unplanned,
+        "unplanned_exclusions": excluded,
+        "unknown_clipping": sum(None in values for values in readings),
+        "clipped_attempts": sum(any(values) for values in readings),
+        "unresolved_limits": sum(
+            "lte_us" not in rule and "lt_us" not in rule for rule in limits.values()
+        ),
+    }
+
+
+def _gate_pass(interval: JsonObject, row: JsonObject) -> int | None:
+    """Only complete block evidence can establish a pass. Never infer a missing plan."""
     limits = interval["gate"]
     if not limits or row["attempts"] < row["minimum_attempts"]:
         return None
-    if row["failed"]:
-        return 0
-    if interval["scorecard_row"] == "audible_answer" and any(
-        t["outcome"] != "ok" or t.get("counters", {}).get("clipped_prefixes") for t in turns
+    if (
+        row["unplanned_attempts"]
+        or row["unknown_clipping"]
+        or row["unresolved_limits"]
+        or row["missing"]
     ):
-        return 0
-    if row["missing"]:
         return None
-    decision: int | None = 1
+    if row["failed"] or row["clipped_attempts"]:
+        return 0
+    if interval["scorecard_row"] == "audible_answer" and row["outcomes"]["ok"] != row["attempts"]:
+        return 0
     for stat, rule in limits.items():
         value = row[f"{stat}_us"]
-        if "lte_us" in rule:
-            if value > rule["lte_us"]:
-                return 0
-        elif "lt_us" in rule:
-            if value >= rule["lt_us"]:
-                return 0
-        else:
-            decision = None
-    return decision
+        if "lte_us" in rule and value > rule["lte_us"]:
+            return 0
+        if "lt_us" in rule and value >= rule["lt_us"]:
+            return 0
+    return 1
 
 
 def _score(
@@ -150,7 +172,7 @@ def _score(
         "minimum_attempts": minimum,
     }
     if reference is None:
-        return row | {"scope": BLOCK_SCOPE, "gate_pass": _gate_pass(name, row, turns)}
+        return row | {"scope": BLOCK_SCOPE}
     return row | {
         "scope": FIXTURE_SCOPE,
         "gate_pass": None,
@@ -193,7 +215,23 @@ def _groups(joined: Joined) -> dict[tuple[str, int, int, int, int], list[JsonObj
     return groups
 
 
-def _pooled(joined: Joined, pools: Pools, explicit: bool) -> JsonObject:
+def _check_blocks(joined: Joined) -> Counter[BlockKey]:
+    """Check settings in device input order and count missing plans before filtering."""
+    settings: dict[BlockKey, tuple[list[object], JsonObject]] = {}
+    unplanned: Counter[BlockKey] = Counter()
+    for turn in joined.turns:
+        key = ("/".join((turn["cohort"], turn["origin"])), turn["environment"]["block"])
+        metadata = metrics.block_metadata(REGISTRY["aggregation"], turn)
+        if settings.setdefault(key, metadata) != metadata:
+            raise RecordError(3, "device", joined.index(turn, "device"), "incompatible block")
+        if "planned_reply_class" not in turn:
+            unplanned[key] += 1
+    return unplanned
+
+
+def _pooled(
+    joined: Joined, pools: Pools, explicit: bool, unplanned: Counter[BlockKey]
+) -> JsonObject:
     """Re-score individual eligible attempts. Each wake phrase owns a separate row."""
     result: JsonObject = {}
     for (label, block_id, phrase), intervals in sorted(pools.items()):
@@ -204,7 +242,10 @@ def _pooled(joined: Joined, pools: Pools, explicit: bool) -> JsonObject:
         for name, turns in intervals.items():
             interval = REGISTRY["intervals"][name]
             records, completed = _observations(joined, turns, interval, explicit)
-            rows[name] = _score(name, records, completed, None)
+            row = _score(name, records, completed, None)
+            row.update(_gate_evidence(joined, interval, turns, unplanned[label, block_id]))
+            row["gate_pass"] = _gate_pass(interval, row)
+            rows[name] = row
         result.setdefault(label, []).append({"environment": env, "intervals": rows})
     return result
 
@@ -222,14 +263,11 @@ def report(
     if baseline is not None and baseline.get(revision) != 1:
         raise ValueError("incompatible reference")
     references = {} if baseline is None else baseline["blocks"]
+    unplanned = _check_blocks(joined)
     blocks: JsonObject = {}
     pools: Pools = defaultdict(lambda: defaultdict(list))
     for (label, *_), turns in sorted(_groups(joined).items()):
         block = _context(turns[0])
-        metadata = metrics.block_metadata(REGISTRY["aggregation"], turns[0])
-        for turn in turns:
-            if metrics.block_metadata(REGISTRY["aggregation"], turn) != metadata:
-                raise RecordError(3, "device", joined.index(turn, "device"), "incompatible block")
         reference, diagnostics = _reference(label, block, references)
         block.update(_intervals(joined, turns, intervals, reference, diagnostics))
         for name, row in block["intervals"].items():
@@ -240,7 +278,7 @@ def report(
         block["outcomes"] = {name: totals[name] for name in REGISTRY["outcomes"]}
         blocks.setdefault(label, []).append(block)
     skipped = {} if blocks else dict.fromkeys(intervals or [], 2)
-    pooled = _pooled(joined, pools, intervals is not None)
+    pooled = _pooled(joined, pools, intervals is not None, unplanned)
     return {
         "join": joined.counts,
         "blocks": blocks,
