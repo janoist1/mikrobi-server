@@ -59,3 +59,5 @@ onnxruntime, opuslib-next and Debian libopus. The Azure SDK, websockets and
 sherpa-onnx remain held. `numpy-libgfortran` and `onnxruntime-eigen` record
 bundled code whose terms `policy` does not cover. They hold distribution of
 the image until the owner decides, while local and CI builds can use them.
+`notices/` keeps license texts that wheels omit, currently utf8_range inside
+protobuf.

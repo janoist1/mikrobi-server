@@ -3,8 +3,6 @@
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
-from aiohttp import web
-
 LOOPBACK = "127.0.0.1"
 
 
@@ -14,6 +12,9 @@ async def listening(port: int | None, ready: Callable[[], bool]) -> AsyncIterato
     if port is None:
         yield None
         return
+
+    # Local, so that no other module can take the web server from here.
+    from aiohttp import web
 
     async def live(_request: web.Request) -> web.Response:
         return web.json_response({"live": True})  # The event loop answered.

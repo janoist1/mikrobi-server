@@ -1,10 +1,11 @@
 """Check the built image from inside. Prints versions, counts and statuses only.
 
-Run by build.sh. The child modes "stubborn" and "blocked" start a service whose work never
-ends, which the shipped entry point cannot do yet.
+Run by build.sh. The child modes in WORK start a service with misbehaving work, which the
+shipped entry point cannot do yet.
 """
 
 import asyncio
+import contextlib
 import faulthandler
 import json
 import os
@@ -15,14 +16,18 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable, Coroutine
 from importlib import import_module, metadata
 from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
 HEALTH_PORT = 8099
+HEALTH_CONFIG = {"health_port": HEALTH_PORT}
+SECRET = "synthetic-secret"
+ADMITTED = "work admitted"
 STATE_LISTEN = "0A"
-OPUS_NOTICE = Path("/usr/share/doc/libopus0/copyright")
+NOTICES = [Path("/usr/share/doc/libopus0/copyright"), Path("/app/notices/utf8_range.txt")]
 STDLIB = Path(os.__file__).parent
 ENTRY = [sys.executable, "-I", "-m", "mikrobi.runtime"]
 
@@ -30,6 +35,17 @@ ENTRY = [sys.executable, "-I", "-m", "mikrobi.runtime"]
 def require(condition: bool, check: str) -> None:
     if not condition:
         raise SystemExit(f"FAIL {check}")
+
+
+def stray_files(package: Path) -> list[Path]:
+    """Everything in the package that is neither a source file nor its bytecode."""
+    return [
+        path
+        for path in package.rglob("*")
+        if not (path.is_dir() and not path.is_symlink())
+        and path.suffix != ".py"
+        and not (path.suffix == ".pyc" and path.parent.name == "__pycache__")
+    ]
 
 
 def check_platform() -> dict[str, Any]:
@@ -51,10 +67,10 @@ def check_packages() -> dict[str, Any]:
         and not any("LICENSE" in file.name.upper() for file in dist.files or [])
     )
     require(not without_notice, f"packages without a license file: {without_notice}")
-    require(OPUS_NOTICE.is_file(), "libopus notice")
+    missing = [str(notice) for notice in NOTICES if not notice.is_file()]
+    require(not missing, f"missing notices {missing}")
     require(not names & {"pytest", "mypy", "ruff", "uv-build"}, "development packages present")
-    package = Path(import_module("mikrobi").__file__ or "").parent
-    stray = [path for path in package.rglob("*.*") if path.suffix not in {".py", ".pyc"}]
+    stray = stray_files(Path(import_module("mikrobi").__file__ or "").parent)
     require(not stray, f"{len(stray)} files in the package are not Python")
     return {"packages": len(names), "without_notice": 0}
 
@@ -135,22 +151,30 @@ def listeners() -> list[str]:
     return found
 
 
-def start(command: list[str]) -> subprocess.Popen[str]:
-    process = subprocess.Popen(
-        command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True
-    )
+def written(config: dict[str, Any]) -> str:
+    path = Path("/dev/shm/smoke-config.json")
+    path.write_text(json.dumps(config))
+    return str(path)
+
+
+def start(command: list[str], marker: str = '"state": "ready"') -> subprocess.Popen[str]:
+    """Return once the process has printed the marker."""
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     assert process.stdout is not None
     for line in process.stdout:
-        if json.loads(line).get("state") == "ready":
+        if marker in line:
             return process
     raise SystemExit(f"FAIL startup: exit {process.wait()}")
 
 
-def stop(process: subprocess.Popen[str]) -> tuple[int, float]:
+def stop(process: subprocess.Popen[Any]) -> tuple[int, float, str]:
+    """Exit status, seconds since the signal and the remaining output, if it is captured."""
     began = time.monotonic()
     process.terminate()
-    process.communicate(timeout=20)
-    return process.returncode, round(time.monotonic() - began, 2)
+    # communicate() would miss the lines that start() has already buffered.
+    output = process.stdout.read() if process.stdout else ""
+    status = process.wait(timeout=20)
+    return status, round(time.monotonic() - began, 2), output
 
 
 def probe(path: str) -> int:
@@ -164,63 +188,110 @@ def probe(path: str) -> int:
 def check_default_process() -> dict[str, Any]:
     process = start(ENTRY)
     open_sockets = listeners()
-    status, seconds = stop(process)
+    status, seconds, _ = stop(process)
     require(open_sockets == [], f"default listeners {open_sockets}")
     require(status == 0, f"default process exit {status}")
     return {"listeners": 0, "exit": status, "stop_seconds": seconds}
 
 
 def check_health_process() -> dict[str, Any]:
-    with tempfile.NamedTemporaryFile("w", suffix=".json", dir="/dev/shm") as config:
-        json.dump({"health_port": HEALTH_PORT}, config)
-        config.flush()
-        process = start([*ENTRY, config.name])
+    process = start([*ENTRY, written(HEALTH_CONFIG)])
     open_sockets = listeners()
     replies = {path: probe(path) for path in ("/livez", "/readyz")}
-    status, seconds = stop(process)
+    status, seconds, _ = stop(process)
     require(open_sockets == [f"0100007F:{HEALTH_PORT:04X}"], f"health listeners {open_sockets}")
     require(set(replies.values()) == {200}, f"health replies {replies}")
     require(status == 0, f"health process exit {status}")
     return {"loopback_listeners": 1, **replies, "exit": status, "stop_seconds": seconds}
 
 
+def check_closed_log() -> dict[str, Any]:
+    """The reader of stdout is gone. The exit status must not become Python's 120."""
+    reader, writer = os.pipe()
+    os.close(reader)
+    running = subprocess.Popen([*ENTRY, written(HEALTH_CONFIG)], stdout=writer)
+    deadline = time.monotonic() + 20
+    while True:
+        try:
+            if probe("/readyz") == 200:
+                break
+        except urllib.error.URLError:
+            require(time.monotonic() < deadline, "startup with a closed log")
+        time.sleep(0.05)
+    clean, _, _ = stop(running)
+    rejected = subprocess.run([*ENTRY, "/nonexistent"], stdout=writer, timeout=20).returncode
+    os.close(writer)
+    require((clean, rejected) == (0, 2), f"closed log exits {clean} and {rejected}")
+    return {"clean_exit": clean, "rejected_exit": rejected}
+
+
+def check_full_log() -> dict[str, Any]:
+    """Nobody drains stdout and stderr, and both are full when the signal arrives."""
+    reader, writer = os.pipe()
+    command = [*ENTRY, written({"drain_seconds": 0.5})]
+    process = subprocess.Popen(command, stdout=writer, stderr=writer)
+    require(b'"state": "ready"' in os.read(reader, 4096), "startup before the log is full")
+    filler = os.open(f"/proc/self/fd/{writer}", os.O_WRONLY | os.O_NONBLOCK)
+    try:
+        for size in (4096, 1):
+            with contextlib.suppress(BlockingIOError):
+                while True:
+                    os.write(filler, b" " * size)
+        status, seconds, _ = stop(process)
+    finally:
+        process.kill()
+    require(status == 1 and 2.4 < seconds < 4, f"full log: exit {status} after {seconds} s")
+    return {"exit": status, "stop_seconds": seconds}
+
+
 def check_hard_exit(mode: str) -> dict[str, Any]:
-    status, seconds = stop(start([sys.executable, "-I", __file__, mode]))
+    status, seconds, _ = stop(start([sys.executable, "-I", __file__, mode], ADMITTED))
     require(status == 1 and 2.4 < seconds < 4, f"{mode} work: exit {status} after {seconds} s")
     return {"exit": status, "stop_seconds": seconds}
+
+
+def check_work_calls_exit() -> dict[str, Any]:
+    status, _, output = stop(start([sys.executable, "-I", __file__, "calls_exit"], ADMITTED))
+    require(status == 0 and '"error": "SystemExit"' in output, f"work calls exit: {status}")
+    require(SECRET not in output, "exit text of failed work was printed")
+    return {"exit": status, "leaks": 0}
+
+
+async def stubborn() -> None:
+    while True:
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.sleep(3600)
+
+
+async def blocked() -> None:
+    hold_the_loop()
 
 
 def hold_the_loop() -> None:
     time.sleep(3600)
 
 
-def run_endless(mode: str) -> int:
-    from mikrobi.runtime.__main__ import arm_hard_exit
-    from mikrobi.runtime.config import RuntimeConfig
-    from mikrobi.runtime.service import Service
-    from mikrobi.runtime.signals import StopRelay
+async def calls_exit() -> None:
+    raise SystemExit(SECRET)
 
-    async def endless() -> None:
-        while True:
-            try:
-                if mode == "blocked":
-                    hold_the_loop()
-                await asyncio.sleep(3600)
-            except asyncio.CancelledError:
-                continue
 
-    async def scenario() -> int:
-        service = Service(config)
-        relay.connect(service.request_stop)
-        running = asyncio.create_task(service.run())
-        await asyncio.sleep(0)
-        service.admit(endless)
-        return await running
+WORK = {"stubborn": stubborn, "blocked": blocked, "calls_exit": calls_exit}
 
-    config = RuntimeConfig(drain_seconds=0.5)
-    relay = StopRelay(arm_hard_exit, config.hard_exit_seconds)
-    relay.install()
-    return asyncio.run(scenario())
+
+def run_with(work: Callable[[], Coroutine[Any, Any, None]]) -> int:
+    """The shipped entry point, with one unit of work admitted once it is ready."""
+    entry: Any = import_module("mikrobi.runtime.__main__")
+
+    class WithWork(entry.Service):  # type: ignore[misc]
+        async def run(self) -> int:
+            running = asyncio.create_task(super().run())
+            await asyncio.sleep(0)
+            self.admit(work)
+            print(ADMITTED, flush=True)
+            return int(await running)
+
+    entry.Service = WithWork
+    return int(entry.main([written({"drain_seconds": 0.5})]))
 
 
 def main() -> None:
@@ -234,6 +305,9 @@ def main() -> None:
         "cold_start": check_cold_start(),
         "default_process": check_default_process(),
         "health_process": check_health_process(),
+        "closed_log": check_closed_log(),
+        "full_log": check_full_log(),
+        "work_calls_exit": check_work_calls_exit(),
         "stubborn_work": check_hard_exit("stubborn"),
         "blocked_loop": check_hard_exit("blocked"),
     }
@@ -244,5 +318,5 @@ def main() -> None:
 
 if __name__ == "__main__":
     if len(sys.argv) == 2:
-        sys.exit(run_endless(sys.argv[1]))
+        sys.exit(run_with(WORK[sys.argv[1]]))
     main()

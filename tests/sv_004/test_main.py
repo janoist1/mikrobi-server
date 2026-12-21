@@ -16,7 +16,7 @@ import pytest
 from mikrobi.runtime import __main__ as entry
 from mikrobi.runtime.config import RuntimeConfig, load
 from mikrobi.runtime.diagnostics import report
-from mikrobi.runtime.service import EXIT_CLEAN, EXIT_CONFIG
+from mikrobi.runtime.service import EXIT_CLEAN, EXIT_CONFIG, EXIT_FAILED
 
 from .conftest import Events
 
@@ -26,9 +26,13 @@ SECRET = "synthetic-secret"
 @pytest.fixture
 def armed(monkeypatch: pytest.MonkeyPatch) -> list[tuple[float, bool]]:
     calls: list[tuple[float, bool]] = []
-    monkeypatch.setattr(
-        entry, "dump_traceback_later", lambda seconds, *, exit: calls.append((seconds, exit))
-    )
+
+    def record(seconds: float, *, file: int, exit: bool) -> None:
+        # Any other sink could be a full pipe, which would block the exit.
+        assert os.fstat(file).st_rdev == os.stat("/dev/null").st_rdev
+        calls.append((seconds, exit))
+
+    monkeypatch.setattr(entry, "dump_traceback_later", record)
     return calls
 
 
@@ -85,7 +89,7 @@ def test_rejected_config_exits_before_the_loop(events: Events, tmp_path: Path) -
 
 
 def test_library_logs_lose_their_text(
-    events: Events, capsys: pytest.CaptureFixture[str], tmp_path: Path
+    events: Events, capfd: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     assert entry.main([str(tmp_path / "missing.json")]) == EXIT_CONFIG
     events()
@@ -99,28 +103,50 @@ def test_library_logs_lose_their_text(
 
     asyncio.run(unhandled())
     logging.getLogger("aiohttp.server").warning("payload %s", SECRET)
-    captured = capsys.readouterr()
+    logging.getLogger(SECRET).warning("named at run time")
+    captured = capfd.readouterr()
     assert captured.err == ""
     assert [json.loads(line) for line in captured.out.splitlines()] == [
-        {"event": "library_log", "logger": "asyncio", "level": "ERROR", "error": "ValueError"},
+        {"event": "library_log", "logger": "asyncio", "level": 40, "error": "ValueError"},
         {
             "event": "library_log",
             "logger": "aiohttp.server",
-            "level": "WARNING",
+            "level": 30,
             "error": "none",
         },
+        {"event": "library_log", "logger": "other", "level": 30, "error": "none"},
     ]
 
 
-def test_closed_log_pipe_does_not_raise(monkeypatch: pytest.MonkeyPatch) -> None:
-    def closed(*_args: object, **_kwargs: object) -> None:
-        raise BrokenPipeError
+def test_closed_log_pipe_leaves_nothing_to_flush(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Python flushes sys.stdout at exit. The smoke test checks the real exit statuses."""
+    saved = os.dup(1)
+    reader, writer = os.pipe()
+    os.close(reader)
+    try:
+        os.dup2(writer, 1)
+        with open(1, "w", closefd=False) as stdout:
+            monkeypatch.setattr(sys, "stdout", stdout)
+            assert entry.main([str(tmp_path / "missing.json")]) == EXIT_CONFIG
+            stdout.flush()
+    finally:
+        os.dup2(saved, 1)
+        os.close(saved)
+        os.close(writer)
 
-    monkeypatch.setattr(builtins, "print", closed)
-    report("state", state="ready")
+
+def test_escaping_exit_is_redacted(monkeypatch: pytest.MonkeyPatch, events: Events) -> None:
+    async def broken(*_args: object) -> int:
+        raise SystemExit(SECRET)
+
+    monkeypatch.setattr(entry, "serve", broken)
+    assert entry.main([]) == EXIT_FAILED
+    assert events() == [{"event": "failed", "error": "SystemExit"}]
 
 
-def test_cold_start_imports_only_this_package_and_aiohttp(
+def test_cold_start_imports_only_this_package(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     for name in [name for name in sys.modules if name.split(".")[0] == "mikrobi"]:
@@ -139,4 +165,4 @@ def test_cold_start_imports_only_this_package_and_aiohttp(
     with pytest.raises(SystemExit) as stopped:
         runpy.run_module("mikrobi.runtime", run_name="__main__")
     assert stopped.value.code == EXIT_CONFIG
-    assert imported - sys.stdlib_module_names == {"aiohttp", "mikrobi"}
+    assert imported - sys.stdlib_module_names == {"mikrobi"}

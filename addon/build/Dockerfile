@@ -19,6 +19,8 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends libopus0=1.5.2-2 \
     && rm -rf /var/lib/apt/lists/* /var/cache/apt/* /var/log/apt /var/log/dpkg.log
 COPY --from=build /app/.venv /app/.venv
+# Notices that the wheels omit. docs/quality/dependencies.toml records their digests.
+COPY docs/provenance/notices /app/notices
 # The onnxruntime wheel sends usage events to Microsoft unless this is set before its import.
 ENV PATH=/app/.venv/bin:$PATH ORT_DISABLE_TELEMETRY=1
 USER 10001:10001

@@ -97,6 +97,16 @@ def validate_terms(name: str, entry: dict[str, Any]) -> None:
         notice_selector(name, notice)
 
 
+def validate_bundled(name: str, entry: dict[str, Any], root: Path = ROOT) -> None:
+    """Check notices kept in this repository for bundled code whose wheel ships none."""
+    for component, record in entry.get("bundled", {}).items():
+        notice = root / record["notice"]
+        if not notice.is_file() or digest(notice.read_bytes()) != record["sha256"]:
+            raise ValueError(f"{name}: missing or changed notice for bundled {component}")
+        if not is_permissive_license(record["license"]):
+            raise ValueError(f"{name}: bundled {component} needs owner approval")
+
+
 def is_permissive_license(expression: str) -> bool:
     """Check that a canonical SPDX expression uses only the permissive set."""
     return set(SPDX_TOKEN.findall(expression)) <= PERMISSIVE_LICENSES | {"AND", "OR"}
@@ -330,6 +340,7 @@ def main() -> None:
         )
         for name, entry in policy["packages"].items():
             validate_terms(name, entry)
+            validate_bundled(name, entry)
         # Server is editable. Its own metadata is checked by the separate build gate.
         validate_installation(policy, list(distributions()), project["name"], sys.platform)
         workflow_dir = ROOT / ".github/workflows"

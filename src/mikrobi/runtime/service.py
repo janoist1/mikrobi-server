@@ -1,6 +1,6 @@
 """Run loop: owns the lifecycle, the admitted work and the bounded drain."""
 
-from asyncio import Event, Task, TaskGroup, get_running_loop
+from asyncio import CancelledError, Event, Task, TaskGroup, get_running_loop
 from collections.abc import Callable, Coroutine
 from typing import Any
 
@@ -10,7 +10,7 @@ from mikrobi.runtime.health import listening
 from mikrobi.runtime.lifecycle import Lifecycle, State
 
 EXIT_CLEAN = 0
-EXIT_FAILED = 1  # Also the status of the hard exit in __main__.
+EXIT_FAILED = 1  # The service itself failed, or the hard exit in __main__ ended the process.
 EXIT_CONFIG = 2
 EXIT_CUT_SHORT = 3
 
@@ -24,15 +24,20 @@ class AdmissionClosed(RuntimeError):
 class Service:
     """Runs admitted work until a stop request, then drains it.
 
-    Invariants: work is admitted only in READY. Admitted work is cancelled at most once, so
-    its cleanup is not interrupted again. A failing item never stops its siblings.
+    Invariants: work is admitted only in READY and never while a stop signal is pending.
+    A drain cancels admitted work at most once, so its cleanup is not interrupted again.
+    A failing item never stops its siblings and does not change the exit status.
     All methods run on the event loop thread.
     """
 
     _group: TaskGroup
 
-    def __init__(self, config: RuntimeConfig) -> None:
+    def __init__(
+        self, config: RuntimeConfig, stop_pending: Callable[[], bool] = lambda: False
+    ) -> None:
+        """`stop_pending` reports a signal that the loop has not delivered yet."""
         self._config = config
+        self._stop_pending = stop_pending
         self._lifecycle = Lifecycle(lambda state: report("state", state=state))
         self._tasks: set[Task[None]] = set()
         self._stopping = Event()
@@ -40,7 +45,7 @@ class Service:
 
     @property
     def ready(self) -> bool:
-        return self._lifecycle.state is State.READY
+        return self._lifecycle.state is State.READY and not self._stop_pending()
 
     def admit(self, work: Work) -> None:
         """Start `work` in the task group. Raises AdmissionClosed outside READY."""
@@ -74,28 +79,39 @@ class Service:
             report("failed", error=type(error).__name__)
             return EXIT_FAILED
         finally:
-            if self._lifecycle.state is not State.DRAINING:
-                self._lifecycle.advance(State.DRAINING)
+            self._close_admission()
             self._lifecycle.advance(State.STOPPED)
         return EXIT_CUT_SHORT if self._cut_short else EXIT_CLEAN
 
     async def _serve(self) -> None:
         async with TaskGroup() as self._group:
-            if not self._stopping.is_set():
+            if not self._stopping.is_set() and not self._stop_pending():
                 self._lifecycle.advance(State.READY)
-            await self._stopping.wait()
+            try:
+                await self._stopping.wait()
+            finally:
+                # When run() is cancelled, the group cancels the work next.
+                self._close_admission()
             # Leaving the group waits for the admitted work.
+
+    def _close_admission(self) -> None:
+        if self._lifecycle.state is not State.DRAINING:
+            self._lifecycle.advance(State.DRAINING)
 
     async def _contain(self, work: Work) -> None:
         try:
             await work()
-        except Exception as error:
+        except CancelledError:
+            raise
+        except BaseException as error:
+            # Includes SystemExit, which asyncio would raise out of the loop with its text.
             report("work_failed", error=type(error).__name__)
 
     def _cancel_leftovers(self) -> None:
-        if self._cut_short or not self._tasks:
+        if self._cut_short:
             return
-        self._cut_short = True
-        report("drain_cut_short", tasks=len(self._tasks))
-        for task in self._tasks:
-            task.cancel()
+        # A finished task stays in the set until its callback runs, and cancel() returns False.
+        cancelled = [task for task in self._tasks if task.cancel()]
+        if cancelled:
+            self._cut_short = True
+            report("drain_cut_short", tasks=len(cancelled))

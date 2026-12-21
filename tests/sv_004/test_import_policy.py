@@ -22,7 +22,13 @@ def check(tmp_path: Path, name: str, source: str, rules: dict[str, list[str]]) -
 
 @pytest.mark.parametrize(
     "member",
-    ["signal.signal", "logging.basicConfig", "faulthandler.dump_traceback_later", "sys.argv"],
+    [
+        "signal.signal",
+        "logging.basicConfig",
+        "faulthandler.dump_traceback_later",
+        "sys.argv",
+        "os.write",
+    ],
 )
 def test_runtime_members_pass_only_by_exact_name(tmp_path: Path, member: str) -> None:
     module, _, name = member.rpartition(".")
@@ -39,3 +45,6 @@ def test_only_the_health_component_can_import_the_web_server(tmp_path: Path) -> 
     check(tmp_path / "health", "health.py", source, RULES)
     with pytest.raises(ValueError, match="forbidden import aiohttp.web"):
         check(tmp_path / "service", "service.py", source, RULES)
+    # The source gate cannot see this route, so the module must not hold the name.
+    with pytest.raises(ImportError):
+        exec("from mikrobi.runtime.health import web")

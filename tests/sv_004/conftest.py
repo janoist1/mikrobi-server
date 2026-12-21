@@ -48,15 +48,15 @@ def virtual() -> RunVirtual:
 
 
 @pytest.fixture
-def events(capsys: pytest.CaptureFixture[str]) -> Events:
-    return lambda: [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+def events(capfd: pytest.CaptureFixture[str]) -> Events:
+    return lambda: [json.loads(line) for line in capfd.readouterr().out.splitlines()]
 
 
 @pytest.fixture(autouse=True)
 def process_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """main() changes signal handlers and root logging and can arm a real process exit."""
 
-    def forbidden(seconds: float, *, exit: bool) -> None:
+    def forbidden(seconds: float, *, file: int, exit: bool) -> None:
         raise AssertionError("a test armed the real hard exit")
 
     monkeypatch.setattr(entry, "dump_traceback_later", forbidden)

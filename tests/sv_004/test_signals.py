@@ -3,14 +3,16 @@
 import asyncio
 import os
 import signal
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 
 import pytest
 
 from mikrobi.runtime.config import RuntimeConfig
-from mikrobi.runtime.service import EXIT_CUT_SHORT, Service
+from mikrobi.runtime.service import EXIT_CLEAN, EXIT_CUT_SHORT, AdmissionClosed, Service
 from mikrobi.runtime.signals import StopRelay
 
-from .conftest import RunVirtual
+from .conftest import Events, RunVirtual
 
 
 @pytest.fixture
@@ -46,6 +48,47 @@ def test_signals_before_the_loop_are_delivered_once_connected(
     os.kill(os.getpid(), signal.SIGTERM)  # The loop is closed now.
     assert len(delivered) == 3
     assert armed == [7]
+
+
+def test_pending_signal_closes_admission_before_the_loop_sees_it(
+    relay: StopRelay, virtual: RunVirtual
+) -> None:
+    async def work() -> None:
+        pass
+
+    async def scenario() -> int:
+        service = Service(RuntimeConfig(), relay.pending)
+        relay.connect(service.request_stop)
+        running = asyncio.create_task(service.run())
+        await asyncio.sleep(0)
+        assert service.ready
+        os.kill(os.getpid(), signal.SIGTERM)
+        # No await since the signal, so the loop has delivered nothing.
+        assert not service.ready
+        with pytest.raises(AdmissionClosed):
+            service.admit(work)
+        return await running
+
+    assert virtual(scenario()) == EXIT_CLEAN
+
+
+def test_signal_during_listener_startup_never_reports_ready(
+    relay: StopRelay, virtual: RunVirtual, events: Events, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    @asynccontextmanager
+    async def interrupted(_port: int | None, _ready: Callable[[], bool]) -> AsyncIterator[None]:
+        os.kill(os.getpid(), signal.SIGTERM)
+        yield
+
+    monkeypatch.setattr("mikrobi.runtime.service.listening", interrupted)
+
+    async def scenario() -> int:
+        service = Service(RuntimeConfig(), relay.pending)
+        relay.connect(service.request_stop)
+        return await service.run()
+
+    assert virtual(scenario()) == EXIT_CLEAN
+    assert [event["state"] for event in events()] == ["draining", "stopped"]
 
 
 def test_second_signal_cancels_stuck_work(

@@ -18,8 +18,8 @@ COMPONENT_STDLIB = """
     collections.abc.Callable collections.abc.Coroutine collections.abc.Iterable
     collections.abc.Mapping contextlib.asynccontextmanager dataclasses.dataclass enum.Enum
     enum.StrEnum faulthandler.dump_traceback_later json.dumps json.loads logging.Handler
-    logging.LogRecord logging.basicConfig math.isfinite signal.SIGINT signal.SIGTERM signal.signal
-    sys.argv time.monotonic time.monotonic_ns typing.Any typing.Protocol typing.TypedDict
+    logging.LogRecord logging.basicConfig math.isfinite os.O_WRONLY os.open os.write
+    signal.SIGINT signal.SIGTERM signal.signal sys.argv time.monotonic time.monotonic_ns typing.Any typing.Protocol typing.TypedDict
 """.split()
 LOOP_NETWORK = """
     create_connection create_datagram_endpoint create_server create_unix_connection

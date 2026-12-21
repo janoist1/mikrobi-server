@@ -94,6 +94,7 @@ critical_patterns = [
 "mikrobi.gate_smoke" = []
 "mikrobi.runtime" = [
     "asyncio.AbstractEventLoop",
+    "asyncio.CancelledError",
     "asyncio.Event",
     "asyncio.Task",
     "asyncio.TaskGroup",
@@ -113,6 +114,9 @@ critical_patterns = [
     "logging.basicConfig",
     "mikrobi.__init__",
     "mikrobi.runtime.health",
+    "os.O_WRONLY",
+    "os.open",
+    "os.write",
     "signal.SIGINT",
     "signal.SIGTERM",
     "signal.signal",

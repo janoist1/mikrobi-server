@@ -174,6 +174,56 @@ def test_stop_before_run_never_becomes_ready(virtual: RunVirtual, events: Events
     assert [event["state"] for event in events()] == ["draining", "stopped"]
 
 
+def test_work_that_just_finished_is_not_cut_short(virtual: RunVirtual, events: Events) -> None:
+    async def scenario() -> int:
+        gate = asyncio.Event()
+
+        async def work() -> None:
+            await gate.wait()
+
+        service = Service(RuntimeConfig())
+        running = asyncio.create_task(service.run())
+        await idle()
+        service.admit(work)
+        await idle()
+        service.request_stop()
+        # The work ends and the second request runs in one iteration of the loop.
+        gate.set()
+        asyncio.get_running_loop().call_soon(service.request_stop)
+        return await running
+
+    assert virtual(scenario()) == EXIT_CLEAN
+    assert "drain_cut_short" not in str(events())
+
+
+def test_external_cancellation_closes_admission_first(virtual: RunVirtual, events: Events) -> None:
+    seen: list[str] = []
+
+    async def scenario() -> None:
+        service = Service(RuntimeConfig())
+
+        async def work() -> None:
+            try:
+                await asyncio.sleep(99)
+            finally:
+                assert not service.ready
+                with pytest.raises(AdmissionClosed):
+                    service.admit(idle)
+                seen.append("closed")
+
+        running = asyncio.create_task(service.run())
+        await idle()
+        service.admit(work)
+        await idle()
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+
+    virtual(scenario())
+    assert seen == ["closed"]
+    assert [event.get("state") for event in events()] == ["ready", "draining", "stopped"]
+
+
 def test_stop_after_the_end_is_ignored(virtual: RunVirtual, events: Events) -> None:
     async def scenario() -> None:
         service = Service(RuntimeConfig())
@@ -186,11 +236,15 @@ def test_stop_after_the_end_is_ignored(virtual: RunVirtual, events: Events) -> N
     assert events() == []
 
 
-def test_failing_work_is_contained_and_redacted(virtual: RunVirtual, events: Events) -> None:
+@pytest.mark.parametrize("failure", [ValueError, SystemExit, KeyboardInterrupt])
+def test_failing_work_is_contained_and_redacted(
+    virtual: RunVirtual, events: Events, failure: type[BaseException]
+) -> None:
+    """One failed unit of work changes neither its siblings nor the exit status."""
     finished: list[bool] = []
 
     async def broken() -> None:
-        raise ValueError("synthetic-secret")
+        raise failure("synthetic-secret")
 
     async def sibling() -> None:
         await asyncio.sleep(1)
@@ -208,7 +262,7 @@ def test_failing_work_is_contained_and_redacted(virtual: RunVirtual, events: Eve
     assert virtual(scenario()) == EXIT_CLEAN
     assert finished == [True]
     seen = events()
-    assert {"event": "work_failed", "error": "ValueError"} in seen
+    assert {"event": "work_failed", "error": failure.__name__} in seen
     assert "synthetic-secret" not in str(seen)
 
 

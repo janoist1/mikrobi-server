@@ -144,7 +144,7 @@ Freeze v1 voice envelope, negotiation, binary streams, capture finalization, abo
 
 **Own** `addon/build/`, `pyproject.toml`, `src/mikrobi/runtime/`, `uv.lock`
 
-**Status** Implemented in W0, see [evidence](evidence/SV-004.md).
+**Status** Implemented in W0. Acceptance is pending owner decisions on the Azure SDK terms, the libgfortran exception and Eigen under MPL-2.0. [Evidence](evidence/SV-004.md)
 
 Build a clean Python package, locked environment and base ARM64 image. Provide synthetic config, health and graceful shutdown. SV-051 owns the Supervisor manifest and ingress transport, and SV-050 owns routing.
 
