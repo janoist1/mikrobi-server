@@ -114,7 +114,14 @@ def _gate_evidence(
     if interval["scorecard_row"] == "audible_answer" and interval["gate"]:
         readings = [joined.clipping_for(t) for t in turns]
     limits = interval["gate"] or {}
+    # A record left out of the join may hold a failure of any block, so it counts for all of them.
+    gaps = [joined.counts[clock] for clock in ("server", "recorder")]
+    supplied = [gap for gap in gaps if gap["paired"] or gap["unpaired_records"]]
+    absent = interval["scorecard_row"] == "audible_answer" and gaps[0] not in supplied
     return {
+        "unjoined_records": sum(gap["unpaired_records"] for gap in supplied),
+        "unjoined_attempts": sum(gap["unpaired_attempts"] for gap in supplied),
+        "absent_server": int(absent),
         "unplanned_attempts": unplanned,
         "unplanned_exclusions": excluded,
         "unknown_clipping": sum(None in values for values in readings),
@@ -131,7 +138,10 @@ def _gate_pass(interval: JsonObject, row: JsonObject) -> int | None:
     if not limits or row["attempts"] < row["minimum_attempts"]:
         return None
     if (
-        row["unplanned_attempts"]
+        row["unjoined_records"]
+        or row["unjoined_attempts"]
+        or row["absent_server"]
+        or row["unplanned_attempts"]
         or row["unknown_clipping"]
         or row["unresolved_limits"]
         or row["missing"]

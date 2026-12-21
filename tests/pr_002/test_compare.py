@@ -445,7 +445,7 @@ def test_indexed_numeric_errors(tmp_path: Path, capsys: pytest.CaptureFixture[st
 
 
 def mixed_block(values: list[int], *, clipped: bool = False) -> JsonObject:
-    devices, acoustic = [], []
+    devices, servers, acoustic = [], [], []
     for i, duration in enumerate(values, 1):
         device = trace(
             "device", i, planned_reply_class="non_tool", counters={"clipped_prefixes": 0}
@@ -460,10 +460,11 @@ def mixed_block(values: list[int], *, clipped: bool = False) -> JsonObject:
         )
         peer["markers"]["recorder"]["recorder_first_audible_answer"] = 21 + duration
         devices.append(device)
+        servers.append(peer | {"markers": trace("server", i)["markers"]})
         acoustic.append(peer)
     if clipped:
         devices[0]["counters"]["clipped_prefixes"] = 1
-    return report(join(devices, [], acoustic), [AUDIBLE])
+    return report(join(devices, servers, acoustic), [AUDIBLE])
 
 
 def test_pooled_mixed_fixture_gate() -> None:

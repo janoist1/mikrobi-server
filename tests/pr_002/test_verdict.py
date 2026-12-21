@@ -145,3 +145,40 @@ def test_unplanned_turn_also_holds_visual_cue_gate_open() -> None:
     cue = result["pooled"]["warm/wake"][0]["intervals"][name]
     assert cue["median_us"] == 50000 and cue["unplanned_attempts"] == 1
     assert cue["gate_pass"] is None
+
+
+@pytest.mark.parametrize(
+    ("case", "records", "attempts"), [("mismatched", 1, 1), ("extra", 1, 0), ("repeated", 2, 1)]
+)
+def test_failure_outside_the_join_holds_the_verdict_open(
+    case: str, records: int, attempts: int
+) -> None:
+    sources = answers()
+    assert score(sources)["gate_pass"] == 1
+    rows = sources["server"]
+    if case == "mismatched":
+        rows[0].update(sequence=rows[0]["sequence"] + 100, outcome="failed")
+    elif case == "extra":
+        rows.append(trace("server", 21, planned_reply_class="non_tool", outcome="failed"))
+    else:
+        rows.append(rows[0] | {"outcome": "failed"})
+    row = score(sources)
+    assert row["observed"] == 20 and row["failed"] == 0
+    assert (row["unjoined_records"], row["unjoined_attempts"]) == (records, attempts)
+    assert row["gate_pass"] is None
+
+
+@pytest.mark.parametrize("clock", ["server", "recorder"])
+def test_incomplete_source_holds_the_verdict_open(clock: str) -> None:
+    sources = answers(21)
+    del sources[clock][-1]
+    row = score(sources)
+    assert row["unjoined_attempts"] == 1 and row["gate_pass"] is None
+
+
+def test_answer_gate_needs_the_server_file() -> None:
+    sources = answers()
+    sources["server"] = []
+    row = score(sources)
+    assert row["observed"] == 20 and row["unjoined_attempts"] == 0
+    assert row["absent_server"] == 1 and row["gate_pass"] is None
