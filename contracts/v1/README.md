@@ -1,6 +1,6 @@
 # Mikrobi v1 contract files
 
-[`lifecycle.md`](lifecycle.md) holds the numbered rules, `vectors/` holds executable examples of them and [`manifest.json`](manifest.json) pins both. [PROTOCOL](../../docs/PROTOCOL.md) explains the messages. Python and C++ consumers read these files without changes. All identities, tokens and payloads are synthetic.
+[`lifecycle.md`](lifecycle.md) holds the numbered rules, [`telemetry.json`](telemetry.json) the closed telemetry keys (ENV-6), `vectors/` executable examples and [`manifest.json`](manifest.json) pins them all. [PROTOCOL](../../docs/PROTOCOL.md) explains the messages. Python and C++ consumers read these files without changes. All identities, tokens and payloads are synthetic.
 
 ## Vector format
 
@@ -10,16 +10,18 @@ Each file has `theme`, `kind` and `vectors`. Every vector has `id`, `topic`, `de
 
 - A step has `from` (`D` or `S`) and either `text`, one text message exactly as sent, or `hex`, the bytes of a message. `hex` is a binary message unless the step says `"frame": "text"`, used for invalid UTF-8.
 - A step from the side under test replays its own local decision. Its expected result is `sent`: it must emit this message.
-- `preconditions.session` is `open` or `negotiating`. `negotiated` holds the selected profile of an open session, whose `sid` is `s1`. `server` or `offer` holds the peer data for a handshake. `state` holds the opened high-water marks, the active turn and its live stream. Without `state` the session has opened nothing.
+- A step `{"event": "reconnect"}` admits the same scope on a new socket at the same time, before S noticed the loss of the old one. Its expected `close` concerns the old socket (ADM-5).
+- S under test names its sessions `s1`, `s2` and so on.
+- `preconditions.session` is `open` or `negotiating`. `negotiated` holds the selected profile of an open session, whose `sid` is `s1`. `server` or `offer` holds the local data for a handshake, `scope` what admission resolved and `records` the stored sessions by `sid`. `state` holds the opened high-water marks, the active turn and its live stream. Without `state` the session has opened nothing.
 
 | Result | Meaning and extra members |
 |---|---|
-| `accept` | Processed. `media` holds decoded fields: `samples` is the frame size and `end` the exclusive end of the frame before trimming. `valid_samples` and `trimmed_samples` report an end control. `selected` holds negotiated values and `restored_turns` the turns whose context S restores. `replies` holds messages that must follow at once. |
-| `discard` | Counted and ignored. |
+| `accept` | Processed. `media` holds decoded fields: `samples` is the frame size and `end` the exclusive end of the frame before trimming. `packets`, `valid_samples` and `trimmed_samples` report the end that the receiver adopted, after a crossed close too. `selected` holds negotiated values and `restored_turns` the turns whose context S restores. `replies` holds messages that must follow at once. |
+| `discard` | Counted and ignored. No message and no other effect may follow. |
 | `cancel_turn` | The turn is fenced and `cancel` with `reason` goes out. The session stays open. |
 | `close` | Fatal error `code`, then WebSocket close `close`. |
 
-**`kind: "admission"`.** `input` is an HTTP request or a revocation, `expected` an HTTP status or a close. `preconditions` lists what the listener knows. Header names are lower case.
+**`kind: "admission"`.** `input` is an HTTP request or a revocation, `expected` an HTTP status or a close. A revocation applies to the session that the request before it opened. `preconditions` lists what the listener knows. Header names are lower case.
 
 ## Synthetic Opus payloads
 
@@ -37,10 +39,10 @@ Payloads carry a valid TOC byte (RFC 6716, section 3.1) and a few filler bytes. 
 
 ## Digest
 
-The manifest lists the SHA-256 of `lifecycle.md` and of each vector file. Its `digest` is the SHA-256 of that list in `shasum` format, sorted by path:
+The manifest lists the SHA-256 of `lifecycle.md`, `telemetry.json` and each vector file. Its `digest` is the SHA-256 of that list in `shasum` format, sorted by path:
 
 ```sh
-cd contracts/v1 && LC_ALL=C shasum -a 256 lifecycle.md vectors/*.json | shasum -a 256
+cd contracts/v1 && LC_ALL=C shasum -a 256 lifecycle.md telemetry.json vectors/*.json | shasum -a 256
 ```
 
 A change to any listed file needs a new `vector_revision`, and a changed rule or outcome a new `contract_revision`.

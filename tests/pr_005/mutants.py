@@ -1,11 +1,12 @@
 """Deliberate lifecycle bugs. Each switches off the model's own `check()`, so only the harness,
 which a real implementation will also face, can catch it."""
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import NoReturn
 
 from tests.pr_005.model import Endpoint, Message, Stream, Turn
-from tests.pr_005.roles import Device, Server
+from tests.pr_005.roles import Device, Record, Scope, Server
 
 
 class Unchecked(Endpoint):
@@ -16,12 +17,12 @@ class Unchecked(Endpoint):
 class LateAudio(Unchecked, Server):
     """The synthesis callback skips the fence and writes to the cancelled stream."""
 
-    def do_pcm(self, sid: str, turn: int, valid: int, payload: str) -> None:
+    def do_pcm(self, sid: str, turn: int, stream: int, valid: int, payload: str) -> None:
         if not self.active and self.opened["down"]:
             self._send("media", stream=self.opened["down"], payload=payload, seq=0, sample=0)
             self.effects[-1]["message"]["final"] = False
             return
-        super().do_pcm(sid, turn, valid, payload)
+        super().do_pcm(sid, turn, stream, valid, payload)
 
 
 class LateTool(Unchecked, Server):
@@ -41,6 +42,14 @@ class EpochBlindCallback(Unchecked, Server):
         super()._callback(self.sid, turn)
 
 
+class StreamBlindCallback(Unchecked, Server):
+    """A callback of the filler writes into the answer that replaced it in the same turn."""
+
+    def _stream_callback(self, way: str, sid: str, turn: int, stream: int) -> Stream:
+        live = self.streams[way]
+        return super()._stream_callback(way, sid, turn, live.id if live else stream)
+
+
 class ReusedStream(Unchecked, Server):
     """A new playback reuses the ID of the stream that was fenced or drained before it."""
 
@@ -51,12 +60,21 @@ class ReusedStream(Unchecked, Server):
 class ForgottenOpen(Unchecked, Device):
     """An open that crossed the fence is dropped without retiring its stream ID."""
 
-    def _retire_open(self, way: str, stream: int) -> NoReturn:
+    def _retire_open(self, way: str, turn: int, stream: int) -> NoReturn:
         before = self.opened[way]
         try:
-            super()._retire_open(way, stream)
+            super()._retire_open(way, turn, stream)
         finally:
             self.opened[way] = before
+
+
+class DiscardWithEffect(Unchecked, Device):
+    """A call for a fenced turn is counted as discarded, but only after it was executed."""
+
+    def _receive(self, m: Message) -> None:
+        if m["type"] == "call":
+            self._effect("execute", id=m["id"])
+        super()._receive(m)
 
 
 class SecondAck(Unchecked, Server):
@@ -82,6 +100,57 @@ class EagerReopen(Unchecked, Device):
         return self.state == "open" and not self.active
 
 
+class OvertakenAck(Unchecked, Device):
+    """The acknowledgement waits in a queue and the next open is written before it."""
+
+    queued: Message | None = None
+
+    def _acknowledge(self) -> None:
+        super()._acknowledge()
+        self.queued = self.effects.pop()
+
+    def do_wake(self, greeting: bool) -> None:
+        super().do_wake(greeting)
+        self.effects += [self.queued] if self.queued else []
+        self.queued = None
+
+
+class WrongPlayed(Unchecked, Device):
+    """The acknowledgement names the stream but never says how much of it was heard."""
+
+    def _acknowledge(self) -> None:
+        super()._acknowledge()
+        message = self.effects[-1]["message"]
+        if "played" in message:
+            message["played"] = 0
+
+
+class KeptBoundary(Unchecked, Device):
+    """After a crossed close the device keeps the counts that it submitted itself."""
+
+    def _close_upload(self, packets: int, samples: int) -> None:
+        if self.turn.phase == "capture":
+            super()._close_upload(packets, samples)
+
+
+class SilentSuccess(Unchecked, Server):
+    """A turn whose synthesis gave no audio is reported as `ok`."""
+
+    def do_complete(self, sid: str, turn: int, outcome: str) -> None:
+        super().do_complete(sid, turn, outcome)
+        if outcome == "failed":
+            self.effects[-1]["message"]["outcome"] = "ok"
+
+
+class EmptySynthesis(Unchecked, Server):
+    """`empty`, which means empty recognition, is used for empty synthesis."""
+
+    def do_complete(self, sid: str, turn: int, outcome: str) -> None:
+        super().do_complete(sid, turn, outcome)
+        if outcome == "failed" and self.turn.outputs:
+            self.effects[-1]["message"]["outcome"] = "empty"
+
+
 class DuplexCapture(Unchecked, Device):
     """Capture opens during playback or while the speaker tail is still audible."""
 
@@ -105,11 +174,12 @@ class MissingMute(Unchecked, Device):
 class PaddingHeard(Unchecked, Server):
     """An authoritative close counts the padded frame whose length was never committed."""
 
-    def do_endpoint(self, sid: str, turn: int, reason: str) -> None:
-        stream = self.streams["up"]
-        if stream and stream.held:
-            stream.held, stream.position = False, stream.position + stream.frame
-        super().do_endpoint(sid, turn, reason)
+    def do_endpoint(self, sid: str, turn: int, stream: int, reason: str) -> None:
+        live = self.streams["up"]
+        super().do_endpoint(sid, turn, stream, reason)
+        if live and live.held:
+            message = self.effects[-1]["message"]
+            message |= {"packets": live.packets, "samples": live.position + live.frame}
 
 
 class LatePlayback(Unchecked, Device):
@@ -129,31 +199,68 @@ class LatePlayback(Unchecked, Device):
         super().do_render(sid, turn, stream)
 
 
-class ReplayedTurn(Unchecked, Server):
-    """An unfinished turn is stored as settled and comes back as context."""
+Restored = tuple[str, tuple[tuple[str, int], ...]]
+
+
+class UnfinishedTurn(Unchecked, Server):
+    """The turn that was active when the connection was lost is stored as retired."""
 
     def _end_session(self) -> None:
         self.active = False
         super()._end_session()
 
-    def _resume(
-        self, offer: Message | None, selected: bool
-    ) -> tuple[str, tuple[tuple[str, int], ...]]:
-        record = self.records.get(offer["sid"]) if offer else None
-        if offer and record and record.settled == offer["turn"] + 1:
-            offer = {**offer, "turn": record.settled}
-        return super()._resume(offer, selected)
 
+class AnyScope(Unchecked, Server):
+    """Resume trusts the session ID without comparing what admission resolved."""
 
-class ForeignResume(Unchecked, Server):
-    """Resume trusts the session ID without comparing the authenticated principal."""
-
-    def _resume(
-        self, offer: Message | None, selected: bool
-    ) -> tuple[str, tuple[tuple[str, int], ...]]:
+    def _resume(self, offer: Message | None, selected: bool) -> Restored:
         if offer and (record := self.records.get(offer["sid"])):
-            self.principal = record.principal
+            self.scope = record.scope
         return super()._resume(offer, selected)
+
+
+class PrincipalOnly(Unchecked, Server):
+    """Resume compares the principal but not the device and household it resolves to."""
+
+    def do_admit(self, scope: Scope) -> None:
+        super().do_admit(scope)
+        self.records |= self.hidden
+
+    def _forget(self, sids: Iterable[str]) -> None:
+        self.hidden = {sid: self.records[sid] for sid in sids if sid in self.records}
+        super()._forget(self.hidden)
+
+    def _resume(self, offer: Message | None, selected: bool) -> Restored:
+        if offer and (record := self.records.get(offer["sid"])):
+            same = record.scope.principal == self.scope.principal
+            self.scope = record.scope if same else self.scope
+        return super()._resume(offer, selected)
+
+    hidden: dict[str, Record] = {}
+
+
+class SurvivingRecord(Unchecked, Server):
+    """A record outlives a rebinding or a revocation and works again afterwards."""
+
+    def _forget(self, sids: Iterable[str]) -> None:
+        if self.state == "open" and self.unconfirmed:
+            super()._forget(sids)
+
+
+class SpentByAck(Unchecked, Server):
+    """The record is deleted with `hello_ack`, so a lost acknowledgement loses the context."""
+
+    def on_hello(self, m: Message) -> None:
+        super().on_hello(m)
+        self._forget(self.unconfirmed)
+
+
+class NeverSpent(Unchecked, Server):
+    """The first client message does not consume the record, so an old offer works again."""
+
+    def on_hello(self, m: Message) -> None:
+        super().on_hello(m)
+        self.unconfirmed = ()
 
 
 @dataclass(frozen=True)
@@ -168,15 +275,28 @@ ALL = [
     Mutant("fence_skipped_for_audio", "FEN-1", server=LateAudio),
     Mutant("tool_after_cancel", "FEN-1", server=LateTool),
     Mutant("callback_ignores_session", "FEN-6", server=EpochBlindCallback),
+    Mutant("callback_ignores_stream", "FEN-6", server=StreamBlindCallback),
     Mutant("playback_after_fence", "FEN-1", device=LatePlayback),
     Mutant("fence_without_mute", "FEN-1", device=MissingMute),
+    Mutant("discard_has_effect", "FEN-5: D acted", device=DiscardWithEffect),
+    Mutant("wrong_played_report", "FEN-3: reported", device=WrongPlayed),
     Mutant("second_cancelled", "FEN-3", server=SecondAck),
-    Mutant("crossed_cancel_unanswered", "FEN-4|FEN-5", server=SilentCrossing),
+    Mutant("crossed_cancel_unanswered", "FEN-3", server=SilentCrossing),
     Mutant("fenced_open_forgotten", "ERR-2", device=ForgottenOpen),
     Mutant("reused_stream_id", "IDS-2", server=ReusedStream),
     Mutant("reopen_before_settlement", "TRN-2", device=EagerReopen),
+    Mutant("open_overtakes_acknowledgement", "TRN-2", device=OvertakenAck),
+    Mutant("ok_without_audio", "TRN-5: ok", server=SilentSuccess),
+    Mutant("empty_after_synthesis", "TRN-5: empty", server=EmptySynthesis),
+    Mutant("submitted_boundary_kept", "CLO-3: device", device=KeptBoundary),
     Mutant("capture_during_playback", "HDX-1", device=DuplexCapture),
     Mutant("padding_in_accepted_count", "CLO-2", server=PaddingHeard),
-    Mutant("resume_replays_turn", "RES-3", server=ReplayedTurn),
-    Mutant("resume_ignores_principal", "RES-2", server=ForeignResume),
+    Mutant("resume_stores_unfinished_turn", "RES-2: future", server=UnfinishedTurn),
+    Mutant("resume_ignores_scope", "RES-2: foreign", server=AnyScope),
+    Mutant("resume_ignores_binding", "RES-2: scope", server=PrincipalOnly),
+    Mutant("record_survives_revocation", "RES-2: re", server=SurvivingRecord),
+    Mutant(
+        "record_spent_by_hello_ack", "RES-3: valid record refused after lost_ack", server=SpentByAck
+    ),
+    Mutant("record_never_spent", "RES-3: used twice", server=NeverSpent),
 ]

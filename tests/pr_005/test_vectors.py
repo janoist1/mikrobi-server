@@ -11,6 +11,8 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from tests.pr_005.model import (
+    MANDATORY,
+    RATE,
     Do,
     Endpoint,
     Message,
@@ -21,12 +23,13 @@ from tests.pr_005.model import (
     Stream,
     Turn,
 )
-from tests.pr_005.roles import Device, Record, Server
-from tests.pr_005.wire import admit, check_control, decode_media, parse_text
+from tests.pr_005.roles import SELECTED, Device, Record, Scope, Server
+from tests.pr_005.wire import admit, check_control, decode_media, parse_text, well_formed
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACT = ROOT / "contracts/v1"
 PROTOCOL = (ROOT / "docs/PROTOCOL.md").read_text()
+METRICS = json.loads((ROOT / "contracts/metrics/metrics.v1.json").read_text())
 LIFECYCLE = (CONTRACT / "lifecycle.md").read_text()
 RULES = set(re.findall(r"^- \*\*([A-Z]{3}-\d+) ", LIFECYCLE, re.MULTILINE))
 THEMES = {path.stem: json.loads(path.read_text()) for path in CONTRACT.glob("vectors/*.json")}
@@ -37,10 +40,10 @@ TOPICS = set(
     contradictory-duplicate gap wrap crossed-close crossed-cancel cancelled-writer
     overlap-disabled wrong-route wrong-profile reserved-bits sample-step stream-id stereo
     payload-length silence text-limits non-finite duplicate-members unknown-type
-    unnegotiated-type demo-grant revoked-token utf8 resume media-selection
+    unnegotiated-type demo-grant revoked-token utf8 resume media-selection telemetry
+    outcome playback-report
     """.split()
 )
-SELECTED = ("minor", "up", "down", "max_payload", "caps", "resume_state")
 SID = "s1"
 
 
@@ -55,7 +58,8 @@ class Side:
         self.role, self.peer = role, "S" if role == "D" else "D"
         self.end: Endpoint = Device() if role == "D" else Server()
         self.max_payload = 512
-        self.trimmed = 0
+        self.inspected = 0
+        self.end.inspect = self._inspect
         if given["session"] == "negotiating":
             self._negotiating(given)
             return
@@ -74,6 +78,7 @@ class Side:
             stream = Stream(live["id"], self.end.frame[way], live["packets"], live["samples"])
             stream.ended = turn["phase"] == "draining"
             self.end.streams[way] = stream
+            self.end.turn.outputs = [stream] if way == "down" else []
 
     def _negotiating(self, given: Message) -> None:
         self.end.state = "negotiating"
@@ -85,12 +90,25 @@ class Side:
             name: tuple(value) if isinstance(value, list) else value
             for name, value in given["server"].items()
         }
-        self.end.policy, self.end.principal = Policy(**server), given.get("principal", "robot-a")
+        self.end.policy, self.end.scope = Policy(**server), Scope(**given.get("scope", {}))
         self.end.now_ms = 100_000
         for sid, old in given.get("records", {}).items():
             ended = 100_000 - old["age_ms"]
-            record = Record(old["principal"], old["last_retired_turn"], ended, ())
+            record = Record(Scope(**old["scope"]), old["last_retired_turn"], ended, ())
             self.end.records[sid] = record
+
+    def _inspect(self, media: Message) -> bool:
+        self.inspected += 1
+        way = self.end.incoming
+        frame_ms = self.end.frame[way] * 1000 // RATE[way]
+        return well_formed(bytes.fromhex(media["payload"]), frame_ms)
+
+    def reconnect(self) -> Message:
+        """The same principal is admitted on a new socket before the old one is seen to close."""
+        assert isinstance(self.end, Server)
+        step = self.end.step(Do("admit", {"scope": self.end.scope}), 100_000)
+        (closed,) = step.effects
+        return {"result": closed.pop("effect")} | closed
 
     def _decode(self, raw: bytes, text: bool, sender: str) -> Message:
         if text:
@@ -100,28 +118,30 @@ class Side:
         if self.end.state == "negotiating":
             return {"type": "media"}
         way = "up" if sender == "D" else "down"
-        rate = {"up": 16, "down": 24}[way]
-        return decode_media(raw, way, self.end.frame[way] // rate, self.max_payload)
+        frame_ms = self.end.frame[way] * 1000 // RATE[way]
+        return decode_media(raw, way, frame_ms, self.max_payload)
 
     def receive(self, raw: bytes, text: bool) -> tuple[Message, str]:
         try:
             message = self._decode(raw, text, self.peer)
         except Outcome as out:
             return {"result": "close", "code": out.code, "close": out.close}, out.rule
-        stream = self.end.streams["up" if self.role == "S" else "down"]
-        self.trimmed = stream.frame if stream and stream.held else 0
-        before = stream.position if stream else 0
+        inspected = self.inspected
         step = self.end.step(Receive(message), 100_000)
-        return self._describe(message, step, raw, before), step.rule
+        assert step.rule != "IDS-3" or self.inspected == inspected, "MED-2: inspected too early"
+        return self._describe(message, step, raw), step.rule
 
-    def _describe(self, m: Message, step: Step, raw: bytes, before: int) -> Message:
+    def _describe(self, m: Message, step: Step, raw: bytes) -> Message:
+        sent = [e["message"] for e in step.effects if e["effect"] == "send"]
+        shown = {e["effect"]: e for e in step.effects if e["effect"] != "send"}
         match step.verdict:
             case "discard":
+                assert not step.effects, f"a discard had effects: {step.effects}"
                 return {"result": "discard"}
             case "fatal":
+                assert not sent and shown.keys() <= {"mute"}
                 return {"result": "close", "code": step.code, "close": step.close}
             case "cancel_turn":
-                sent = [e["message"] for e in step.effects if e["effect"] == "send"]
                 assert [x["type"] for x in sent] == ["cancel"]
                 return {"result": "cancel_turn", "reason": sent[0]["reason"]}
         result: Message = {"result": "accept"}
@@ -132,17 +152,16 @@ class Side:
             fields |= {"duration_ms": m["samples"] // rate, "end": m["sample"] + m["samples"]}
             result["media"] = fields
         elif m["type"] in {"listen_close", "media_end"}:
-            result["valid_samples"] = m["samples"]
-            kept = m["samples"] - before if self.trimmed else 0
-            result["trimmed_samples"] = self.trimmed - kept if self.trimmed else 0
+            end = shown["boundary"]
+            result |= {"packets": end["packets"], "valid_samples": end["samples"]}
+            result["trimmed_samples"] = end["trimmed"]
         elif m["type"] in {"hello", "hello_ack"}:
-            sent = [e["message"] for e in step.effects if e["effect"] == "send"]
-            result["selected"] = {name: (sent or [m])[0][name] for name in SELECTED}
-            restored = [e["turns"] for e in step.effects if e["effect"] == "context"]
-            if restored:
-                result["restored_turns"] = [turn for _, turn in restored[0]]
+            profile = sent[0] if sent else shown["open"]
+            result["selected"] = {name: profile[name] for name in SELECTED}
+            if "context" in shown:
+                result["restored_turns"] = [turn for _, turn in shown["context"]["turns"]]
         elif m["type"] == "cancel":
-            result["replies"] = [e["message"] for e in step.effects if e["effect"] == "send"]
+            result["replies"] = sent
         return result
 
     def emit(self, raw: bytes, text: bool) -> None:
@@ -158,6 +177,7 @@ class Side:
 
     def _decision(self, m: Message) -> Do:
         tag = {"sid": SID, "turn": m.get("turn", self.end.turn.id)}
+        on_stream = tag | {"stream": m.get("stream")}
         way = "up" if self.role == "D" else "down"
         valid = 1 if m.get("final") else self.end.frame[way]
         media = {"valid": valid, "payload": m.get("payload")}
@@ -166,16 +186,16 @@ class Side:
             "listen_open": lambda: Do("listen", {"mode": m["mode"], "pre": m["pre_samples"]}),
             "media": lambda: Do("frame", media),
             "listen_close": lambda: Do("stop", {"reason": m["reason"]}),
-            "playout": lambda: Do("render", tag | {"stream": m["stream"]}),
+            "playout": lambda: Do("render", on_stream),
             "cancel": lambda: Do("cancel", {"reason": m["reason"]}),
         }
         server = {
-            "listen_close": lambda: Do("endpoint", tag | {"reason": m["reason"]}),
+            "listen_close": lambda: Do("endpoint", on_stream | {"reason": m["reason"]}),
             "transcript": lambda: Do("text", tag | {"final": m["final"]}),
             "reply_begin": lambda: Do("reply", tag | {"kind": m["kind"]}),
             "media_begin": lambda: Do("begin", tag | {"role": m["role"]}),
-            "media": lambda: Do("pcm", tag | media),
-            "media_end": lambda: Do("finish", tag),
+            "media": lambda: Do("pcm", on_stream | media),
+            "media_end": lambda: Do("finish", on_stream),
             "turn_end": lambda: Do("complete", tag | {"outcome": m["outcome"]}),
             "cancel": lambda: Do("cancel", {"reason": m["reason"]}),
         }
@@ -188,6 +208,9 @@ def test_message_vector(vector: Message) -> None:
     decided = ""
     assert len(vector["input"]) == len(vector["expected"])
     for step, expected in zip(vector["input"], vector["expected"], strict=True):
+        if "event" in step:
+            assert (step, side.reconnect()) == ({"event": "reconnect"}, expected)
+            continue
         raw = bytes.fromhex(step["hex"]) if "hex" in step else step["text"].encode()
         text = "text" in step or step.get("frame") == "text"
         if step["from"] == side.role:
@@ -199,15 +222,42 @@ def test_message_vector(vector: Message) -> None:
         assert not decided or decided in vector["rules"], f"decided by {decided}"
 
 
+class Admitted:
+    """The live session behind an accepted upgrade, with an unfinished turn."""
+
+    def __init__(self, server: Server, resume: Message | None = None) -> None:
+        self.server = server
+        caps = [*MANDATORY, "tools", "resume"]
+        hello = {"type": "hello", "minor": 0, "board": "t25s", "max_payload": 512, "caps": caps}
+        hello |= {"up": [20], "down": [20]} | ({"resume": resume} if resume else {})
+        server.step(Do("admit", {"scope": Scope("robot-a", "device-a", "home-a")}))
+        (ack,) = [e["message"] for e in server.step(Receive(hello)).effects if "message" in e]
+        self.sid, self.resume_state = ack["sid"], ack["resume_state"]
+        opened = server.step(Receive({"type": "wake_event", "turn": 1, "greeting": True}))
+        assert opened.verdict == "accept"
+
+    def revoke(self) -> Message:
+        """The socket closes, the turn is fenced and nothing is left to resume."""
+        (closed,) = self.server.step(Do("revoke", {"principal": "robot-a"})).effects
+        late = {"sid": self.sid, "turn": 1, "call": "c1"}
+        assert self.server.step(Do("tool", late)).verdict == "refuse"
+        assert self.server.step(Receive({"type": "cancel", "turn": 1})).verdict == "discard"
+        offer = {"sid": self.sid, "turn": 0, "jobs": []}
+        assert Admitted(self.server, offer).resume_state == "expired"
+        return {"result": closed["effect"], "code": closed["code"], "close": closed["close"]}
+
+
 @pytest.mark.parametrize("vector", cases("admission"))
 def test_admission_vector(vector: Message) -> None:
     given = json.loads(json.dumps(vector["preconditions"]))
+    live = None
     for request, expected in zip(vector["input"], vector["expected"], strict=True):
         if "revoke" in request:
             given["credentials"][request["revoke"]]["revoked"] = True
-            assert expected == {"result": "close", "code": "policy", "close": 1008}
+            assert live and live.revoke() == expected
             continue
         status, rule = admit(given, request)
+        live = Admitted(Server()) if status == 101 else live
         assert ({"http": status}, rule in vector["rules"]) == (expected, True), rule
 
 
@@ -237,7 +287,9 @@ def test_close_numbers_follow_the_error_table() -> None:
 
 def test_manifest_matches_the_files_and_the_document() -> None:
     manifest = json.loads((CONTRACT / "manifest.json").read_text())
-    names = sorted(["lifecycle.md", *(f"vectors/{theme}.json" for theme in THEMES)])
+    names = sorted(
+        ["lifecycle.md", "telemetry.json", *(f"vectors/{theme}.json" for theme in THEMES)]
+    )
     digests = {n: hashlib.sha256((CONTRACT / n).read_bytes()).hexdigest() for n in names}
     assert manifest["files"] == digests
     listing = "".join(f"{digests[name]}  {name}\n" for name in names)
@@ -257,9 +309,44 @@ def test_worked_header_in_the_document_decodes_as_described() -> None:
 
 
 def test_document_names_registered_metric_events() -> None:
-    events = json.loads((ROOT / "contracts/metrics/metrics.v1.json").read_text())["events"]
     used = set(re.findall(r"`((?:device|server)_[a-z_]+)`", LIFECYCLE + PROTOCOL))
-    assert used and used - {"device_offline"} <= events.keys()
+    assert used and used - {"device_offline"} <= METRICS["events"].keys()
+
+
+def test_abort_budget_starts_where_the_metrics_start() -> None:
+    """FEN-7 and PROTOCOL.md quote the start and the end marks of every local 100 ms interval."""
+    intervals = json.loads((ROOT / "contracts/metrics/intervals.v1.json").read_text())["intervals"]
+    gated = [
+        interval
+        for interval in intervals.values()
+        if interval["gate"] == {"max": {"lte_us": 100_000}}
+        and interval["start"].partition("_")[2] == "abort_received"
+        and not interval["start"].startswith("recorder")
+    ]
+    (rule,) = re.findall(r"^- \*\*FEN-7 .*$", LIFECYCLE, re.MULTILINE)
+    (prose,) = re.findall(r"^Teardown has two tiers\. .*$", PROTOCOL, re.MULTILINE)
+    starts, ends = {i["start"] for i in gated}, {i["end"] for i in gated}
+    assert starts == {"device_abort_received", "server_abort_received"}
+    budget = re.compile(r"100 ms of receiving or detecting the abort \(`(\w+)`, `(\w+)`\)")
+    for text in (rule, prose):
+        assert [set(found) for found in budget.findall(text)] == [starts]
+    assert ends <= set(re.findall(r"`(\w+)`", rule))
+
+
+def test_telemetry_registry_follows_the_metrics() -> None:
+    registry = json.loads((CONTRACT / "telemetry.json").read_text())
+    fields = METRICS["privacy"]["record"]["fields"]["counters"]["fields"]
+    assert registry["metrics"] == METRICS["revision"]
+    for name, limits in registry["types"].items():
+        field = METRICS["field_types"][name]
+        assert limits == [field["minimum"], field["maximum"]]
+    counters, marks = dict(registry["counters"]), registry["marks"]["offset_us"]
+    events = [*counters.pop("offset_us"), *marks]
+    device = {name for name in METRICS["events"] if name.startswith("device_")}
+    assert sorted(events) == sorted(device - {"device_queue_sampled"})
+    for name, keys in counters.items():
+        assert {fields[key]["ref"] for key in keys} == {name}
+    assert registry["codes"]["fault_phase"] == METRICS["phases"]
 
 
 @given(

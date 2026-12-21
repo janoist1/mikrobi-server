@@ -17,7 +17,9 @@ from tests.pr_005.harness import TURN, World
 from tests.pr_005.roles import Device, Server
 
 DURATIONS = [(20, 20), (60, 60), (60, 20), (20, 60)]
-RECONNECTS = ["resume", "fresh", "expired", "future", "foreign", "lost_ack"]
+RECONNECTS = [
+    *["resume", "fresh", "expired", "future", "foreign", "rebound", "lost_ack", "spent", "revoked"]
+]
 
 
 class Lifecycle(RuleBasedStateMachine):
@@ -122,6 +124,8 @@ SITUATIONS = {
     "D discards media",
     "D discards turn_end",
     "D discards call",
+    "future offer names an unfinished turn",
+    "spent offer",
     *(f"reconnect {kind}" for kind in RECONNECTS),
 }
 

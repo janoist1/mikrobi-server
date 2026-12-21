@@ -1,0 +1,106 @@
+{
+ "metrics": "metrics-v1.0",
+ "types": {
+  "offset_us": [1, 604800000001],
+  "duration_us": [0, 604800000000],
+  "byte_count": [0, 1099511627776],
+  "count": [0, 4294967295]
+ },
+ "counters": {
+  "offset_us": [
+   "device_reset",
+   "device_app_entry",
+   "device_first_visible_flush",
+   "device_codec_ready",
+   "device_first_clean_pcm",
+   "device_wake_ready",
+   "device_association_complete",
+   "device_hello_complete"
+  ],
+  "duration_us": [
+   "device_queue_age_us",
+   "cpu_wall_delta_us",
+   "cpu_task_delta_us",
+   "cpu_core0_idle_delta_us",
+   "cpu_core1_idle_delta_us"
+  ],
+  "byte_count": [
+   "stack_minimum_headroom_bytes",
+   "internal_free_bytes",
+   "internal_minimum_bytes",
+   "internal_largest_bytes",
+   "internal_dma_free_bytes",
+   "internal_dma_minimum_bytes",
+   "internal_dma_largest_bytes",
+   "psram_free_bytes",
+   "psram_minimum_bytes",
+   "psram_largest_bytes"
+  ],
+  "count": [
+   "queue_high_water",
+   "lost_capture_blocks",
+   "sample_gaps",
+   "drops",
+   "underruns",
+   "stale_outputs",
+   "stale_effects",
+   "timeouts"
+  ]
+ },
+ "marks": {
+  "offset_us": [
+   "device_wake_detected",
+   "device_button_received",
+   "device_feedback_requested",
+   "device_cue_submitted",
+   "device_resume_requested",
+   "device_listen_started",
+   "device_playback_drained",
+   "device_capture_eligible",
+   "device_vad_started",
+   "device_vad_ended",
+   "device_preroll_start",
+   "device_first_encode_ready",
+   "device_first_uplink_write",
+   "device_first_downlink_accepted",
+   "device_first_downlink_decoded",
+   "device_first_pcm_submitted",
+   "device_tx_progress",
+   "device_abort_received",
+   "device_abort_last_old_pcm",
+   "device_abort_output_dropped",
+   "device_abort_turn_fenced",
+   "device_abort_local_work_stopped"
+  ]
+ },
+ "codes": {
+  "reconnect_cause": [
+   "boot",
+   "idle",
+   "sleep",
+   "shutdown",
+   "update",
+   "reconnect",
+   "transport_lost",
+   "ack_timeout",
+   "protocol_error",
+   "policy",
+   "overload"
+  ],
+  "fault_phase": [
+   "admission",
+   "capture",
+   "endpoint",
+   "asr",
+   "speaker",
+   "model",
+   "tool",
+   "tts",
+   "send",
+   "playout",
+   "drain",
+   "abort",
+   "health"
+  ]
+ }
+}

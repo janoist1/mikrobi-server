@@ -1,14 +1,15 @@
 {
-  "contract_revision": "v1.0-rc1",
-  "vector_revision": "vectors-v1.0-rc1",
+  "contract_revision": "v1.0-rc2",
+  "vector_revision": "vectors-v1.0-rc2",
   "files": {
-    "lifecycle.md": "e8289ada7285af9f71dcc40cf065c2f3c3fd783498a20095442c1b615f3735a3",
-    "vectors/admission.json": "b9ca2c7db8ac214b3b0f6486d3aa4c544e244604058d60863299a7266dcf4d3a",
-    "vectors/envelope.json": "7450f0f62b9ad6e675470e125f622949dd2ce281aca5645c5bdd34a4abc05342",
-    "vectors/hello.json": "8ef3958af88903ac9f852bb2d9281176d6e657d93981388d2c6c2a778f2e3967",
-    "vectors/lifecycle.json": "e359b9c08b6763ddc676eab72eb53a0221c718966292a77d7031fb4043832546",
-    "vectors/media_down.json": "82f1bf06d92e9419471888429208ff9a4fdbc1c4cedfd6dcde86755b7b0ad454",
-    "vectors/media_up.json": "bc1eff39c3b6c856f060dc9e76f0fdbe9a179764083881354e0ee84102686b24"
+    "lifecycle.md": "c2bfa7e4f7dfdcd356fda3b3bc2e250860b558388ed44cabb7941eb1cbfbcc75",
+    "telemetry.json": "fd974be72822862c6c1f5892480638d7b023043896c483a3a7c695fe2b9267b7",
+    "vectors/admission.json": "2db0066488246cad4f3a63e085df94318a065069f24f69af1ac6d2ee270fd852",
+    "vectors/envelope.json": "09a51ba40be29c5ef6f588d3b852a4e86b2cf0b4ecacc928d8778faae199d235",
+    "vectors/hello.json": "4d5cfee358192b710dc4ae7a98d843d5d9b3e4214312731724eed2ba251df5df",
+    "vectors/lifecycle.json": "059f83bd5c7c879dd1c6718d53f4d692cb2875061228a0ca5c4401f5ccde6bdd",
+    "vectors/media_down.json": "1b0283e95cebc681fd54a70785225a6506f71b2920b799f35e0fd2e44cd7a9ec",
+    "vectors/media_up.json": "f030b21531edb4189f28be502400cb73abdf3a7a376f72d9ebe229a1786dd59c"
   },
-  "digest": "c82b628a81bb7419810485edaa8cc19873951372ae0747993553509130402081"
+  "digest": "0a620d46669d94f8bb228ca3e5f5c404c216b66365ada1aef7f1eabfa33e5a1f"
 }

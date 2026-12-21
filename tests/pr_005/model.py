@@ -4,6 +4,7 @@
 raise an Outcome before any state changes. `check()` asserts the invariants after every step.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, NoReturn
 
@@ -29,7 +30,7 @@ class Receive:
 
 @dataclass(frozen=True)
 class Do:
-    """One local decision or callback. Callbacks carry the (sid, turn) they were started for."""
+    """One local decision or callback. A callback carries the sid, turn and stream it serves."""
 
     action: str
     args: Message = field(default_factory=dict)
@@ -99,11 +100,13 @@ def select_profile(hello: Message, policy: Policy) -> Message:
 
 
 def confirm_selection(hello: Message, ack: Message) -> None:
+    """The device checks what was offered. Only the server knows which offers it supports."""
     offered = (
         ack["minor"] <= hello["minor"]
         and ack["up"] in hello["up"]
         and ack["down"] in hello["down"]
         and 512 <= ack["max_payload"] <= hello["max_payload"]
+        and ack["caps"] == [name for name in hello["caps"] if name in ack["caps"]]
         and set(MANDATORY) <= set(ack["caps"]) <= set(hello["caps"]) - {"overlap"}
         and (ack["resume_state"] == "fresh" or {"resume"} <= set(ack["caps"]) & hello.keys())
     )
@@ -119,7 +122,7 @@ class Stream:
     held: bool = False  # A padded frame was sent or accepted and awaits its end control.
     ended: bool = False
     played: int = 0
-    reported: int = 0  # Packets the device has reported as accepted.
+    reported: int | None = None  # Packets the device has reported as accepted.
     last: Message | None = None
 
 
@@ -132,11 +135,19 @@ class Turn:
     upload: int = 0
     mode: str = "auto"
     pre: int = 0
-    submitted: tuple[int, int] = (0, 0)
+    crossed: bool = False  # An open that crossed the fence has already used its ID.
+    boundary: tuple[int, int] = (0, 0)  # Packets and valid samples of the closed upload.
     peer_close: tuple[str, int, int] | None = None
     final_text: bool = False
-    spoke: bool = False
-    playback: tuple[int, int] | None = None  # (stream, played)
+    outputs: list[Stream] = field(default_factory=list)  # Playback streams, latest last.
+
+    def allows(self, outcome: str) -> bool:
+        spoke = any(stream.played for stream in self.outputs)
+        if outcome == "ok":
+            return spoke
+        if outcome == "empty":
+            return self.phase == "thinking" and self.upload > 0 and not self.final_text
+        return outcome == "failed" or spoke or not self.outputs
 
 
 class Endpoint:
@@ -147,6 +158,7 @@ class Endpoint:
         self.state = "closed"  # closed, negotiating or open
         self.now_ms = 0
         self.effects: list[Message] = []
+        self.inspect: Callable[[Message], bool] = lambda _media: True  # Opus packet check.
         self._reset("", 20, 20, ())
 
     def _reset(self, sid: str, up: int, down: int, caps: tuple[str, ...]) -> None:
@@ -233,12 +245,16 @@ class Endpoint:
 
     def _open_stream(self, way: str, stream: int) -> None:
         self.opened[way] = stream
-        self.streams[way] = Stream(stream, self.frame[way])
+        self.streams[way] = opened = Stream(stream, self.frame[way])
+        if way == "down":
+            self.turn.outputs.append(opened)
 
-    def _retire_open(self, way: str, stream: int) -> NoReturn:
-        """An open that crossed the fence still consumes its stream ID."""
+    def _retire_open(self, way: str, turn: int, stream: int) -> NoReturn:
+        """Only an open that crossed this side's own unsettled cancel still consumes its ID."""
+        crossing = turn == self.turn.id and self.awaiting and not self.turn.crossed
+        fatal_unless(crossing and not (way == "up" and self.turn.upload), "FEN-5")
         fatal_unless(stream == self._next_stream(way), "IDS-2")
-        self.opened[way] = stream
+        self.opened[way], self.turn.crossed = stream, True
         discard("FEN-5")
 
     def _lookup(self, way: str, stream: int, code: str = "invalid_control") -> Stream:
@@ -247,6 +263,17 @@ class Endpoint:
         live = self.streams[way]
         if live is None or live.id != stream:
             discard("IDS-3")
+        return live
+
+    def _callback(self, sid: str, turn: int) -> None:
+        live = self.state == "open" and sid == self.sid and self._is_active(turn)
+        refuse_unless(live, "FEN-6")
+
+    def _stream_callback(self, way: str, sid: str, turn: int, stream: int) -> Stream:
+        self._callback(sid, turn)
+        live = self.streams[way]
+        refuse_unless(live is not None and live.id == stream, "FEN-6")
+        assert live is not None
         return live
 
     # Media in either direction
@@ -264,7 +291,7 @@ class Endpoint:
         stream = self._lookup(self.incoming, m["stream"], "invalid_media")
         if stream.ended:
             discard("IDS-3")
-        fatal_unless(not m.get("fault"), "MED-3", "invalid_media")
+        fatal_unless(self.inspect(m), "MED-3", "invalid_media")
         if m == stream.last:
             discard("MED-5")
         fatal_unless(not stream.held, "MED-6", "invalid_media")
@@ -284,9 +311,16 @@ class Endpoint:
         extra = m["samples"] - stream.position
         exact = 0 < extra < stream.frame if stream.held else extra == 0
         fatal_unless(exact and m["packets"] == stream.packets, "MED-8")
+        trimmed = stream.frame - extra if stream.held else 0
         stream.position, stream.held, stream.ended = m["samples"], False, True
+        self._report_boundary(stream.id, (stream.packets, stream.position), trimmed)
         if extra:
             self._heard(stream, extra)
+
+    def _report_boundary(self, stream: int, counts: tuple[int, int], trimmed: int = 0) -> None:
+        packets, samples = counts
+        fields = {"packets": packets, "samples": samples, "trimmed": trimmed}
+        self._effect("boundary", stream=stream, **fields)
 
     def _repeat_close(self, m: Message) -> None:
         close = (m["reason"], m["packets"], m["samples"])
@@ -326,7 +360,11 @@ class Endpoint:
         fatal_unless(m["turn"] <= self.turn.id and not self._is_active(m["turn"]), "FEN-3")
         if m["turn"] < self.turn.id or not self.awaiting:
             discard("FEN-3")
+        self._check_report(m)
         self.awaiting = False
+
+    def _check_report(self, m: Message) -> None:
+        """Hook for the server, which validates the playback that a device reports."""
 
     # Session end
 

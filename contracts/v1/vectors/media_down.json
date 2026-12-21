@@ -132,7 +132,7 @@
   ],
    "expected": [
    {"result": "accept", "media": {"stream": 2, "seq": 2, "sample": 960, "final": true, "payload_bytes": 4, "duration_ms": 20, "samples": 480, "end": 1440}},
-   {"result": "accept", "valid_samples": 1000, "trimmed_samples": 440}
+   {"result": "accept", "packets": 3, "valid_samples": 1000, "trimmed_samples": 440}
   ]},
   {"id": "down-final-trim-60", "topic": "final-trim", "direction": "S->D",
    "description": "2000 - 1440 = 560 valid samples in a padded 60 ms frame.",
@@ -144,7 +144,7 @@
   ],
    "expected": [
    {"result": "accept", "media": {"stream": 2, "seq": 1, "sample": 1440, "final": true, "payload_bytes": 5, "duration_ms": 60, "samples": 1440, "end": 2880}},
-   {"result": "accept", "valid_samples": 2000, "trimmed_samples": 880}
+   {"result": "accept", "packets": 2, "valid_samples": 2000, "trimmed_samples": 880}
   ]},
   {"id": "down-final-whole-claims-less", "topic": "final-trim", "direction": "S->D",
    "description": "A frame without the padding flag cannot be trimmed.",
@@ -167,7 +167,7 @@
    {"from": "S", "hex": "010000000000000200000001000001e0d8010203"}
   ],
    "expected": [
-   {"result": "accept", "valid_samples": 480, "trimmed_samples": 0},
+   {"result": "accept", "packets": 1, "valid_samples": 480, "trimmed_samples": 0},
    {"result": "discard"}
   ]},
   {"id": "down-empty", "topic": "empty-stream", "direction": "S->D",
@@ -180,7 +180,7 @@
    {"from": "S", "text": "{\"type\":\"turn_end\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"outcome\":\"failed\",\"next\":\"idle\"}"}
   ],
    "expected": [
-   {"result": "accept", "valid_samples": 0, "trimmed_samples": 0},
+   {"result": "accept", "packets": 0, "valid_samples": 0, "trimmed_samples": 0},
    {"result": "sent"},
    {"result": "accept"}
   ]}

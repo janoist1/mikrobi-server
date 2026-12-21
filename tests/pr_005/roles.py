@@ -1,6 +1,8 @@
 """Device and server halves of the reference model."""
 
+from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import NamedTuple
 
 from tests.pr_005.model import (
     MANDATORY,
@@ -18,6 +20,8 @@ from tests.pr_005.model import (
     refuse_unless,
     select_profile,
 )
+
+SELECTED = ("minor", "up", "down", "max_payload", "caps", "resume_state")
 
 
 class Device(Endpoint):
@@ -50,6 +54,8 @@ class Device(Endpoint):
         confirm_selection(self.offer, m)
         self._reset(m["sid"], m["up"], m["down"], tuple(m["caps"]))
         self.state = "open"
+        used = {way: self.frame[way] * 1000 // RATE[way] for way in RATE} | {"caps": [*self.caps]}
+        self.effects.append({"effect": "open", **{name: m[name] for name in SELECTED}, **used})
 
     def _end_session(self) -> None:
         if self.sid:
@@ -64,8 +70,10 @@ class Device(Endpoint):
 
     def _acknowledge(self) -> None:
         self.acked = True
-        playback = self.turn.playback
-        fields = {"playback_stream": playback[0], "played": playback[1]} if playback else {}
+        fields = {}
+        if self.turn.outputs:
+            latest = self.turn.outputs[-1]
+            fields = {"playback_stream": latest.id, "played": latest.played}
         self._send_turn("cancelled", **fields)
 
     # Capture
@@ -110,23 +118,23 @@ class Device(Endpoint):
     def do_stop(self, reason: str) -> None:
         stream = self._capture()
         refuse_unless(stream.position >= self.turn.pre, "CLO-1")
-        self._close_upload()
+        self._close_upload(stream.packets, stream.position)
         fields = {"packets": stream.packets, "samples": stream.position}
         self._send_turn("listen_close", stream=stream.id, reason=reason, **fields)
 
-    def _close_upload(self) -> None:
-        stream = self._capture()
-        self.turn.submitted = stream.packets, stream.position
+    def _close_upload(self, packets: int, samples: int) -> None:
+        self.turn.boundary = packets, samples
         self.turn.phase, self.streams["up"] = "thinking", None
+        self._report_boundary(self.turn.upload, self.turn.boundary)
 
     def on_listen_close(self, m: Message) -> None:
         self._repeat_close(m)
         fatal_unless(self.turn.phase in {"capture", "thinking"}, "CLO-2")
-        if self.turn.phase == "capture":
-            self._close_upload()
-        packets, samples = self.turn.submitted
+        live = self.streams["up"]
+        packets, samples = (live.packets, live.position) if live else self.turn.boundary
         within = m["packets"] <= packets and m["samples"] <= samples
         fatal_unless(within and (m["reason"], self.turn.mode) != ("endpoint", "manual"), "CLO-2")
+        self._close_upload(m["packets"], m["samples"])
 
     # Reply
 
@@ -144,11 +152,11 @@ class Device(Endpoint):
 
     def on_media_begin(self, m: Message) -> None:
         if not self._is_active(m["turn"]):
-            self._retire_open("down", m["stream"])
+            self._retire_open("down", m["turn"], m["stream"])
         fatal_unless(self.turn.phase == "reply", "TRN-4")
         fatal_unless(m["stream"] == self._next_stream("down"), "IDS-2")
         self._open_stream("down", m["stream"])
-        self.turn.phase, self.turn.playback = "playing", (m["stream"], 0)
+        self.turn.phase = "playing"
 
     def on_cue(self, m: Message) -> None:
         if m["sample"] < self._lookup("down", m["stream"]).played:
@@ -163,17 +171,13 @@ class Device(Endpoint):
 
     def do_render(self, sid: str, turn: int, stream: int) -> None:
         """The output callback consumes up to one frame and reports progress."""
-        live = self.streams["down"]
-        owned = sid == self.sid and self._is_active(turn) and live and live.id == stream
-        refuse_unless(bool(owned), "FEN-6")
-        assert live is not None
+        live = self._stream_callback("down", sid, turn, stream)
         samples = min(live.frame, live.position - live.played)
         refuse_unless(samples > 0 or live.ended, "MED-9")
         if samples:
             self.speaker = "playing"
             self._effect("play", stream=stream, samples=samples)
         live.played += samples
-        self.turn.playback = (stream, live.played)
         drained = live.ended and live.played == live.position
         queued = (live.position - live.played) * 1000 // RATE["down"]
         fields = {"accepted": live.packets, "played": live.played, "queued_ms": queued}
@@ -186,19 +190,28 @@ class Device(Endpoint):
         refuse_unless(self.speaker == "tail", "HDX-1")
         self.speaker = "idle"
 
-    def on_turn_end(self, _m: Message) -> None:
-        fatal_unless(self.turn.phase in {"thinking", "reply"}, "TRN-5")
+    def on_turn_end(self, m: Message) -> None:
+        settled = self.turn.phase in {"thinking", "reply"}
+        fatal_unless(settled and self.turn.allows(m["outcome"]), "TRN-5")
         self._fence()
 
     def on_call(self, m: Message) -> None:
         self._effect("execute", id=m["id"])
 
 
+class Scope(NamedTuple):
+    """What admission resolved. A record is valid for exactly this combination."""
+
+    principal: str = ""
+    device: str = ""
+    household: str = ""
+
+
 @dataclass(frozen=True)
 class Record:
     """What survives a session: settled turns only, never media, text in flight or effects."""
 
-    principal: str
+    scope: Scope
     settled: int
     ended_ms: int
     inherited: tuple[tuple[str, int], ...]
@@ -209,21 +222,39 @@ class Server(Endpoint):
 
     def __init__(self, policy: Policy | None = None) -> None:
         self.policy = policy or Policy()
-        self.principal = ""
+        self.scope = Scope()
         self.sessions = 0
         self.records: dict[str, Record] = {}
+        self.unconfirmed: tuple[str, ...] = ()  # Records to delete once the device has spoken.
         self.context: tuple[tuple[str, int], ...] = ()
         super().__init__()
 
     # Session
 
-    def do_admit(self, principal: str) -> None:
+    def do_admit(self, scope: Scope) -> None:
         """Admission already authenticated the principal. A replacement fences the old socket."""
-        self._end_session()
-        self.state, self.principal = "negotiating", principal
+        self._close_socket()
+        old = {sid: r.scope for sid, r in self.records.items()}
+        self._forget([s for s, o in old.items() if o.principal == scope.principal and o != scope])
+        self.state, self.scope = "negotiating", scope
+
+    def _close_socket(self) -> None:
+        if self.state != "closed":
+            self._end_session()
+            self.effects.append({"effect": "close", "code": "policy", "close": 1008})
+
+    def _forget(self, sids: Iterable[str]) -> None:
+        for sid in sids:
+            self.records.pop(sid, None)
+
+    def _receive(self, m: Message) -> None:
+        super()._receive(m)
+        if m["type"] != "hello":
+            self._forget(self.unconfirmed)
+            self.unconfirmed = ()
 
     def on_hello(self, m: Message) -> None:
-        chosen = select_profile(m, self.policy)
+        chosen, self.unconfirmed = select_profile(m, self.policy), ()
         state, self.context = self._resume(m.get("resume"), "resume" in chosen["caps"])
         self.sessions += 1
         self._reset(f"s{self.sessions}", chosen["up"], chosen["down"], tuple(chosen["caps"]))
@@ -239,12 +270,12 @@ class Server(Endpoint):
         record = self.records.get(offer["sid"])
         if (
             record is None
-            or record.principal != self.principal
+            or record.scope != self.scope
             or self.now_ms - record.ended_ms > RESUME_WINDOW_MS
             or offer["turn"] > record.settled
         ):
             return "expired", ()
-        del self.records[offer["sid"]]
+        self.unconfirmed = tuple(s for s, old in self.records.items() if old.scope == self.scope)
         return "context", (
             *record.inherited,
             *((offer["sid"], turn) for turn in range(1, offer["turn"] + 1)),
@@ -253,14 +284,15 @@ class Server(Endpoint):
     def _end_session(self) -> None:
         if self.sid:
             settled = self.turn.id - self.active
-            record = Record(self.principal, settled, self.now_ms, self.context)
+            record = Record(self.scope, settled, self.now_ms, self.context)
             self.records[self.sid] = record
         super()._end_session()
 
-    def do_revoke(self) -> None:
-        self._end_session()
-        kept = {sid: r for sid, r in self.records.items() if r.principal != self.principal}
-        self.records = kept
+    def do_revoke(self, principal: str) -> None:
+        """The principal was revoked, or now resolves to another device or household."""
+        if self.scope.principal == principal:
+            self._close_socket()
+        self._forget([sid for sid, r in self.records.items() if r.scope.principal == principal])
 
     # Capture
 
@@ -278,7 +310,7 @@ class Server(Endpoint):
     def on_listen_open(self, m: Message) -> None:
         turn, stream = m["turn"], m["stream"]
         if turn <= self.turn.id and not self._is_active(turn):
-            self._retire_open("up", stream)
+            self._retire_open("up", turn, stream)
         fatal_unless(stream == self._next_stream("up"), "IDS-2")
         if self._is_active(turn):
             fatal_unless(self.turn.phase == "reserved", "TRN-3")
@@ -315,21 +347,15 @@ class Server(Endpoint):
         self._commit_end(stream, m)
         self.turn.phase, self.streams["up"] = "thinking", None
 
-    # Reply callbacks. Each one names the session and turn it was started for.
+    # Callbacks. Each one names the session, the turn and any stream it was started for.
 
-    def _callback(self, sid: str, turn: int) -> None:
-        live = self.state == "open" and sid == self.sid and self._is_active(turn)
-        refuse_unless(live, "FEN-6")
-
-    def do_endpoint(self, sid: str, turn: int, reason: str) -> None:
-        self._callback(sid, turn)
-        stream = self.streams["up"]
-        manual = (reason, self.turn.mode) == ("endpoint", "manual")
-        refuse_unless(stream is not None and not manual, "CLO-2")
-        assert stream is not None
+    def do_endpoint(self, sid: str, turn: int, stream: int, reason: str) -> None:
+        live = self._stream_callback("up", sid, turn, stream)
+        refuse_unless((reason, self.turn.mode) != ("endpoint", "manual"), "CLO-2")
         self.turn.phase, self.streams["up"] = "thinking", None
-        fields = {"packets": stream.packets - stream.held, "samples": stream.position}
-        self._send_turn("listen_close", stream=stream.id, reason=reason, **fields)
+        fields = {"packets": live.packets - live.held, "samples": live.position}
+        self._report_boundary(stream, (fields["packets"], fields["samples"]))
+        self._send_turn("listen_close", stream=stream, reason=reason, **fields)
 
     def do_text(self, sid: str, turn: int, final: bool) -> None:
         self._callback(sid, turn)
@@ -351,38 +377,46 @@ class Server(Endpoint):
         self.turn.phase = "playing"
         self._send_turn("media_begin", stream=self.opened["down"], role=role)
 
-    def _playing(self, sid: str, turn: int) -> Stream:
-        self._callback(sid, turn)
-        stream = self.streams["down"]
-        refuse_unless(stream is not None and not stream.ended, "TRN-4")
-        assert stream is not None
-        return stream
+    def _playing(self, sid: str, turn: int, stream: int) -> Stream:
+        live = self._stream_callback("down", sid, turn, stream)
+        refuse_unless(not live.ended, "TRN-4")
+        return live
 
-    def do_pcm(self, sid: str, turn: int, valid: int, payload: str) -> None:
-        refuse_unless(not self._playing(sid, turn).held, "MED-6")
+    def do_pcm(self, sid: str, turn: int, stream: int, valid: int, payload: str) -> None:
+        refuse_unless(not self._playing(sid, turn, stream).held, "MED-6")
         self._emit_media("down", valid, payload)
 
-    def do_cue(self, sid: str, turn: int) -> None:
-        stream = self._playing(sid, turn)
-        self._send_turn("cue", stream=stream.id, sample=stream.position, emotion="happy")
+    def do_cue(self, sid: str, turn: int, stream: int) -> None:
+        live = self._playing(sid, turn, stream)
+        self._send_turn("cue", stream=live.id, sample=live.position, emotion="happy")
 
-    def do_finish(self, sid: str, turn: int) -> None:
-        stream = self._playing(sid, turn)
-        stream.ended, self.turn.phase = True, "draining"
-        fields = {"packets": stream.packets, "samples": stream.position}
-        self._send_turn("media_end", stream=stream.id, **fields)
+    def do_finish(self, sid: str, turn: int, stream: int) -> None:
+        live = self._playing(sid, turn, stream)
+        live.ended, self.turn.phase = True, "draining"
+        fields = {"packets": live.packets, "samples": live.position}
+        self._send_turn("media_end", stream=live.id, **fields)
 
     def on_playout(self, m: Message) -> None:
         stream = self._lookup("down", m["stream"])
-        forward = stream.reported <= m["accepted"] <= stream.packets
+        forward = (stream.reported or 0) <= m["accepted"] <= stream.packets
         forward = forward and stream.played <= m["played"] <= stream.position
         complete = (m["accepted"], m["played"]) == (stream.packets, stream.position)
         fatal_unless(forward and (not m["drained"] or stream.ended and complete), "MED-9")
         stream.reported, stream.played = m["accepted"], m["played"]
-        self.turn.playback = (stream.id, stream.played)
         if m["drained"]:
-            self.turn.spoke = self.turn.spoke or stream.played > 0
             self.streams["down"], self.turn.phase = None, "reply"
+
+    def _check_report(self, m: Message) -> None:
+        opened = self.turn.outputs
+        # Only a device that had cancelled too can have missed the latest open.
+        if self.acked and opened and opened[-1].reported is None:
+            opened = opened if opened[-1].id == m.get("playback_stream") else opened[:-1]
+        if not opened:
+            fatal_unless("playback_stream" not in m, "FEN-3")
+            return
+        latest, played = opened[-1], m.get("played", -1)
+        named = m.get("playback_stream") == latest.id
+        fatal_unless(named and latest.played <= played <= latest.position, "FEN-3")
 
     def do_tool(self, sid: str, turn: int, call: str) -> None:
         self._callback(sid, turn)
@@ -392,6 +426,6 @@ class Server(Endpoint):
     def do_complete(self, sid: str, turn: int, outcome: str) -> None:
         self._callback(sid, turn)
         refuse_unless(self.turn.phase in {"thinking", "reply"}, "TRN-5")
-        refuse_unless(self.turn.spoke or outcome != "ok", "TRN-5")
+        refuse_unless(self.turn.allows(outcome), "TRN-5")
         self._fence()
         self._send_turn("turn_end", outcome=outcome, next="idle")

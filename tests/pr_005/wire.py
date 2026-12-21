@@ -5,6 +5,8 @@ It covers the voice envelope. PR-016 owns the shapes of the device service messa
 
 import json
 import re
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, NoReturn
 
 from tests.pr_005.model import RATE, Message, Outcome, fatal_unless
@@ -16,7 +18,35 @@ OPAQUE = re.compile(r"[A-Za-z0-9_-]{1,64}", re.ASCII)
 U32 = range(2**32)
 ID = range(1, 2**32)
 OPTIONAL = "?"
-# Field rules: a range, a tuple of enum values, a Python type, or OPAQUE. "name?" is optional.
+
+
+@dataclass(frozen=True)
+class Items:
+    """A list of distinct values. Objects are told apart by their `id`."""
+
+    rule: Any
+    least: int
+    most: int
+
+
+@dataclass(frozen=True)
+class Numbers:
+    """A flat closed object. Every member is a known key with an integer in its range."""
+
+    ranges: dict[str, range]
+
+
+def _telemetry(message: str) -> Numbers:
+    path = Path(__file__).resolve().parents[2] / "contracts/v1/telemetry.json"
+    registry = json.loads(path.read_text())
+    ranges = {name: range(low, high + 1) for name, (low, high) in registry["types"].items()}
+    keys = {key: ranges[name] for name, listed in registry[message].items() for key in listed}
+    codes = {name: range(1, len(values) + 1) for name, values in registry["codes"].items()}
+    return Numbers(keys | (codes if message == "counters" else {}))
+
+
+# Field rules: a range, a tuple of enum values, a set of integers, OPAQUE, a Python type, or one of
+# the classes above. A nested dict holds the field rules of an object. "name?" is optional.
 STREAM = {"turn": ID, "stream": ID}
 CLOSE = {**STREAM, "packets": U32, "samples": U32}
 CANCEL_REASONS = ("button", "superseded", "timeout", "backpressure", "media_gap", "shutdown")
@@ -26,7 +56,9 @@ ERROR_CODES = (
     *("provider_timeout", "retry_capture"),
 )
 ROLES = ("answer", "filler", "greeting", "notice", "story")
-OFFER = {"minor": U32, "max_payload": U32, "caps": list}
+OFFER = {"minor": U32, "max_payload": U32, "caps": Items(OPAQUE, 0, ARRAY_LIMIT)}
+DURATIONS = Items({20, 40, 60}, 1, 3)
+JOBS = Items({"id": OPAQUE, "revision": U32}, 0, 16)
 EITHER: dict[str, dict[str, Any]] = {
     "error": {"code": ERROR_CODES, "fatal": bool, "turn?": ID, "stream?": ID, "retry_ms?": U32},
     "goodbye": {"reason": ("idle", "sleep", "shutdown", "update", "reconnect")},
@@ -34,7 +66,10 @@ EITHER: dict[str, dict[str, Any]] = {
     "cancelled": {"turn": ID, "playback_stream?": ID, "played?": U32},
 }
 FROM_DEVICE: dict[str, dict[str, Any]] = {
-    "hello": {**OFFER, "board": str, "build": OPAQUE, "up": list, "down": list, "resume?": dict},
+    "hello": {
+        **{**OFFER, "board": str, "build": OPAQUE, "up": DURATIONS, "down": DURATIONS},
+        "resume?": {"sid": OPAQUE, "turn": U32, "jobs": JOBS},
+    },
     "wake_event": {"turn": ID, "source": ("model_a", "model_b", "button"), "greeting": bool},
     "listen_open": {
         **STREAM,
@@ -51,8 +86,8 @@ FROM_DEVICE: dict[str, dict[str, Any]] = {
         **STREAM,
         **{"accepted": U32, "played": U32, "queued_ms": U32, "underruns": U32, "drained": bool},
     },
-    "health": {"uptime_ms": range(2**53), "counters": dict},
-    "timing": {"turn": ID, "marks": dict},
+    "health": {"uptime_ms": range(2**53), "counters": _telemetry("counters")},
+    "timing": {"turn": ID, "marks": _telemetry("marks")},
 }
 FROM_SERVER: dict[str, dict[str, Any]] = {
     "hello_ack": {
@@ -93,6 +128,11 @@ def _finite(literal: str) -> float:
     return value
 
 
+def _integer(literal: str) -> float:
+    _finite(literal)
+    return -0.0 if literal == "-0" else int(literal)
+
+
 def _check_bounds(value: Any, depth: int) -> None:
     within = True
     if isinstance(value, str):
@@ -115,7 +155,7 @@ def parse_text(raw: bytes) -> Message:
             raw.decode("utf-8"),
             object_pairs_hook=_members,
             parse_float=_finite,
-            parse_int=lambda literal: -0.0 if literal == "-0" else int(literal),
+            parse_int=_integer,
             parse_constant=lambda _: malformed("ENV-3"),
         )
     except UnicodeDecodeError:
@@ -135,9 +175,29 @@ def _matches(value: Any, expected: Any) -> bool:
         return type(value) is int and value in expected
     if isinstance(expected, tuple):
         return isinstance(value, str) and value in expected
+    if isinstance(expected, set):
+        return type(value) is int and value in expected
     if isinstance(expected, re.Pattern):
         return isinstance(value, str) and expected.fullmatch(value) is not None
+    if isinstance(expected, dict):
+        return isinstance(value, dict) and _fits(value, expected)
+    if isinstance(expected, Numbers):
+        known = isinstance(value, dict) and value.keys() <= expected.ranges.keys()
+        return known and all(_matches(value[key], expected.ranges[key]) for key in value)
+    if isinstance(expected, Items):
+        if not isinstance(value, list) or not all(_matches(x, expected.rule) for x in value):
+            return False
+        distinct = {item["id"] if isinstance(item, dict) else item for item in value}
+        return expected.least <= len(value) <= expected.most and len(distinct) == len(value)
     return type(value) is expected
+
+
+def _fits(value: Message, fields: Message) -> bool:
+    for name, expected in fields.items():
+        key = name.removesuffix(OPTIONAL)
+        if (key in value or key == name) and not _matches(value.get(key), expected):
+            return False
+    return True
 
 
 def check_control(m: Message, sender: str, sid: str, caps: tuple[str, ...]) -> None:
@@ -146,16 +206,16 @@ def check_control(m: Message, sender: str, sid: str, caps: tuple[str, ...]) -> N
     if type(m.get("v")) is not int or fields is None:
         malformed("ENV-4")
     fatal_unless(m["v"] == 1, "NEG-2", "unsupported_profile")
-    for name, expected in fields.items():
-        key = name.removesuffix(OPTIONAL)
-        if key in m or key == name:
-            fatal_unless(_matches(m.get(key), expected), "ENV-4")
+    if kind in {"health", "timing"}:
+        name = "counters" if kind == "health" else "marks"
+        fatal_unless(_matches(m.get(name), fields[name]), "ENV-6")
+    fatal_unless(_fits(m, fields), "ENV-4")
+    if kind == "cancelled":
+        report = {"playback_stream", "played"} & m.keys()
+        fatal_unless(not report or (sender == "D" and len(report) == 2), "FEN-3")
     if sid and kind not in {"hello", "hello_ack"}:
         fatal_unless(m.get("sid") == sid, "ENV-4")
         fatal_unless(kind not in GATES or GATES[str(kind)] in caps, "ENV-5")
-    if kind == "hello" and "resume" in m:
-        resume, fields = m["resume"], {"sid": OPAQUE, "turn": U32, "jobs": list}
-        fatal_unless(all(_matches(resume.get(k), rule) for k, rule in fields.items()), "ENV-4")
 
 
 # Opus packet inspection, RFC 6716 section 3. Durations are in units of 0.1 ms.
@@ -219,20 +279,22 @@ def inspect_opus(packet: bytes) -> tuple[bool, int]:
 
 
 def decode_media(raw: bytes, way: str, frame_ms: int, max_payload: int) -> Message:
-    """Check the header. A payload fault is reported in `fault`, since a retired ID wins."""
+    """Size and header checks only. The endpoint asks for `well_formed` after stream lookup."""
     fatal_unless(len(raw) <= HEADER + max_payload, "ENV-1", "too_large", 1009)
     whole = len(raw) >= HEADER and raw[0] == 1 and raw[1] in (0, 1) and raw[2:4] == b"\0\0"
     fatal_unless(whole, "MED-1", "invalid_media")
     stream, seq, sample = (int.from_bytes(raw[at : at + 4], "big") for at in (4, 8, 12))
-    payload = raw[HEADER:]
-    try:
-        stereo, tenths = inspect_opus(payload)
-        fault = stereo or tenths != frame_ms * 10
-    except (ValueError, IndexError):
-        fault = True
     m = {"type": "media", "stream": stream, "seq": seq, "sample": sample, "final": raw[1] == 1}
     samples = frame_ms * RATE[way] // 1000
-    return m | {"payload": payload.hex(), "samples": samples, "fault": fault}
+    return m | {"payload": raw[HEADER:].hex(), "samples": samples}
+
+
+def well_formed(payload: bytes, frame_ms: int) -> bool:
+    try:
+        stereo, tenths = inspect_opus(payload)
+    except (ValueError, IndexError):
+        return False
+    return not stereo and tenths == frame_ms * 10
 
 
 # Admission before the upgrade
