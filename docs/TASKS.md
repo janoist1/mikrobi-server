@@ -162,6 +162,8 @@ Build a clean Python package, locked environment and base ARM64 image. Provide s
 
 **Own** `src/mikrobi/identity/`
 
+**Status** Implemented in W0, see [evidence](evidence/SV-005.md).
+
 Define immutable principal, device allowlist, household feature scope, per-device usage and revocation boundary for v1 robot sessions and an explicitly isolated demo principal.
 
 - **Accept** Unknown, revoked, mismatched and over-quota access denied before allocating providers. Two concurrent households cannot read each other's policy.

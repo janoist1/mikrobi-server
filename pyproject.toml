@@ -71,6 +71,10 @@ statement_min = 85
 branch_min = 90
 branch_modules = [
     "src/mikrobi/gate_smoke.py",
+    "src/mikrobi/identity/admission.py",
+    "src/mikrobi/identity/credentials.py",
+    "src/mikrobi/identity/directory.py",
+    "src/mikrobi/identity/quotas.py",
     "src/mikrobi/runtime/config.py",
     "src/mikrobi/runtime/lifecycle.py",
     "src/mikrobi/runtime/service.py",
@@ -78,6 +82,7 @@ branch_modules = [
 ]
 critical_patterns = [
     "mikrobi.gate_smoke",
+    "mikrobi.identity",
     "mikrobi.runtime.config",
     "mikrobi.runtime.lifecycle",
     "mikrobi.runtime.service",
@@ -124,7 +129,16 @@ critical_patterns = [
     "collections.abc.Callable",
     "contextlib.asynccontextmanager",
 ]
-"mikrobi.identity" = ["dataclasses.dataclass", "time.monotonic"]
+"mikrobi.identity" = [
+    "collections.abc.Callable",
+    "collections.abc.Iterable",
+    "collections.abc.Mapping",
+    "dataclasses.dataclass",
+    "enum.StrEnum",
+    "hashlib.sha256",
+    "hmac.compare_digest",
+    "mikrobi.__init__",
+]
 "mikrobi.adapters.__init__" = []
 "mikrobi.adapters.v1" = ["dataclasses.dataclass", "enum.Enum", "json.dumps", "json.loads"]
 "mikrobi.sessions" = ["asyncio.CancelledError", "asyncio.Queue", "asyncio.TaskGroup", "time.monotonic"]
