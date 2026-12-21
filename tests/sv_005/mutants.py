@@ -219,7 +219,7 @@ DEMO_MUTANTS = [
         "admission",
         "directory.clocks.monotonic_ms",
         "directory.clocks.utc_ms",
-        "budget",
+        "visit",
     ),
     Mutant(
         "grants_are_unbounded",
@@ -241,25 +241,41 @@ QUOTA_MUTANTS = [
     Mutant(
         "first_window_drops_usage",
         "quotas",
-        "        elif old is None:\n            self._window_end = now_ms + quota.window_ms\n",
-        "",
+        "if old is None or self._window_end is not None:",
+        "if old is not None and self._window_end is not None:",
         "budget",
     ),
     Mutant(
         "shorter_window_ends_sooner",
         "quotas",
-        "max(self._window_end, now_ms + quota.window_ms)",
+        "max(self._window_end or 0, now_ms + quota.window_ms)",
         "now_ms + quota.window_ms",
         "budget",
     ),
     Mutant(
         "longer_window_ends_sooner",
         "quotas",
-        "max(self._window_end, now_ms + quota.window_ms)",
-        "self._window_end",
+        "max(self._window_end or 0, now_ms + quota.window_ms)",
+        "(self._window_end or now_ms + quota.window_ms)",
         "budget",
     ),
-    Mutant("same_window_extends", "quotas", "old != quota.window_ms and ", "", "budget"),
+    Mutant("same_window_extends", "quotas", " or old == quota.window_ms:", ":", "budget"),
+    Mutant(
+        "removed_window_loses_its_end",
+        "quotas",
+        "        if quota.window_ms is None or old",
+        "        if quota.window_ms is None:\n            self._window_end = None\n"
+        "        if quota.window_ms is None or old",
+        "budget",
+    ),
+    Mutant(
+        "refusal_starts_a_window",
+        "quotas",
+        "        if not all(budget.affords",
+        "        for budget in budgets:\n            budget.renew(now)\n"
+        "        if not all(budget.affords",
+        "budget",
+    ),
     Mutant(
         "ended_window_is_extended",
         "quotas",
@@ -274,7 +290,7 @@ QUOTA_MUTANTS = [
         "for budget in budgets[:1]):\n            return None",
         "connect",
     ),
-    Mutant("one_too_many", "quotas", "any(units > ", "any(units - 1 > ", "connect"),
+    Mutant("one_too_many", "quotas", "return units <= self", "return units - 1 <= self", "connect"),
     Mutant(
         "reset_forgets_reserved",
         "quotas",

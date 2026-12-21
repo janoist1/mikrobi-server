@@ -123,6 +123,33 @@ def test_removing_the_window_keeps_usage_until_a_new_window_ends() -> None:
     assert ledger.reserve(1, budget)
 
 
+def test_removing_and_restoring_a_window_keeps_its_end() -> None:
+    now = 0
+    budget, ledger = Budget(Quota(1, 60_000)), Ledger(lambda: now)
+    used = ledger.reserve(1, budget)
+    assert used and ledger.commit(used)
+    budget.change(Quota(1), 10_000)
+    budget.change(Quota(1, 10_000), 11_000)
+    now = 59_999
+    assert ledger.reserve(1, budget) is None
+    now = 60_000
+    assert ledger.reserve(1, budget)
+
+
+def test_a_refused_booking_starts_no_window() -> None:
+    now = 0
+    device, household, ledger = Budget(Quota(1, 60_000)), Budget(Quota(1)), Ledger(lambda: now)
+    held = ledger.reserve(1, household)
+    assert held and ledger.reserve(1, device, household) is None
+    assert ledger.wait_s(1, device, household) == BUSY_RETRY_S
+    now = 59_000
+    assert ledger.release(held)
+    used = ledger.reserve(1, device)
+    assert used and ledger.commit(used)
+    now = 60_000
+    assert ledger.reserve(1, device) is None
+
+
 def test_an_ended_window_is_not_extended() -> None:
     now = 0
     budget, ledger = Budget(Quota(1, 1_000)), Ledger(lambda: now)

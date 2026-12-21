@@ -181,8 +181,8 @@ class AccessControl:
     ) -> Admission | Denial:
         """Post: an admission holds one slot and one reserved unit of each of its quotas.
 
-        A denial holds nothing and leaves live sessions alone. A demo grant is spent as soon as it
-        is checked, also if capacity then refuses. An admission replaces the older one of the same
+        A denial holds nothing and leaves live sessions alone. On the listener that issued it, a
+        demo grant is spent as soon as it is checked, also if capacity then refuses. An admission replaces the older one of the same
         principal and takes over its slot.
         """
         headers = tuple(headers)

@@ -60,14 +60,23 @@ class Budget:
     def usage(self) -> Usage:
         return Usage(self.quota.units, self.used, self.reserved)
 
+    def _ended(self, now_ms: int) -> bool:
+        """No window is running, so the next booking starts one."""
+        if self.quota.window_ms is None:
+            return False
+        return self._window_end is None or now_ms >= self._window_end
+
+    def affords(self, units: int, now_ms: int) -> bool:
+        """Changes nothing, so a refused booking cannot start a window."""
+        used = 0 if self._ended(now_ms) else self.used
+        return units <= self.quota.units - used - self.reserved
+
     def renew(self, now_ms: int) -> None:
         """A window starts with the first booking after the previous one ended.
 
         Post: usage of an ended window is forgotten, open reservations are carried over.
         """
-        if self.quota.window_ms is None:
-            return
-        if self._window_end is None or now_ms >= self._window_end:
+        if self.quota.window_ms is not None and self._ended(now_ms):
             self.used = 0
             self._window_end = now_ms + self.quota.window_ms
 
@@ -75,22 +84,22 @@ class Budget:
         """Replace the quota. Usage of a running window is never lost or forgotten sooner.
 
         Post: a new window length moves the end to the later of the old end and a full new window.
-        A first window starts now and keeps the usage so far. Without a new window the usage stays
-        for good. A quota with the same window leaves the end alone.
+        Without a window the usage stays, and so does the old end, for a window set later. A first
+        window starts now and keeps the usage so far. The same window leaves the end alone.
         """
-        old, self.quota = self.quota.window_ms, quota
-        if old is not None and self._window_end is not None and now_ms >= self._window_end:
+        if self._ended(now_ms):
             self.used, self._window_end = 0, None
-        if quota.window_ms is None:
-            self._window_end = None
-        elif old is None:
-            self._window_end = now_ms + quota.window_ms
-        elif old != quota.window_ms and self._window_end is not None:
-            self._window_end = max(self._window_end, now_ms + quota.window_ms)
+        old, self.quota = self.quota.window_ms, quota
+        if quota.window_ms is None or old == quota.window_ms:
+            return
+        if old is None or self._window_end is not None:
+            self._window_end = max(self._window_end or 0, now_ms + quota.window_ms)
 
     def wait_s(self, units: int, now_ms: int) -> int:
         """Retry hint: the window's end if only that can help, otherwise a short delay."""
-        if self._window_end is None or units <= self.quota.units - self.used:
+        if self.quota.window_ms is None or self._window_end is None or self._ended(now_ms):
+            return BUSY_RETRY_S
+        if units <= self.quota.units - self.used:
             return BUSY_RETRY_S
         return max(1, (self._window_end - now_ms + 999) // 1000)
 
@@ -115,13 +124,12 @@ class Ledger:
         if type(units) is not int or units < 1:
             raise ValueError("reserve a positive integer")
         now = self._clock()
-        for budget in budgets:
-            budget.renew(now)
-        if any(units > budget.free for budget in budgets):
+        if not all(budget.affords(units, now) for budget in budgets):
             return None
         reservation = Reservation(units)
         self._open[reservation] = budgets
         for budget in budgets:
+            budget.renew(now)
             budget.reserved += units
         return reservation
 
@@ -152,4 +160,6 @@ class Ledger:
     def wait_s(self, units: int, *budgets: Budget) -> int:
         """Pre: `reserve` just refused these units."""
         now = self._clock()
-        return max(budget.wait_s(units, now) for budget in budgets if units > budget.free)
+        return max(
+            budget.wait_s(units, now) for budget in budgets if not budget.affords(units, now)
+        )

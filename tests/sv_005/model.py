@@ -132,17 +132,20 @@ class Model:
         if account.window and account.end is not None and self.now >= account.end:
             account.number, account.end = account.number + 1, None
         if window is None:
-            account.end = None
+            pass  # The old end stays, for a window that is set later.
         elif account.window is None or (account.window != window and account.end is not None):
             account.end = max(account.end or 0, self.now + window)
         account.window = window
 
     def book(self, units: int, *names: str) -> Booking | None:
         for name in names:
-            self.renew(name)
-        for name in names:
-            if self.used(name) + self.reserved(name) + units > self.accounts[name].limit:
+            account = self.accounts[name]
+            ended = account.window and (account.end is None or self.now >= account.end)
+            used = 0 if ended else self.used(name)
+            if used + self.reserved(name) + units > account.limit:
                 return None
+        for name in names:
+            self.renew(name)
         self.bookings.append(Booking(names, units))
         return self.bookings[-1]
 
