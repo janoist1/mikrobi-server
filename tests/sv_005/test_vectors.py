@@ -17,7 +17,7 @@ from mikrobi.identity.admission import (
     hello_board_matches,
 )
 from mikrobi.identity.credentials import Credential, Digest
-from mikrobi.identity.directory import Device, Directory, Household
+from mikrobi.identity.directory import Clocks, Device, Directory, Household
 from mikrobi.identity.principals import (
     Board,
     DemoPrincipal,
@@ -60,10 +60,9 @@ class Replay:
         assert given.keys() <= PRECONDITIONS, "teach this test the new precondition"
         slots, plenty = given.get("free_slots", 4), Quota(100, 1_000)
         self.now = 0
-        self.directory = Directory()
-        self.access = AccessControl(
-            self.directory, Limits(slots, slots, plenty, 10, 10_000), lambda: self.now
-        )
+        clocks = Clocks(utc_ms=lambda: self.now, monotonic_ms=lambda: self.now)
+        self.directory = Directory(clocks)
+        self.access = AccessControl(self.directory, Limits(slots, slots, plenty, 10, 10_000))
         self.listener: DeviceListener | DemoListener
         if given["listener"] == "demo":
             self.listener = DemoListener(HOST, given["origin"])

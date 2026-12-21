@@ -5,22 +5,14 @@ from hypothesis import settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, rule
 
-from tests.sv_005.model import (
-    FOREVER,
-    LISTENERS,
-    PRINCIPALS,
-    SHAPES,
-    TICKS,
-    Diverged,
-    World,
-    package,
-    walk,
-)
+from tests.sv_005.model import DEMO_SITES, FOREVER, LISTENERS, SHAPES, Diverged, World, package
 from tests.sv_005.mutants import MUTANTS, Mutant, rebuild
+from tests.sv_005.walks import ADJUSTMENTS, PRINCIPALS, TICKS, WINDOWS, walk
 
-SEEDS = range(40)
+SEEDS = range(80)
 INDEX = st.integers(-4, -1)
 HOMES = st.sampled_from(["north", "south"])
+SITES = st.integers(0, len(DEMO_SITES) - 1)
 
 
 class AccessMachine(RuleBasedStateMachine):
@@ -35,6 +27,27 @@ class AccessMachine(RuleBasedStateMachine):
     @rule(ms=st.sampled_from(TICKS))
     def tick(self, ms: int) -> None:
         self.world.tick(ms)
+
+    @rule(ms=st.sampled_from(ADJUSTMENTS))
+    def adjust_utc(self, ms: int) -> None:
+        self.world.adjust_utc(ms)
+
+    @rule(owner=st.sampled_from(PRINCIPALS), ahead=st.integers(0, 1), back=st.integers(1, 500))
+    def roll_back_over_an_expiry(self, owner: str, ahead: int, back: int) -> None:
+        self.world.roll_back_over_an_expiry(owner, ahead, back)
+
+    @rule(owner=st.sampled_from(PRINCIPALS), home=HOMES)
+    def rebind_under_a_kept_identity(self, owner: str, home: str) -> None:
+        tokens = [t for t, v in self.world.model.tokens.items() if v.principal == owner]
+        self.world.keep(tokens[-1])
+        household, principal, board, _ = self.world.model.devices[f"device-{owner[-1]}"]
+        self.world.device(f"device-{owner[-1]}", home, principal, board, True)
+        self.world.check()
+        self.world.device(f"device-{owner[-1]}", household, principal, board, True)
+
+    @rule(name=st.sampled_from(["device device-a", "household north"]), w=st.sampled_from(WINDOWS))
+    def window(self, name: str, w: int | None) -> None:
+        self.world.window(name, w)
 
     @rule(
         owner=st.sampled_from(PRINCIPALS),
@@ -98,13 +111,13 @@ class AccessMachine(RuleBasedStateMachine):
     def household(self, name: str, enabled: bool) -> None:
         self.world.household(name, enabled)
 
-    @rule(passed=st.booleans(), foreign=st.booleans())
-    def grant(self, passed: bool, foreign: bool) -> None:
-        self.world.grant(passed, foreign)
+    @rule(passed=st.booleans(), foreign=st.booleans(), site=SITES)
+    def grant(self, passed: bool, foreign: bool, site: int) -> None:
+        self.world.grant(passed, foreign, site)
 
-    @rule(back=st.integers(0, 2), foreign=st.booleans())
-    def visit(self, back: int, foreign: bool) -> None:
-        self.world.visit(f"g{self.world.serial - back}", foreign)
+    @rule(back=st.integers(0, 2), foreign=st.booleans(), site=SITES)
+    def visit(self, back: int, foreign: bool, site: int) -> None:
+        self.world.visit(f"g{self.world.serial - back}", foreign, site)
 
 
 TestAccess = AccessMachine.TestCase

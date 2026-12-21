@@ -18,18 +18,30 @@ class Mutant(NamedTuple):
     old: str
     new: str
     topic: str
+    also: tuple[str, str] | None = None  # A second change, if one alone is no plausible bug.
 
 
 CREDENTIAL_MUTANTS = [
-    Mutant("revoked_is_admitted", "directory", "valid and not revoked", "valid", "connect"),
-    Mutant("expiry_is_inclusive", "directory", "now_ms < cred", "now_ms <= cred", "connect"),
-    Mutant("early_is_admitted", "directory", "credential.from_ms <= ", "0 <= ", "connect"),
     Mutant(
-        "boundary_moves_back",
+        "revoked_stays_active",
         "directory",
-        "max(enrollment.revoked_through, boundary)",
-        "boundary",
+        "        self._retire(enrollment, lambda c: c.generation <= boundary)\n",
+        "",
         "connect",
+    ),
+    Mutant(
+        "revocation_stops_short", "directory", "generation <= bou", "generation < bou", "connect"
+    ),
+    Mutant("end_is_inclusive", "directory", "now >= c.until_ms", "now > c.until_ms", "connect"),
+    Mutant("early_is_admitted", "directory", " or now < found[1].from_ms", "", "authenticated"),
+    Mutant(
+        "rollback_revives",
+        "directory",
+        "found = enrollment, credential\n        if found is None",
+        "found = enrollment, credential\n        if found and now >= found[1].until_ms:\n"
+        "            return None\n        if found is None",
+        "connect",
+        ("now = self._retire_ended()", "now = self.clocks.utc_ms()"),
     ),
     Mutant(
         "overlap_never_ends",
@@ -39,27 +51,27 @@ CREDENTIAL_MUTANTS = [
         "connect",
     ),
     Mutant(
-        "overlap_revives",
+        "overlap_extends",
         "directory",
         "min(c.until_ms, overlap_until_ms)",
         "overlap_until_ms",
-        "connect",
+        "authenticated",
     ),
     Mutant(
         "claim_is_trusted",
         "admission",
-        "enrollment = self._directory.authenticate(",
-        "claimed = self._directory._enrollments.get(_single(headers, 'x-principal') or '')\n"
-        "        enrollment = claimed or self._directory.authenticate(",
+        '(_single(headers, "authorization") or "")',
+        '(_single(headers, "x-principal") and "Bearer sim-c.1"'
+        ' or _single(headers, "authorization") or "")',
         "connect",
     ),
 ]
 
 BINDING_MUTANTS = [
     Mutant("wrong_board", "directory", " or devices[0].board != enrollment.board", "", "connect"),
-    Mutant("ambiguous_device", "directory", "len(devices) != 1", "not devices", "current"),
+    Mutant("ambiguous_device", "directory", "len(devices) != 1", "not devices", "connect"),
     Mutant("disabled_device", "directory", " and device.enabled", "", "connect"),
-    Mutant("disabled_household", "directory", " and household.enabled", "", "current"),
+    Mutant("disabled_household", "directory", " and household.enabled", "", "kept identity"),
     Mutant(
         "revocation_keeps_scopes",
         "directory",
@@ -79,7 +91,30 @@ BINDING_MUTANTS = [
         "directory",
         "enrollment.scope() == scope",
         "enrollment.bound == (scope.device, scope.household)",
-        "current",
+        "foreign scope",
+    ),
+    Mutant(
+        "kept_identity_resolves",
+        "directory",
+        "scope is None or not self.holds(scope)",
+        "scope is None",
+        "kept identity",
+    ),
+    Mutant(
+        "budgets_for_any_scope",
+        "directory",
+        "            return None\n        return self._budgets",
+        "            pass\n        return self._budgets",
+        "foreign scope",
+    ),
+    Mutant(
+        "household_not_compared",
+        "directory",
+        "        if not self.holds(scope):\n            return None\n        return self._budgets",
+        "        real = self._enrollments[scope.principal].scope()\n"
+        "        if real is None or (real.device, real.epoch) != (scope.device, scope.epoch):\n"
+        "            return None\n        return self._budgets",
+        "foreign scope",
     ),
     Mutant(
         "foreign_policy",
@@ -97,13 +132,11 @@ ROUTE_MUTANTS = [
         "query_ignored", "admission", "Denial(Reason.QUERY) if query else None", "None", "connect"
     ),
     Mutant("upgrade_ignored", "admission", "not upgrades or ", "", "connect"),
-    Mutant(
-        "any_profile", "admission", "enrollment.board not in listener.boards", "False", "connect"
-    ),
+    Mutant("any_profile", "admission", "identity.board not in listener.boards", "False", "connect"),
 ]
 
 SESSION_MUTANTS = [
-    Mutant("older_stays", "admission", "if older is not None:", "if False:", "connect"),
+    Mutant("older_stays", "admission", "if older is not None:", "if False:", "budget"),
     Mutant(
         "denial_fences_older",
         "admission",
@@ -111,7 +144,7 @@ SESSION_MUTANTS = [
         "        if older is not None:\n"
         "            self.release(older)\n"
         "        charge = self._ledger.reserve(1, *budgets)\n",
-        "budget",
+        "connect",
     ),
     Mutant(
         "capacity_keeps_charge",
@@ -144,27 +177,48 @@ SESSION_MUTANTS = [
 ]
 
 DEMO_MUTANTS = [
-    Mutant("grant_is_reusable", "admission", " if stored not in matching]", "]", "visit"),
+    Mutant("grant_is_reusable", "admission", " if stored not in spent]", "]", "visit"),
     Mutant(
         "grant_never_expires",
         "admission",
-        "any(now < until for _, until in matching)",
-        "bool(matching)",
+        "any(now < stored.until_ms for stored in spent)",
+        "bool(spent)",
         "visit",
     ),
     Mutant(
         "grant_lost_to_foreign_origin",
         "admission",
         "            return Denial(Reason.ORIGIN)\n        if not self._spend",
-        "            self._spend_grant(_demo_grant(headers))\n"
+        "            self._spend_grant(listener, _demo_grant(headers))\n"
         "            return Denial(Reason.ORIGIN)\n        if not self._spend",
         "visit",
     ),
     Mutant(
         "demo_takes_robot_slots",
         "admission",
-        "self.demo_slots, None",
-        "self.device_slots, None",
+        "self._demo_slots, None",
+        "self._device_slots, None",
+        "budget",
+    ),
+    Mutant(
+        "grant_crosses_listeners",
+        "admission",
+        "in matching if stored.listener == listener]",
+        "in matching]",
+        "visit",
+    ),
+    Mutant(
+        "foreign_listener_spends",
+        "admission",
+        " if stored not in spent]",
+        " if stored not in matching]",
+        "grant",
+    ),
+    Mutant(
+        "durations_use_utc",
+        "admission",
+        "directory.clocks.monotonic_ms",
+        "directory.clocks.utc_ms",
         "budget",
     ),
     Mutant(
@@ -185,6 +239,35 @@ DEMO_MUTANTS = [
 
 QUOTA_MUTANTS = [
     Mutant(
+        "first_window_drops_usage",
+        "quotas",
+        "        elif old is None:\n            self._window_end = now_ms + quota.window_ms\n",
+        "",
+        "budget",
+    ),
+    Mutant(
+        "shorter_window_ends_sooner",
+        "quotas",
+        "max(self._window_end, now_ms + quota.window_ms)",
+        "now_ms + quota.window_ms",
+        "budget",
+    ),
+    Mutant(
+        "longer_window_ends_sooner",
+        "quotas",
+        "max(self._window_end, now_ms + quota.window_ms)",
+        "self._window_end",
+        "budget",
+    ),
+    Mutant("same_window_extends", "quotas", "old != quota.window_ms and ", "", "budget"),
+    Mutant(
+        "ended_window_is_extended",
+        "quotas",
+        "            self.used, self._window_end = 0, None\n",
+        "            pass\n",
+        "budget",
+    ),
+    Mutant(
         "household_unlimited",
         "quotas",
         "for budget in budgets):\n            return None",
@@ -199,9 +282,11 @@ QUOTA_MUTANTS = [
         "            self.used = self.reserved = 0\n",
         "budget",
     ),
-    Mutant("window_ends_late", "quotas", "now_ms >= self._w", "now_ms > self._w", "budget"),
-    Mutant("window_ends_early", "quotas", "now_ms >= self._w", "now_ms > 0 * self._w", "budget"),
-    Mutant("settled_twice", "quotas", "        del self._open[reservation]\n", "", "settle"),
+    Mutant("window_ends_late", "quotas", "or now_ms >= self._w", "or now_ms > self._w", "budget"),
+    Mutant(
+        "window_ends_early", "quotas", "or now_ms >= self._w", "or now_ms > 0 * self._w", "budget"
+    ),
+    Mutant("settled_twice", "quotas", "        del self._open[reservation]\n", "", "budget"),
     Mutant("usage_not_charged", "quotas", "budget.used += used", "pass", "budget"),
 ]
 
@@ -220,8 +305,9 @@ def rebuild(patch: pytest.MonkeyPatch, mutant: Mutant | None) -> None:
     for name in MODULES:
         source = (SOURCE / f"{name}.py").read_text()
         if mutant and mutant.module == name:
-            assert source.count(mutant.old) == 1, "the mutant no longer applies"
-            source = source.replace(mutant.old, mutant.new)
+            for old, new in ((mutant.old, mutant.new), mutant.also or ("", "")):
+                assert not old or source.count(old) == 1, "the mutant no longer applies"
+                source = source.replace(old, new) if old else source
         loaded = ModuleType(f"mikrobi.identity.{name}")
         patch.setitem(sys.modules, loaded.__name__, loaded)
         exec(compile(source, f"<rebuilt {name}>", "exec"), loaded.__dict__)

@@ -6,14 +6,14 @@ headers named here are read. A claimed device ID, MAC, household or IP has no wa
 Rule: no method awaits, and all run on the event loop thread, so each call is one atomic step.
 """
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 
 from mikrobi.identity.credentials import Digest
 from mikrobi.identity.directory import Directory
-from mikrobi.identity.principals import Board, DemoPrincipal, DevicePrincipal
-from mikrobi.identity.quotas import BUSY_RETRY_S, Budget, Ledger, Quota, Reservation
+from mikrobi.identity.principals import Board, DemoPrincipal, DevicePrincipal, Redacted
+from mikrobi.identity.quotas import BUSY_RETRY_S, Budget, Ledger, Quota, Reservation, Usage
 
 type Headers = Iterable[tuple[str, str]]
 
@@ -22,6 +22,9 @@ DEVICE_SOCKET = "GET", "/mikrobi/v1/"
 DEMO_SOCKET = "GET", "/mikrobi/v1/demo/"
 DEMO_SESSION = "POST", "/mikrobi/v1/demo/session"
 DEMO_COOKIE = "mikrobi_demo"
+# Slots and stored grants cost memory. A grant only bridges the time from challenge to upgrade.
+MAX_SLOTS = MAX_GRANTS = 1_024
+MAX_GRANT_TTL_MS = 600_000
 
 
 class Reason(StrEnum):
@@ -65,15 +68,15 @@ class Denial:
         return STATUS[self.reason]
 
 
-@dataclass(frozen=True, slots=True, eq=False)
-class Admission:
+@dataclass(frozen=True, slots=True, eq=False, repr=False)
+class Admission(Redacted):
     """A handle, compared by identity. A copy or a self-made one is never current."""
 
     principal: DevicePrincipal | DemoPrincipal
 
 
-@dataclass(frozen=True, slots=True)
-class DeviceListener:
+@dataclass(frozen=True, slots=True, repr=False)
+class DeviceListener(Redacted):
     """`authority` is the exact Host value that the approved origin receives."""
 
     authority: str
@@ -82,12 +85,22 @@ class DeviceListener:
     def __post_init__(self) -> None:
         if type(self.boards) is not frozenset:
             raise TypeError("boards must be a frozenset")
+        _require_text(self.authority)
 
 
-@dataclass(frozen=True, slots=True)
-class DemoListener:
+@dataclass(frozen=True, slots=True, repr=False)
+class DemoListener(Redacted):
     authority: str
     origin: str
+
+    def __post_init__(self) -> None:
+        _require_text(self.authority, self.origin)
+
+
+def _require_text(*values: object) -> None:
+    """None would equal the absent header of a request."""
+    if any(type(value) is not str or not value for value in values):
+        raise TypeError("a listener needs its authority and origin")
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,6 +112,36 @@ class Limits:
     demo_quota: Quota
     demo_grants: int
     demo_grant_ttl_ms: int
+
+    def __post_init__(self) -> None:
+        for value, least, most in (
+            (self.device_slots, 0, MAX_SLOTS),
+            (self.demo_slots, 0, MAX_SLOTS),
+            (self.demo_grants, 0, MAX_GRANTS),
+            (self.demo_grant_ttl_ms, 1, MAX_GRANT_TTL_MS),
+        ):
+            if type(value) is not int or not least <= value <= most:
+                raise ValueError("a limit is not an integer or out of bounds")
+        if type(self.demo_quota) is not Quota:
+            raise TypeError("the demo quota must be a Quota")
+
+
+@dataclass(frozen=True, slots=True)
+class ServiceUsage:
+    """Owner accounting."""
+
+    device_slots: Usage
+    demo_slots: Usage
+    demo: Usage
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class _Grant:
+    """Valid only on the listener that issued it, up to a monotonic time."""
+
+    digest: Digest
+    listener: DemoListener
+    until_ms: int
 
 
 @dataclass(slots=True)
@@ -117,16 +160,21 @@ class AccessControl:
     admission is no longer current (ADM-5, ADM-6). It releases every admission that it got.
     """
 
-    def __init__(self, directory: Directory, limits: Limits, clock: Callable[[], int]) -> None:
-        self.device_slots = Budget(Quota(limits.device_slots))
-        self.demo_slots = Budget(Quota(limits.demo_slots))
-        self.demo_budget = Budget(limits.demo_quota)
+    def __init__(self, directory: Directory, limits: Limits) -> None:
+        self._device_slots = Budget(Quota(limits.device_slots))
+        self._demo_slots = Budget(Quota(limits.demo_slots))
+        self._demo_budget = Budget(limits.demo_quota)
         self._directory = directory
         self._limits = limits
-        self._clock = clock
-        self._ledger = Ledger(clock)
+        self._monotonic_ms = directory.clocks.monotonic_ms
+        self._ledger = Ledger(self._monotonic_ms)
         self._live: dict[Admission, _Lease] = {}
-        self._grants: list[tuple[Digest, int]] = []
+        self._grants: list[_Grant] = []
+
+    def inspect_usage(self) -> ServiceUsage:
+        return ServiceUsage(
+            self._device_slots.usage(), self._demo_slots.usage(), self._demo_budget.usage()
+        )
 
     def admit(
         self, listener: DeviceListener | DemoListener, method: str, target: str, headers: Headers
@@ -159,7 +207,7 @@ class AccessControl:
         challenge_passed: bool,
         grant: Digest,
     ) -> Denial | None:
-        """Store a new single-use grant, or say why not. None means 204 with the cookie.
+        """Store a new single-use grant for this listener. None means 204 with the cookie.
 
         Pre: the caller drew the grant's secret at random for this call.
         """
@@ -170,11 +218,11 @@ class AccessControl:
             return Denial(Reason.ORIGIN)
         if challenge_passed is not True:
             return Denial(Reason.CHALLENGE)
-        now = self._clock()
-        self._grants = [stored for stored in self._grants if now < stored[1]]
+        now = self._monotonic_ms()
+        self._grants = [stored for stored in self._grants if now < stored.until_ms]
         if len(self._grants) >= self._limits.demo_grants:
             return Denial(Reason.CAPACITY, BUSY_RETRY_S)
-        self._grants.append((grant, now + self._limits.demo_grant_ttl_ms))
+        self._grants.append(_Grant(grant, listener, now + self._limits.demo_grant_ttl_ms))
         return None
 
     def is_current(self, admission: Admission) -> bool:
@@ -185,9 +233,10 @@ class AccessControl:
         return isinstance(principal, DemoPrincipal) or self._directory.holds(principal.scope)
 
     def commit(self, admission: Admission) -> bool:
-        """Charge the admission just before the 101. True at most once.
+        """Charge the admission just before the 101. True only for the call that charged it.
 
-        False means that it is no longer current: do not upgrade.
+        Upgrade only on True. False has no effect and means either that the admission is not
+        current any more or that it was committed before. `is_current` tells the two apart.
         """
         if not self.is_current(admission) or self._live[admission].upgraded:
             return False
@@ -214,31 +263,33 @@ class AccessControl:
         return self._ledger.commit(reservation, used)
 
     def _admit_device(self, listener: DeviceListener, headers: Headers) -> Admission | Denial:
-        enrollment = self._directory.authenticate(_bearer(headers), self._clock())
-        if enrollment is None:
+        identity = self._directory.authenticate(_bearer(headers))
+        if identity is None:
             return Denial(Reason.CREDENTIAL)
-        if enrollment.board not in listener.boards:
+        if identity.board not in listener.boards:
             return Denial(Reason.PROFILE)
-        principal = self._directory.resolve(enrollment)
-        if principal is None:
+        principal = self._directory.resolve(identity)
+        budgets = self._directory.session_budgets(principal.scope) if principal else None
+        if principal is None or budgets is None:
             return Denial(Reason.BINDING)
-        budgets = self._directory.budgets(principal.scope)
-        return self._open(principal, budgets, self.device_slots, self._older(principal))
+        return self._open(principal, budgets, self._device_slots, self._older(principal))
 
     def _admit_demo(self, listener: DemoListener, headers: Headers) -> Admission | Denial:
         if _single(headers, "origin") != listener.origin:
             return Denial(Reason.ORIGIN)
-        if not self._spend_grant(_demo_grant(headers)):
+        if not self._spend_grant(listener, _demo_grant(headers)):
             return Denial(Reason.GRANT)
-        return self._open(DemoPrincipal(), (self.demo_budget,), self.demo_slots, None)
+        return self._open(DemoPrincipal(), (self._demo_budget,), self._demo_slots, None)
 
-    def _spend_grant(self, presented: Digest | None) -> bool:
+    def _spend_grant(self, listener: DemoListener, presented: Digest | None) -> bool:
+        """A grant of another listener is unknown here, and stays usable where it was issued."""
         if presented is None:
             return False
-        matching = [stored for stored in self._grants if stored[0].matches(presented)]
-        self._grants = [stored for stored in self._grants if stored not in matching]  # Single use.
-        now = self._clock()
-        return any(now < until for _, until in matching)
+        matching = [stored for stored in self._grants if stored.digest.matches(presented)]
+        spent = [stored for stored in matching if stored.listener == listener]
+        self._grants = [stored for stored in self._grants if stored not in spent]  # Single use.
+        now = self._monotonic_ms()
+        return any(now < stored.until_ms for stored in spent)
 
     def _older(self, principal: DevicePrincipal) -> Admission | None:
         for admission in self._live:

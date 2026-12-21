@@ -4,8 +4,6 @@ The model recomputes every answer from history: bookings, tokens and an era per 
 package keeps counters and epochs instead. `World` applies each step to both sides.
 """
 
-import random
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from importlib import import_module
 from types import SimpleNamespace
@@ -13,7 +11,12 @@ from typing import Any
 
 MODULES = ("principals", "credentials", "quotas", "directory", "admission")
 FOREVER = 10**9
-DEVICE_HOST, DEMO_HOST, DEMO_ORIGIN = "robot.test", "demo-api.test", "https://demo.test"
+DEVICE_HOST = "robot.test"
+DEMO_SITES = [  # Host and origin. The other two differ from the first in one of them.
+    ("demo-api.test", "https://demo.test"),
+    ("demo-api-2.test", "https://demo.test"),
+    ("demo-api.test", "https://demo-2.test"),
+]
 LISTENERS = {"production": ("t25s",), "staging": ("sim",), "both": ("t25s", "sim")}
 UPGRADE = [("Upgrade", "websocket"), ("Sec-WebSocket-Protocol", "mikrobi.v1")]
 LIES = [
@@ -78,6 +81,7 @@ class Token:
     start: int
     end: int
     revoked: bool = False
+    seen_ended: bool = False
 
 
 @dataclass(eq=False)
@@ -96,8 +100,11 @@ class Seen:
 
 
 class Model:
+    """`now` is monotonic. UTC runs with it, but can be adjusted by any amount."""
+
     def __init__(self) -> None:
         self.now = 1_000
+        self.utc = 500_000
         self.accounts: dict[str, Account] = {}
         self.bookings: list[Booking] = []
         self.tokens: dict[str, Token] = {}
@@ -105,7 +112,7 @@ class Model:
         self.eras: dict[str, int] = {}
         self.devices: dict[str, tuple[str, str, str, bool]] = {}  # household, principal, board, on
         self.households: dict[str, tuple[frozenset[str], bool]] = {}
-        self.grants: dict[str, int] = {}
+        self.grants: dict[str, tuple[int, int]] = {}  # site, end
 
     def used(self, name: str) -> int:
         number = self.accounts[name].number
@@ -119,6 +126,16 @@ class Model:
         account = self.accounts[name]
         if account.window and (account.end is None or self.now >= account.end):
             account.number, account.end = account.number + 1, self.now + account.window
+
+    def change_window(self, name: str, window: int | None) -> None:
+        account = self.accounts[name]
+        if account.window and account.end is not None and self.now >= account.end:
+            account.number, account.end = account.number + 1, None
+        if window is None:
+            account.end = None
+        elif account.window is None or (account.window != window and account.end is not None):
+            account.end = max(account.end or 0, self.now + window)
+        account.window = window
 
     def book(self, units: int, *names: str) -> Booking | None:
         for name in names:
@@ -146,10 +163,15 @@ class Model:
         usable = board == self.boards[principal] and self.households[household][1]
         return (device, household) if usable else None
 
+    def observe_utc(self) -> None:
+        for token in self.tokens.values():
+            token.seen_ended |= self.utc >= token.end
+
     def valid(self, token: str) -> Token | None:
+        """Without observing the clock, so that a walk can look ahead."""
         known = self.tokens.get(token)
-        alive = known and not known.revoked and known.start <= self.now < known.end
-        return known if alive else None
+        dead = not known or known.revoked or known.seen_ended
+        return known if known and not dead and known.start <= self.utc < known.end else None
 
 
 class World:
@@ -157,16 +179,18 @@ class World:
 
     def __init__(self, api: SimpleNamespace) -> None:
         self.api, self.model = api, Model()
-        limits = api.Limits(2, 1, api.Quota(3, 1_000), 3, 500)
-        self.directory = api.Directory()
-        self.access = api.AccessControl(self.directory, limits, lambda: self.model.now)
+        limits = api.Limits(2, 1, api.Quota(2, 1_000), 3, 500)
+        clocks = api.Clocks(utc_ms=lambda: self.model.utc, monotonic_ms=lambda: self.model.now)
+        self.directory = api.Directory(clocks)
+        self.access = api.AccessControl(self.directory, limits)
         self.seen: list[Seen] = []
+        self.kept: list[tuple[Any, str, tuple[str, str, int] | None]] = []
         self.usage: list[tuple[Any, Booking]] = []
         self.answers: set[tuple[str, int]] = set()
         self.model.accounts |= {
             "slots": Account(2, None),
             "demo slots": Account(1, None),
-            "demo": Account(3, 1_000),
+            "demo": Account(2, 1_000),
         }
         self.serial = 0
         for name in ("north", "south"):
@@ -179,40 +203,71 @@ class World:
             self.model.boards[principal], self.model.eras[principal] = board, 0
             credential = self._credential(principal, 1, 0, FOREVER)
             self.directory.enroll(principal, api.Board(board), credential)
+            self.model.observe_utc()
         self.check()
 
     # Owner steps
 
     def tick(self, ms: int) -> None:
         self.model.now += ms
+        self.model.utc += ms
+
+    def adjust_utc(self, ms: int) -> None:
+        self.model.utc += ms
+
+    def roll_back_over_an_expiry(self, owner: str, ahead: int, back: int) -> None:
+        """Go to the end of a credential or past it, look once, and step back."""
+        ends = {t: v.end for t, v in self.model.tokens.items() if v.principal == owner}
+        near = [token for token, end in ends.items() if end < FOREVER]
+        if near:
+            self.adjust_utc(ends[near[-1]] + ahead - self.model.utc)
+            self.connect("forged", "both", "good", False)
+            self.adjust_utc(-back)
+            self.connect(near[-1], "both", "good", False)
+
+    def window(self, account: str, window: int | None) -> None:
+        """Only the quota changes, so no binding and no era does."""
+        kind, name = account.split()
+        self.model.change_window(account, window)
+        quota = self.api.Quota(self.model.accounts[account].limit, window)
+        if kind == "device":
+            household, principal, board, on = self.model.devices[name]
+            owner = household, principal, self.api.Board(board)
+            self.directory.put_device(self.api.Device(name, *owner, quota, on))
+        else:
+            features, enabled = self.model.households[name]
+            self.directory.put_household(self.api.Household(name, features, quota, enabled))
 
     def household(self, name: str, enabled: bool) -> None:
         self.serial += 1
         features = frozenset({f"{name}-tools", f"{name}-{self.serial}"})
-        quota = self.api.Quota(5, 1_000)
+        account = self.model.accounts.setdefault(f"household {name}", Account(4, 1_000))
+        self.model.change_window(f"household {name}", account.window)
+        quota = self.api.Quota(account.limit, account.window)
         with_eras = self._places()
         self.directory.put_household(self.api.Household(name, features, quota, enabled))
         self.model.households[name] = features, enabled
-        self.model.accounts.setdefault(f"household {name}", Account(5, 1_000))
         self._new_eras(with_eras)
 
     def device(self, name: str, household: str, principal: str, board: str, on: bool) -> None:
         with_eras = self._places()
-        board_value, quota = self.api.Board(board), self.api.Quota(4, 1_000)
+        account = self.model.accounts.setdefault(f"device {name}", Account(4, 1_000))
+        self.model.change_window(f"device {name}", account.window)
+        board_value, quota = self.api.Board(board), self.api.Quota(account.limit, account.window)
         self.directory.put_device(
             self.api.Device(name, household, principal, board_value, quota, on)
         )
         self.model.devices[name] = household, principal, board, on
-        self.model.accounts.setdefault(f"device {name}", Account(4, 1_000))
         self._new_eras(with_eras)
 
     def rotate(self, principal: str, delay: int, life: int, overlap: int) -> None:
         mine = [t for t in self.model.tokens.values() if t.principal == principal]
-        now, newest = self.model.now, max(t.generation for t in mine)
+        now, newest = self.model.utc, max(t.generation for t in mine)
         credential = self._credential(principal, newest + 1, now + delay, now + delay + life)
         self.directory.rotate(principal, credential, now + overlap)
         for token in mine:
             token.end = min(token.end, now + overlap)
+        self.model.observe_utc()
 
     def revoke(self, principal: str, back: int | None) -> None:
         """Revoke everything, or everything except the newest `back` generations."""
@@ -229,6 +284,8 @@ class World:
     def connect(self, token: str, listener: str, shape: str, lies: bool) -> None:
         m = self.model
         status, method, path, host, upgrade = SHAPES[shape]
+        if not status:
+            m.observe_utc()
         known = m.valid(token)
         booking = slot = older = where = None
         if not status:
@@ -265,40 +322,55 @@ class World:
             kind = "RobotPrincipal" if m.boards[known.principal] == "t25s" else "SimPrincipal"
             agree("principal type", type(got.principal).__name__, kind)
 
-    def grant(self, passed: bool, foreign: bool) -> None:
+    def keep(self, token: str) -> None:
+        """Authenticate now, resolve later: `check` watches what the result still gives."""
+        self.model.observe_utc()
+        known = self.model.valid(token)
+        got = self.directory.authenticate(self.api.Digest.of(token))
+        agree("authenticated", got is not None, known is not None)
+        if known:
+            place = self.model.place(known.principal)
+            where = (*place, self.model.eras[known.principal]) if place else None
+            self.kept = [*self.kept[-4:], (got, known.principal, where)]
+
+    def grant(self, passed: bool, foreign: bool, site: int = 0) -> None:
         m, self.serial = self.model, self.serial + 1
         secret = f"g{self.serial}"
-        m.grants = {g: end for g, end in m.grants.items() if m.now < end}
+        m.grants = {g: v for g, v in m.grants.items() if m.now < v[1]}
         status = 403 if foreign or not passed else 503 if len(m.grants) >= 3 else 204
-        origin = "https://other.test" if foreign else DEMO_ORIGIN
+        host, own = DEMO_SITES[site]
         got = self.access.open_demo_session(
-            self.api.DemoListener(DEMO_HOST, DEMO_ORIGIN),
+            self.api.DemoListener(host, own),
             "POST",
             "/mikrobi/v1/demo/session",
-            [("Host", DEMO_HOST), ("Origin", origin)],
+            [("Host", host), ("Origin", "https://other.test" if foreign else own)],
             challenge_passed=passed,
             grant=self.api.Digest.of(secret),
         )
         self._outcome("grant", got, status)
         if status == 204:
-            m.grants[secret] = m.now + 500
+            m.grants[secret] = site, m.now + 500
 
-    def visit(self, grant: str, foreign: bool) -> None:
+    def visit(self, grant: str, foreign: bool, site: int = 0) -> None:
         m = self.model
         booking = slot = None
         status = 403
         if not foreign:
-            status = 101 if m.now < m.grants.pop(grant, 0) else 401
+            issued, end = m.grants.get(grant, (None, 0))
+            if issued == site:
+                del m.grants[grant]
+            status = 101 if issued == site and m.now < end else 401
         if status == 101:
             booking = m.book(1, "demo")
             slot = m.book(1, "demo slots") if booking else None
             if booking and not slot:
                 m.settle(booking, 0)
             status = 429 if not booking else 101 if slot else 503
-        origin = "https://other.test" if foreign else DEMO_ORIGIN
-        headers = [("Host", DEMO_HOST), ("Origin", origin), *UPGRADE]
+        host, own = DEMO_SITES[site]
+        origin = "https://other.test" if foreign else own
+        headers = [("Host", host), ("Origin", origin), *UPGRADE]
         headers += [("Cookie", f"mikrobi_demo={grant}"), ("Authorization", "Bearer robot-a.1")]
-        gate = self.api.DemoListener(DEMO_HOST, DEMO_ORIGIN)
+        gate = self.api.DemoListener(host, own)
         got = self.access.admit(gate, "GET", "/mikrobi/v1/demo/", headers)
         self._outcome("visit", got, status)
         if status == 101:
@@ -343,19 +415,20 @@ class World:
     # Comparison
 
     def check(self) -> None:
-        access, m = self.access, self.model
-        real = {"slots": access.device_slots, "demo slots": access.demo_slots}
-        real["demo"] = access.demo_budget
-        for device in m.devices:
-            for household in m.households:
-                scope = self.api.Scope("", device, household, 0)
-                pair = self.directory.budgets(scope)
-                real |= {f"device {device}": pair[0], f"household {household}": pair[1]}
-        for name, budget in real.items():
+        access, m, directory = self.access, self.model, self.directory
+        service = access.inspect_usage()
+        real = {"slots": service.device_slots, "demo slots": service.demo_slots}
+        real["demo"] = service.demo
+        real |= {f"device {name}": directory.inspect_device_usage(name) for name in m.devices}
+        for name in m.households:
+            real[f"household {name}"] = directory.inspect_household_usage(name)
+        for name, usage in real.items():
             want = m.used(name), m.reserved(name)
-            agree("budget", (budget.used, budget.reserved), want)
-            agree("used + free", budget.used + budget.reserved + budget.free, budget.quota.units)
-            agree("oversubscribed", budget.free < 0, False)
+            agree("budget", (usage.used, usage.reserved), want)
+            limit = m.accounts[name].limit
+            agree("used + free", usage.used + usage.reserved + usage.free, limit)
+            agree("oversubscribed", usage.free < 0, False)
+        self._check_kept()
         live = [s for s in self.seen if not s.ended and s.owner]
         agree("one per principal", len({s.owner for s in live}), len(live))
         for seen in self.seen:
@@ -367,10 +440,35 @@ class World:
             place = scope.principal, scope.device, scope.household
             agree("scope", place, (seen.owner, *seen.where[:2]))
             agree("policy", principal.features, seen.features)
-            agree("current", self.directory.holds(scope), self._holds(seen))
+            self._check_scope(seen, scope)
             for other in live:
                 same = (seen.owner, seen.where) == (other.owner, other.where)
                 agree("scope equality", scope == other.handle.principal.scope, same)
+
+    def _check_scope(self, seen: Seen, scope: Any) -> None:
+        """Only the exact current scope reaches budgets. One wrong field is enough to lose them."""
+        holds, directory = self._holds(seen), self.directory
+        agree("current", directory.holds(scope), holds)
+        agree("session budgets", directory.session_budgets(scope) is not None, holds)
+        if holds:
+            fields = scope.principal, scope.device, scope.household, scope.epoch
+            forged = "robot-b", "device-b", "south", scope.epoch + 1
+            other = "sim-c", "device-c", "north", scope.epoch - 1
+            for index in range(4):
+                for wrong in (forged[index], other[index]):
+                    if wrong != fields[index]:
+                        fake = self.api.Scope(*fields[:index], wrong, *fields[index + 1 :])
+                        agree("foreign scope", directory.session_budgets(fake) is None, True)
+                        agree("foreign scope", directory.holds(fake), False)
+
+    def _check_kept(self) -> None:
+        for identity, owner, where in self.kept:
+            place = self.model.place(owner)
+            same = place is not None and where == (*place, self.model.eras[owner])
+            principal = self.directory.resolve(identity)
+            agree("kept identity", principal is not None, same)
+            if place and same:
+                agree("policy", principal.features, self.model.households[place[1]][0])
 
     def _outcome(self, topic: str, got: Any, status: int) -> None:
         denied = isinstance(got, self.api.Denial)
@@ -404,56 +502,3 @@ class World:
             seen.ended = True
             self.model.settle(seen.charge, 0)
             self.model.settle(seen.slot, 0)
-
-
-PRINCIPALS = "robot-a", "robot-b", "sim-c"
-TICKS = 1, 100, 400, 500, 1_000
-
-
-def walk(api: SimpleNamespace, seed: int, steps: int = 150) -> World:
-    """A seeded random walk. Good connections are frequent, so that budgets fill up."""
-    rng, world = random.Random(seed), World(api)
-    pick: Callable[..., Any] = rng.choice
-
-    def connect() -> None:
-        tokens = [*world.model.tokens, "forged"]
-        valid = [token for token in tokens if world.model.valid(token)]
-        token = pick(valid if valid and rng.random() < 0.8 else tokens)
-        shape = pick(["good"] * 30 + list(SHAPES))
-        world.connect(token, pick(["both"] * 5 + list(LISTENERS)), shape, pick([False, True]))
-
-    def move() -> None:
-        name = pick(["device-a", "device-a", "spare", "spare", "device-c"])
-        principal = "sim-c" if name == "device-c" else "robot-a"
-        board = pick(["t25s", "sim"]) if name == "spare" else world.model.boards[principal]
-        world.device(name, pick(["north", "south"]), principal, board, rng.random() < 0.6)
-
-    def rotate() -> None:
-        world.rotate(pick(PRINCIPALS), pick([0, 0, 300]), pick([400, FOREVER]), pick([0, 600]))
-
-    def visit() -> None:
-        spent = [f"g{serial}" for serial in range(1, world.serial + 1)]
-        world.visit(pick([*world.model.grants, *spent[-3:], "none"]), rng.random() < 0.1)
-
-    def index() -> int:
-        return -1 - min(rng.randrange(4), rng.randrange(40))
-
-    moves: list[tuple[int, Callable[[], None]]] = [
-        (8, connect),
-        (6, lambda: world.commit(index())),
-        (3, lambda: world.release(index())),
-        (4, lambda: world.use(index(), rng.randint(1, 3))),
-        (4, lambda: world.settle(index(), rng.randint(0, 3))),
-        (4, lambda: world.tick(pick(TICKS))),
-        (1, lambda: world.revoke(pick(PRINCIPALS), pick([None, 0, 1]))),
-        (2, rotate),
-        (1, move),
-        (1, lambda: world.household(pick(["north", "south"]), rng.random() < 0.8)),
-        (2, lambda: world.grant(rng.random() < 0.9, rng.random() < 0.1)),
-        (3, visit),
-    ]
-    weights, actions = zip(*moves, strict=True)
-    for _ in range(steps):
-        rng.choices(actions, weights)[0]()
-        world.check()
-    return world

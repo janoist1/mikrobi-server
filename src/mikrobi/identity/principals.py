@@ -4,6 +4,18 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 
+class Redacted:
+    """Base of every record that names an identity or a policy. Its text shows only the type.
+
+    This covers repr, str, format and log messages. The fields themselves stay readable.
+    """
+
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return f"{type(self).__name__}(redacted)"
+
+
 class Board(StrEnum):
     """Boards that authenticate as a device. The web demo is not one of them."""
 
@@ -11,8 +23,8 @@ class Board(StrEnum):
     SIM = "sim"
 
 
-@dataclass(frozen=True, slots=True)
-class Scope:
+@dataclass(frozen=True, slots=True, repr=False)
+class Scope(Redacted):
     """What admission resolved. Bind sessions, grants and resume records to the whole value.
 
     `epoch` is the revocation boundary: it grows whenever the principal is revoked or resolves
@@ -26,20 +38,20 @@ class Scope:
     epoch: int
 
 
-@dataclass(frozen=True, slots=True)
-class _DeviceBound:
+@dataclass(frozen=True, slots=True, repr=False)
+class _DeviceBound(Redacted):
     scope: Scope
     features: frozenset[str]
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class RobotPrincipal(_DeviceBound):
     """A physical robot."""
 
     board = Board.T25S
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, repr=False)
 class SimPrincipal(_DeviceBound):
     """A simulated robot. A separate type, so that real effects can require a RobotPrincipal."""
 

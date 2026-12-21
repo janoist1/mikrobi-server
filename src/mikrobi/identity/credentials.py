@@ -14,7 +14,7 @@ def require_integers(*values: object) -> None:
 class Digest:
     """SHA-256 of a high-entropy secret, comparable only in constant time.
 
-    It has no equality, never shows its value and refuses serialization.
+    It has no equality, never shows its value as text and refuses serialization.
     """
 
     __slots__ = ("_value",)
@@ -36,7 +36,7 @@ class Digest:
         return "Digest(redacted)"
 
     def __deepcopy__(self, memo: object) -> "Digest":
-        return self  # dataclasses.asdict copies its values.
+        return self  # dataclasses.asdict copies its values, so its result holds this object.
 
     def __reduce_ex__(self, protocol: object) -> str:
         raise TypeError("a credential digest cannot be serialized")

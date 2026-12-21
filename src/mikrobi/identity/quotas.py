@@ -12,7 +12,7 @@ BUSY_RETRY_S = 5
 
 @dataclass(frozen=True, slots=True)
 class Quota:
-    """`units` per window. Without a window the units come back only by release."""
+    """`units` per window. Without a window, only released units come back, never used ones."""
 
     units: int
     window_ms: int | None = None
@@ -24,12 +24,27 @@ class Quota:
             raise ValueError("a quota window must be a positive integer")
 
 
+@dataclass(frozen=True, slots=True)
+class Usage:
+    """A copy of one account for the owner, as of its latest booking or quota change.
+
+    `free` is negative only after the owner lowered the quota below what is already booked.
+    """
+
+    limit: int
+    used: int
+    reserved: int
+
+    @property
+    def free(self) -> int:
+        return self.limit - self.used - self.reserved
+
+
 class Budget:
-    """One account.
+    """One account. It never leaves the package, the owner gets a `Usage`.
 
     Inv: `used + reserved + free == quota.units`, and `reserved` is the sum of the open
-    reservations. `free` is negative only after the owner lowered the quota below what is already
-    booked. The values are as of the latest booking.
+    reservations. All times are monotonic.
     """
 
     def __init__(self, quota: Quota) -> None:
@@ -42,17 +57,36 @@ class Budget:
     def free(self) -> int:
         return self.quota.units - self.used - self.reserved
 
+    def usage(self) -> Usage:
+        return Usage(self.quota.units, self.used, self.reserved)
+
     def renew(self, now_ms: int) -> None:
         """A window starts with the first booking after the previous one ended.
 
-        Post: usage of an ended window is forgotten, open reservations are carried over. A clock
-        that steps back refunds nothing.
+        Post: usage of an ended window is forgotten, open reservations are carried over.
         """
         if self.quota.window_ms is None:
             return
         if self._window_end is None or now_ms >= self._window_end:
             self.used = 0
             self._window_end = now_ms + self.quota.window_ms
+
+    def change(self, quota: Quota, now_ms: int) -> None:
+        """Replace the quota. Usage of a running window is never lost or forgotten sooner.
+
+        Post: a new window length moves the end to the later of the old end and a full new window.
+        A first window starts now and keeps the usage so far. Without a new window the usage stays
+        for good. A quota with the same window leaves the end alone.
+        """
+        old, self.quota = self.quota.window_ms, quota
+        if old is not None and self._window_end is not None and now_ms >= self._window_end:
+            self.used, self._window_end = 0, None
+        if quota.window_ms is None:
+            self._window_end = None
+        elif old is None:
+            self._window_end = now_ms + quota.window_ms
+        elif old != quota.window_ms and self._window_end is not None:
+            self._window_end = max(self._window_end, now_ms + quota.window_ms)
 
     def wait_s(self, units: int, now_ms: int) -> int:
         """Retry hint: the window's end if only that can help, otherwise a short delay."""
@@ -71,8 +105,8 @@ class Reservation:
 class Ledger:
     """Owns the open reservations. Each one is settled exactly once, by commit or by release."""
 
-    def __init__(self, clock: Callable[[], int]) -> None:
-        self._clock = clock
+    def __init__(self, monotonic_ms: Callable[[], int]) -> None:
+        self._clock = monotonic_ms
         self._open: dict[Reservation, tuple[Budget, ...]] = {}
 
     def reserve(self, units: int, *budgets: Budget) -> Reservation | None:
