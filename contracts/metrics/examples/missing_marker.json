@@ -1,0 +1,62 @@
+{
+  "record": {
+    "revision": "metrics-v1.0",
+    "run": 1,
+    "attempt": 4,
+    "ordinal": 4,
+    "origin": "wake",
+    "cohort": "warm",
+    "outcome": "failed",
+    "phase": "send",
+    "environment": {
+      "block": 1,
+      "fixture_id": 1,
+      "corpus_revision": "corpus-v1.0-proposed",
+      "firmware_revision": 1,
+      "server_revision": 1,
+      "model_manifest_revision": 1,
+      "build_profile": "sim",
+      "board": "host_sim",
+      "server_host": "host",
+      "slot_role": "sim",
+      "provider_class": "double",
+      "power_mode": "host",
+      "signal_band": "sim",
+      "link_cohort": "ready",
+      "route_class": "loopback",
+      "display": "sim",
+      "load": "isolated",
+      "source_distance": "sim",
+      "input_level": "sim",
+      "output_level": "sim",
+      "endpoint_mode": "automatic",
+      "turn_length": "short",
+      "capture_state": "clean_eligible"
+    },
+    "markers": {
+      "server": {
+        "server_first_opus": 2500001,
+        "server_socket_write": null
+      }
+    }
+  },
+  "expected_row": {
+    "interval": "opus_to_socket_write",
+    "attempted": 1,
+    "valid": 0,
+    "missing": 1,
+    "failures": 1,
+    "outcomes": {
+      "ok": 0,
+      "empty": 0,
+      "failed": 1,
+      "busy": 0,
+      "expired": 0,
+      "cancelled": 0
+    },
+    "median_us": null,
+    "p95_us": null,
+    "p99_us": null,
+    "max_us": null
+  }
+}

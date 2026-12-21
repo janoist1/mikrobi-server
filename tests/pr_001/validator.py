@@ -1,0 +1,194 @@
+"""Exercise the frozen registry against synthetic records only."""
+
+import json
+from pathlib import Path
+from statistics import median
+from typing import Any
+
+type JsonObject = dict[str, Any]
+
+
+def unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate field")
+    return fields
+
+
+def load_object(path: Path) -> JsonObject:
+    value = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
+    if not isinstance(value, dict):
+        raise ValueError("expected a JSON object")
+    return value
+
+
+def interval_clock(registry: JsonObject, interval: JsonObject) -> str:
+    """Both endpoints must be owned by one clock, with recorder pairs acquired together."""
+    events = registry["events"]
+    start = events.get(interval["start"])
+    end = events.get(interval["end"])
+    if start is None or end is None:
+        raise ValueError("unknown interval event")
+    clock = start["clock"]
+    if clock != end["clock"]:
+        raise ValueError("interval endpoints use different clock domains")
+    if interval.get("same_recording", False) != (clock == "recorder"):
+        raise ValueError("recorder endpoints require the same recording")
+    return str(clock)
+
+
+def validate_registry(registry: JsonObject, server_scorecard: str) -> None:
+    rows = registry["scorecard_rows"]
+    server_rows = {
+        line.split("|")[1].strip()
+        for line in server_scorecard.splitlines()
+        if line.startswith("| ")
+    }
+    for row in rows.values():
+        if row["scorecard"] == "server" and row["row"] not in server_rows:
+            raise ValueError("unlisted server scorecard row")
+        if row["scorecard"] not in {"server", "firmware"} or not row["row"]:
+            raise ValueError("invalid scorecard row")
+    assert registry["revision"] == "metrics-v1.0"
+    assert set(registry["clock_domains"]) == {"device", "server", "recorder"}
+    assert {domain["unit"] for domain in registry["clock_domains"].values()} == {"us"}
+    assert all(event["clock"] in registry["clock_domains"] for event in registry["events"].values())
+    assert set(registry["failure_outcomes"]) <= set(registry["outcomes"])
+    fields = registry["privacy"]["record"]["fields"]
+    for event in registry["events"].values():
+        assert set(event.get("counters", [])) <= fields["counters"]["fields"].keys()
+    for interval in registry["intervals"].values():
+        interval_clock(registry, interval)
+        if interval["scorecard_row"] not in rows:
+            raise ValueError("interval does not map to a scorecard row")
+        if interval["cohorts"] != "all":
+            assert set(interval["cohorts"]) <= set(registry["cohorts"])
+        assert set(interval.get("origins", [])) <= set(registry["origins"])
+        for field, value in interval.get("environment", {}).items():
+            validate_value(registry, fields["environment"]["fields"][field], value)
+        if interval["gate"] is not None:
+            assert interval["gate"].keys() <= set(registry["interval_statistics"])
+    envelope = registry["ha_reference_envelope"]
+    if envelope["scorecard_row"] not in rows:
+        raise ValueError("HA envelope does not map to a scorecard row")
+
+
+def validate_markers(registry: JsonObject, spec: JsonObject, value: object) -> None:
+    if not isinstance(value, dict):
+        raise ValueError("invalid marker object")
+    events = registry[spec["keys_from"]]
+    offsets = registry["field_types"][spec["values_ref"]]
+    for clock, markers in value.items():
+        if clock not in registry["clock_domains"]:
+            raise ValueError("unknown field in clock domains")
+        if not isinstance(markers, dict):
+            raise ValueError("invalid clock marker object")
+        for name, offset in markers.items():
+            if name not in events or events[name]["clock"] != clock:
+                raise ValueError("unknown field for clock domain")
+            validate_value(registry, offsets, offset)
+
+
+def validate_value(registry: JsonObject, spec: JsonObject, value: object) -> None:
+    if "ref" in spec:
+        spec = {**registry["field_types"][spec["ref"]], **spec}
+    if value is None and spec.get("nullable", False):
+        return
+    match spec["type"]:
+        case "integer":
+            if type(value) is not int or not spec["minimum"] <= value <= spec["maximum"]:
+                raise ValueError("invalid integer")
+        case "enum":
+            values = registry[spec["values_from"]] if "values_from" in spec else spec["values"]
+            if type(value) not in {str, int} or value not in values:
+                raise ValueError("invalid enum")
+        case "object":
+            validate_object(registry, spec["fields"], value)
+        case "markers":
+            validate_markers(registry, spec, value)
+        case _:
+            raise ValueError("unknown allowlist type")
+
+
+def validate_object(registry: JsonObject, fields: JsonObject, value: object) -> None:
+    if not isinstance(value, dict):
+        raise ValueError("invalid object")
+    if value.keys() - fields.keys():
+        raise ValueError("unknown field in object")
+    for key, spec in fields.items():
+        if key in value:
+            validate_value(registry, spec, value[key])
+        elif spec.get("required", False):
+            raise ValueError(f"required field absent: {key}")
+
+
+def validate_record(registry: JsonObject, record: JsonObject) -> None:
+    """Accept only typed allowlisted metadata; do not echo rejected field names or values."""
+    validate_value(registry, registry["privacy"]["record"], record)
+
+
+def duration(record: JsonObject, interval: JsonObject, clock: str) -> int | None:
+    """Use this attempt's local offsets only. Missing readings never produce a duration."""
+    marks = record["markers"].get(clock, {})
+    if interval["start"] not in marks or interval["end"] not in marks:
+        raise ValueError("applicable marker is absent")
+    start, end = marks[interval["start"]], marks[interval["end"]]
+    if start is None or end is None:
+        return None
+    if end < start:
+        raise ValueError("interval end precedes start")
+    return int(end - start)
+
+
+def nearest_rank(values: list[int], numerator: int, denominator: int) -> int:
+    rank = (numerator * len(values) + denominator - 1) // denominator
+    return sorted(values)[rank - 1]
+
+
+def duration_summary(registry: JsonObject, values: list[int]) -> JsonObject:
+    if not values:
+        return dict.fromkeys(("median_us", "p95_us", "p99_us", "max_us"))
+    stats = registry["statistics"]
+    return {
+        "median_us": median(values),
+        "p95_us": nearest_rank(values, stats["p95"]["numerator"], stats["p95"]["denominator"]),
+        "p99_us": nearest_rank(values, stats["p99"]["numerator"], stats["p99"]["denominator"]),
+        "max_us": max(values),
+    }
+
+
+def applies(interval: JsonObject, record: JsonObject) -> bool:
+    cohorts = interval["cohorts"]
+    return (
+        (cohorts == "all" or record["cohort"] in cohorts)
+        and ("origins" not in interval or record["origin"] in interval["origins"])
+        and all(
+            record["environment"][key] == value
+            for key, value in interval.get("environment", {}).items()
+        )
+    )
+
+
+def derive_row(registry: JsonObject, name: str, records: list[JsonObject]) -> JsonObject:
+    """Score the supplied block with all attempts counted, even when a duration is unavailable."""
+    interval = registry["intervals"][name]
+    clock = interval_clock(registry, interval)
+    counts = dict.fromkeys(registry["outcomes"], 0)
+    values = []
+    for record in records:
+        validate_record(registry, record)
+        if not applies(interval, record):
+            raise ValueError("inapplicable interval")
+        counts[record["outcome"]] += 1
+        elapsed = duration(record, interval, clock)
+        if elapsed is not None:
+            values.append(elapsed)
+    return {
+        "interval": name,
+        "attempted": len(records),
+        "valid": len(values),
+        "missing": len(records) - len(values),
+        "failures": sum(counts[outcome] for outcome in registry["failure_outcomes"]),
+        "outcomes": counts,
+        **duration_summary(registry, values),
+    }

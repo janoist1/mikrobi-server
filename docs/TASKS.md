@@ -48,6 +48,8 @@ Release evidence is tracked in the [scorecard](SCORECARD.md). The [joint schedul
 
 **Own** `contracts/metrics/`, `docs/SCORECARD.md`
 
+**Status** Implemented in W0, see [evidence](evidence/PR-001.md).
+
 Coordinate firmware scorecard changes with the firmware reviewer.
 
 Define origin, cohort, sample clock, stage names, environment manifest, missing-value rules and privacy allowlist from MIGRATION.

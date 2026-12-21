@@ -1,0 +1,79 @@
+{
+  "record": {
+    "revision": "metrics-v1.0",
+    "run": 1,
+    "attempt": 3,
+    "ordinal": 3,
+    "origin": "button",
+    "cohort": "abort",
+    "outcome": "cancelled",
+    "phase": "abort",
+    "environment": {
+      "block": 1,
+      "fixture_id": 1,
+      "corpus_revision": "corpus-v1.0-proposed",
+      "firmware_revision": 1,
+      "server_revision": 1,
+      "model_manifest_revision": 1,
+      "build_profile": "sim",
+      "board": "host_sim",
+      "server_host": "host",
+      "slot_role": "sim",
+      "provider_class": "double",
+      "power_mode": "host",
+      "signal_band": "sim",
+      "link_cohort": "sim",
+      "route_class": "loopback",
+      "display": "sim",
+      "load": "isolated",
+      "source_distance": "sim",
+      "input_level": "sim",
+      "output_level": "sim",
+      "endpoint_mode": "inapplicable",
+      "turn_length": "inapplicable",
+      "capture_state": "inapplicable"
+    },
+    "markers": {
+      "device": {
+        "device_abort_received": 710001,
+        "device_abort_output_dropped": 710901,
+        "device_abort_turn_fenced": 710201,
+        "device_abort_last_old_pcm": 731001,
+        "device_abort_local_work_stopped": 740001
+      },
+      "server": {
+        "server_abort_received": 1600001,
+        "server_abort_turn_fenced": 1600101,
+        "server_abort_output_dropped": 1602001,
+        "server_abort_local_work_stopped": 1670001,
+        "server_cancel_dispatch_complete": 1730001,
+        "server_workers_reclaimed": 2100001,
+        "server_tts_cancel_dispatched": 1730001,
+        "server_tts_cancel_acknowledged": null
+      },
+      "recorder": {
+        "recorder_abort_received": 3000001,
+        "recorder_abort_output_silent": 3090001
+      }
+    }
+  },
+  "expected_row": {
+    "interval": "abort_to_audible_silence",
+    "attempted": 1,
+    "valid": 1,
+    "missing": 0,
+    "failures": 0,
+    "outcomes": {
+      "ok": 0,
+      "empty": 0,
+      "failed": 0,
+      "busy": 0,
+      "expired": 0,
+      "cancelled": 1
+    },
+    "median_us": 90000,
+    "p95_us": 90000,
+    "p99_us": 90000,
+    "max_us": 90000
+  }
+}

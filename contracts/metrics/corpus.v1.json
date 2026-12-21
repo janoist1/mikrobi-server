@@ -1,0 +1,291 @@
+{
+  "revision": "corpus-v1.0-proposed",
+  "language": "hu-HU",
+  "synthetic_only": true,
+  "approval": "pending-owner",
+  "instructions": "Each prompt array contains ordered speech segments. Insert each specified hesitation between adjacent segments; an empty segment denotes silence. Wake phrases are synthetic fixture aliases for doubles. Physical phrase mapping and the fixed one-hour negative playback set require owner approval.",
+  "privacy": "Private robot-mic recordings are excluded from the repo and CI. An owner-run in-place comparison may export approved aggregate numbers only.",
+  "fixtures": [
+    {
+      "id": 1,
+      "cohort": "short_command",
+      "prompt": [
+        "Kapcsold fel a lámpát."
+      ],
+      "pauses_ms": [],
+      "expected_behavior": "Request the synthetic light-on action."
+    },
+    {
+      "id": 2,
+      "cohort": "short_command",
+      "prompt": [
+        "Oltsd le a lámpát."
+      ],
+      "pauses_ms": [],
+      "expected_behavior": "Request the synthetic light-off action."
+    },
+    {
+      "id": 3,
+      "cohort": "short_command",
+      "prompt": [
+        "Hány óra van?"
+      ],
+      "pauses_ms": [],
+      "expected_behavior": "Return a short synthetic time reply."
+    },
+    {
+      "id": 4,
+      "cohort": "short_command",
+      "prompt": [
+        "Mondd még egyszer."
+      ],
+      "pauses_ms": [],
+      "expected_behavior": "Repeat the prior synthetic reply in a follow-up."
+    },
+    {
+      "id": 5,
+      "cohort": "short_command",
+      "prompt": [
+        "Beszélj halkabban."
+      ],
+      "pauses_ms": [],
+      "expected_behavior": "Request a lower synthetic volume."
+    },
+    {
+      "id": 6,
+      "cohort": "short_command",
+      "prompt": [
+        "Állj meg."
+      ],
+      "pauses_ms": [],
+      "expected_behavior": "Stop the synthetic story at the heard boundary."
+    },
+    {
+      "id": 7,
+      "cohort": "short_command",
+      "prompt": [
+        "Folytasd a mesét."
+      ],
+      "pauses_ms": [],
+      "expected_behavior": "Resume the synthetic story from its checkpoint."
+    },
+    {
+      "id": 8,
+      "cohort": "short_command",
+      "prompt": [
+        "Most pihenj."
+      ],
+      "pauses_ms": [],
+      "expected_behavior": "Enter the synthetic sleep journey."
+    },
+    {
+      "id": 9,
+      "cohort": "hesitation",
+      "prompt": [
+        "Kapcsold fel",
+        "a csillaglámpát."
+      ],
+      "pauses_ms": [
+        400
+      ],
+      "expected_behavior": "Keep both segments in one turn and request light on."
+    },
+    {
+      "id": 10,
+      "cohort": "hesitation",
+      "prompt": [
+        "Mondd meg",
+        "mennyi az idő."
+      ],
+      "pauses_ms": [
+        500
+      ],
+      "expected_behavior": "Keep both segments in one turn and answer the time request."
+    },
+    {
+      "id": 11,
+      "cohort": "hesitation",
+      "prompt": [
+        "Keresd meg",
+        "Bodza Annát."
+      ],
+      "pauses_ms": [
+        600
+      ],
+      "expected_behavior": "Keep the name and request in one turn."
+    },
+    {
+      "id": 12,
+      "cohort": "hesitation",
+      "prompt": [
+        "A zöld lámpát",
+        "kapcsold ki."
+      ],
+      "pauses_ms": [
+        700
+      ],
+      "expected_behavior": "Wait for the action verb and request light off once."
+    },
+    {
+      "id": 13,
+      "cohort": "hesitation",
+      "prompt": [
+        "Azt a mesét kérem",
+        "amelyik a holdról szól."
+      ],
+      "pauses_ms": [
+        800
+      ],
+      "expected_behavior": "Wait through the pause and select the fictional story."
+    },
+    {
+      "id": 14,
+      "cohort": "hesitation",
+      "prompt": [
+        "A kék lámpát",
+        "kérlek",
+        "kapcsold be."
+      ],
+      "pauses_ms": [
+        900,
+        450
+      ],
+      "expected_behavior": "Keep all three segments in one turn and request light on once."
+    },
+    {
+      "id": 15,
+      "cohort": "named_entity",
+      "prompt": [
+        "Keresd meg Bodza Annát."
+      ],
+      "pauses_ms": [],
+      "expected_behavior": "Preserve the fictional name Bodza Anna."
+    },
+    {
+      "id": 16,
+      "cohort": "named_entity",
+      "prompt": [
+        "Hol van Holdvirág tér?"
+      ],
+      "pauses_ms": [],
+      "expected_behavior": "Preserve the fictional place name Holdvirág tér."
+    },
+    {
+      "id": 17,
+      "cohort": "named_entity",
+      "prompt": [
+        "Mesélj Csillag Bendegúzról."
+      ],
+      "pauses_ms": [],
+      "expected_behavior": "Preserve the fictional character name Csillag Bendegúz."
+    },
+    {
+      "id": 18,
+      "cohort": "named_entity",
+      "prompt": [
+        "Mikor indul a Felhőjárat?"
+      ],
+      "pauses_ms": [],
+      "expected_behavior": "Preserve the fictional route name Felhőjárat."
+    },
+    {
+      "id": 19,
+      "cohort": "on_off_confusion",
+      "prompt": [
+        "Kapcsold be a kék lámpát."
+      ],
+      "pauses_ms": [],
+      "expected_behavior": "Request only the synthetic light-on action."
+    },
+    {
+      "id": 20,
+      "cohort": "on_off_confusion",
+      "prompt": [
+        "Kapcsold ki a kék lámpát."
+      ],
+      "pauses_ms": [],
+      "expected_behavior": "Request only the synthetic light-off action."
+    },
+    {
+      "id": 21,
+      "cohort": "on_off_confusion",
+      "prompt": [
+        "Ne kapcsold be a kék lámpát."
+      ],
+      "pauses_ms": [],
+      "expected_behavior": "Do not issue the light-on action."
+    },
+    {
+      "id": 22,
+      "cohort": "on_off_confusion",
+      "prompt": [
+        "Kapcsold be, vagy inkább ki?"
+      ],
+      "pauses_ms": [],
+      "expected_behavior": "Ask for clarification before issuing an action."
+    },
+    {
+      "id": 23,
+      "cohort": "wake_phrase",
+      "prompt": [
+        "Szia, Kókuszrobot!"
+      ],
+      "pauses_ms": [],
+      "expected_behavior": "Open exactly one turn for synthetic wake alias one."
+    },
+    {
+      "id": 24,
+      "cohort": "wake_phrase",
+      "prompt": [
+        "Hé, Holdjáró!"
+      ],
+      "pauses_ms": [],
+      "expected_behavior": "Open exactly one turn for synthetic wake alias two."
+    },
+    {
+      "id": 25,
+      "cohort": "negative",
+      "prompt": [
+        "Szia, kókuszgolyó!"
+      ],
+      "pauses_ms": [],
+      "expected_behavior": "Near miss for synthetic alias one; do not wake."
+    },
+    {
+      "id": 26,
+      "cohort": "negative",
+      "prompt": [
+        "Hé, holdfény!"
+      ],
+      "pauses_ms": [],
+      "expected_behavior": "Near miss for synthetic alias two; do not wake."
+    },
+    {
+      "id": 27,
+      "cohort": "negative",
+      "prompt": [
+        "A következő műsor hamarosan kezdődik."
+      ],
+      "pauses_ms": [],
+      "expected_behavior": "Synthetic background speech; do not wake."
+    },
+    {
+      "id": 28,
+      "cohort": "negative",
+      "prompt": [
+        "Ez volt a mai mese."
+      ],
+      "pauses_ms": [],
+      "expected_behavior": "Synthetic robot-output line; do not wake or issue another action."
+    },
+    {
+      "id": 29,
+      "cohort": "negative",
+      "prompt": [
+        ""
+      ],
+      "pauses_ms": [],
+      "expected_behavior": "Silence in an open listening window yields an empty attempt with no action."
+    }
+  ]
+}

@@ -1,0 +1,69 @@
+{
+  "record": {
+    "revision": "metrics-v1.0",
+    "run": 1,
+    "attempt": 2,
+    "ordinal": 2,
+    "origin": "resume",
+    "cohort": "automatic_resume",
+    "outcome": "ok",
+    "phase": "capture",
+    "environment": {
+      "block": 1,
+      "fixture_id": 1,
+      "corpus_revision": "corpus-v1.0-proposed",
+      "firmware_revision": 1,
+      "server_revision": 1,
+      "model_manifest_revision": 1,
+      "build_profile": "sim",
+      "board": "host_sim",
+      "server_host": "host",
+      "slot_role": "sim",
+      "provider_class": "double",
+      "power_mode": "host",
+      "signal_band": "sim",
+      "link_cohort": "sim",
+      "route_class": "loopback",
+      "display": "sim",
+      "load": "isolated",
+      "source_distance": "sim",
+      "input_level": "sim",
+      "output_level": "sim",
+      "endpoint_mode": "automatic",
+      "turn_length": "short",
+      "capture_state": "clean_eligible"
+    },
+    "markers": {
+      "device": {
+        "device_resume_requested": 500001,
+        "device_listen_started": 505001,
+        "device_first_uplink_write": 593001
+      },
+      "recorder": {
+        "recorder_speaker_tail": 2000001,
+        "recorder_first_usable_resumed_speech": 2080001
+      }
+    },
+    "session": 1,
+    "turn": 2
+  },
+  "expected_row": {
+    "interval": "speaker_tail_to_clean_resume",
+    "attempted": 1,
+    "valid": 1,
+    "missing": 0,
+    "failures": 0,
+    "outcomes": {
+      "ok": 1,
+      "empty": 0,
+      "failed": 0,
+      "busy": 0,
+      "expired": 0,
+      "cancelled": 0
+    },
+    "median_us": 80000,
+    "p95_us": 80000,
+    "p99_us": 80000,
+    "max_us": 80000
+  }
+}
