@@ -10,6 +10,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from statistics import median
 
+from mikrobi.media.endpoint.hungarian import Kind
 from tools.bench.reply.config import Candidate
 from tools.bench.reply.turn import Observed
 from tools.compare.join import CORPUS, REGISTRY, join
@@ -153,6 +154,8 @@ def _quality(observed: Sequence[Observed], planned: int) -> JsonObject:
         "hesitation_attempts": len(slow),
         "hesitation_split": sum(seen.upload.split for seen in slow),
         "wrong": sum(not seen.correct for seen in observed),
+        # Only these can react to quick_ms.
+        "quick_commands": sum(seen.upload.endpoint.kind is Kind.QUICK for seen in observed),
         "endpoint_waited_for_partial": sum(seen.upload.by_partial for seen in observed),
         "first_segment_characters_median": median(first) if first else None,
     }

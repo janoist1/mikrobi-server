@@ -9,6 +9,7 @@ from random import Random
 
 from mikrobi.media.endpoint.decide import DEFAULT_POLICY, Policy
 from mikrobi.media.endpoint.hungarian import words
+from mikrobi.providers.tts.text import MAX_CHARS
 from tools.compare.join import CORPUS
 from tools.metrics.contract import JsonObject, unique_fields
 
@@ -81,7 +82,8 @@ class Candidate:
     def __post_init__(self) -> None:
         if self.delays.keys() != {*STAGES, *MODEL_STAGES}:
             raise ValueError("a candidate needs every delay")
-        if not 1 <= self.first_min <= self.first_force <= 500 or type(self.pooled) is not bool:
+        # The limits of SV-015's Segmenter, which refuses equal ones.
+        if not 1 <= self.first_min < self.first_force <= MAX_CHARS or type(self.pooled) is not bool:
             raise ValueError("invalid candidate")
 
     def fast(self, text: str) -> bool:

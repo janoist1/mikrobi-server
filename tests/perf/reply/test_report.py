@@ -197,6 +197,7 @@ def test_labels_must_agree_with_the_corpus(tmp_path: Path, old: str, new: str) -
         ('"pooled": false', '"pooled": 0'),
         ('"fast_phrases": ["állj meg", "most pihenj"]', '"fast_phrases": "állj meg"'),
         ('"fast_phrases": ["állj meg", "most pihenj"]', '"fast_phrases": ["állj meg", 1]'),
+        ('"first_min": 14', '"first_min": 48'),
         ('"first_min": 14', '"first_min": 49'),
         ('"model": "reference-sonnet"', '"model": "unknown"'),
         ('"reference": {', '"first": {'),

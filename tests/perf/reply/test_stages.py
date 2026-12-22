@@ -5,11 +5,12 @@ from dataclasses import replace
 import pytest
 
 from mikrobi.media.endpoint.decide import Policy
+from mikrobi.media.endpoint.hungarian import Kind
 from tests.harness.clock import Clock
-from tests.perf.reply.bench import EXACT, candidate, medians, run
-from tools.bench.reply.config import Answer
+from tests.perf.reply.bench import EXACT, candidate, medians, requests, run, summary
+from tools.bench.reply.config import Answer, load_requests
 from tools.bench.reply.parts import ScriptedPool, SplitText
-from tools.bench.reply.speech import listen
+from tools.bench.reply.speech import Upload, listen
 
 # Fixture 18 answers in two sentences, the first of five words. Fixture 39 answers in one word.
 TWO_SENTENCES, ONE_WORD = 18, 39
@@ -70,19 +71,50 @@ def test_split_done_delays_a_reply_without_a_next_word() -> None:
     assert stages["model_text_to_segment"] == stages["last_text_to_stream_end"] == EXACT["done"]
 
 
+def _upload(partial: int, quick: int, *parts: str) -> Upload:
+    """Fixture 6 with other words. The frozen corpus has no command that SV-013 lists as quick."""
+    request = replace(requests(6).requests[0], parts=parts, pauses_ms=(1500,) * (len(parts) - 1))
+    return listen(request, Policy(quick_ms=quick), 0, partial)
+
+
 @pytest.mark.parametrize(("partial", "reached"), [(0, 450), (300_000, 450), (640_000, 640)])
 def test_the_partial_edge_bounds_the_quick_hold(partial: int, reached: int) -> None:
     """SV-013 open item: behind a slow partial a shorter hold for commands gains nothing."""
     waits = {}
     for quick in (350, 450):
-        chosen = replace(candidate(partial=partial), policy=Policy(quick_ms=quick))
-        (seen,) = run(chosen, 6)
-        waits[quick] = seen.upload.decided_us - seen.upload.vad_end_us
-        assert seen.partial_us == partial
-        assert seen.upload.by_partial == (partial == 640_000)
+        upload = _upload(partial, quick, "Csend!")
+        waits[quick] = upload.decided_us - upload.vad_end_us
+        assert upload.endpoint.kind is Kind.QUICK
+        assert upload.partial_us - upload.vad_end_us == partial
+        assert upload.by_partial == (partial == 640_000)
     # One VAD window and one packet of rounding.
     assert reached * 1000 - 20_000 <= waits[450] <= reached * 1000 + 52_000
     assert (waits[350] < waits[450]) == (partial < 450_000)
+
+
+def test_quick_ms_does_not_move_a_corpus_request() -> None:
+    """If this fails, the sweep has an effect again and the evidence needs new numbers."""
+    fixtures = [r.fixture for r in load_requests().requests]
+    decided = []
+    for quick in (350, 750):
+        chosen = replace(candidate(), policy=Policy(quick_ms=quick))
+        seen = run(chosen, *fixtures)
+        assert summary(chosen, seen)["quality"]["quick_commands"] == 0
+        decided.append([s.upload.decided_us for s in seen])
+    assert decided[0] == decided[1]
+
+
+def test_quick_commands_are_counted() -> None:
+    (seen,) = run(candidate(), 6)
+    quick = replace(seen, upload=_upload(640_000, 450, "Csend!"))
+    quality = summary(candidate(), [seen, quick])["quality"]
+    assert quality["quick_commands"] == quality["endpoint_waited_for_partial"] == 1
+
+
+def test_single_letters_are_short_words() -> None:
+    """The words before a split end where SV-013's speech helper ends them."""
+    upload = _upload(0, 450, "A a a a a a lámpát", "kérem.")
+    assert upload.split and upload.text == "A a a a a a lámpát"
 
 
 def test_partial_behind_the_final_result_is_missing() -> None:

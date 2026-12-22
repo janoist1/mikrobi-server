@@ -20,8 +20,8 @@ The first candidate is `reference` and the baseline. Change one switch per candi
 | Switch | Owner |
 |---|---|
 | `model` | `Config.model` of the gateway. Offline the name also selects the injected delays. |
-| `quick_ms`, 350–750 | `Policy` of SV-013. Other holds protect hesitations and are refused. |
-| `first_min`, `first_force` | Length of the first segment. They act on the stand-in until SV-015 accepts thresholds. |
+| `quick_ms`, 350–750 | `Policy` of SV-013. It moves only the commands listed there. The corpus has none, so `quick_commands` is 0 and `quick-350` and `quick-750` equal the reference. Leave them out of a live run with `--only`. Other holds protect hesitations and are refused. |
+| `first_min`, `first_force` | Length of the first segment. They act on a stand-in, within the limits of SV-015's `Segmenter`: `first_min` is below `first_force`. |
 | `pooled` | Without pooling each synthesis request pays `connect`. |
 | `fast_phrases` | Requests answered without a model. |
 

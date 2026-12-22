@@ -9,7 +9,7 @@ edge was an assumption in SV-013. Here it is an input and a reported stage.
 from dataclasses import dataclass
 
 from mikrobi.media.endpoint.decide import Endpoint, Endpointer, Policy
-from tests.sv_013.speech import MS, WINDOW, Case, recognized, spoken_ranges
+from tests.sv_013.speech import MS, WINDOW, Case, recognized, spoken_ranges, word_ends
 from tools.bench.reply.config import Request
 
 PACKET = 320
@@ -62,8 +62,8 @@ def listen(request: Request, policy: Policy, phase: int, partial_us: int) -> Upl
         spoken = [
             word
             for part, (start, _) in zip(case.parts, ranges, strict=True)
-            for i, word in enumerate(part.split(), 1)
-            if start + 300 * MS * i <= endpoint.sample
+            for word, end in zip(part.split(), word_ends(part, start), strict=True)
+            if end <= endpoint.sample
         ]
         split = endpoint.sample < speech_end
         vad_end = arrival(window_end(speech_end))
