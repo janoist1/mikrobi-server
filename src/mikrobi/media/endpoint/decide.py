@@ -1,0 +1,183 @@
+"""One end-of-turn decision per upload, in media time only."""
+
+from dataclasses import dataclass
+from enum import StrEnum
+
+from mikrobi.media.endpoint.hungarian import DEFAULT_NAMES, QUICK_PHRASES, Kind, classify, words
+
+SAMPLES_PER_MS = 16
+
+
+class Reason(StrEnum):
+    SILENCE = "silence"
+    STOP = "stop"
+    LIMIT = "limit"
+    GAP = "gap"
+
+
+@dataclass(frozen=True, slots=True)
+class Policy:
+    """Holds in milliseconds of silence after the last speech.
+
+    Every hold except quick_ms outlasts a 900 ms hesitation, also when the VAD
+    misses almost 30 ms of speech at both of its edges. settle_ms exceeds the
+    700 ms of queued audio that can arrive in one burst, before the recognizer
+    had time to answer. Sweep quick_ms and quick_phrases for short commands.
+    """
+
+    quick_ms: int = 450
+    complete_ms: int = 960
+    incomplete_ms: int = 1800
+    vocative_ms: int = 2000
+    empty_ms: int = 1200
+    adaptive_max_ms: int = 1300
+    adaptive_margin_ms: int = 150
+    tolerance_ms: int = 150
+    settle_ms: int = 720
+    stale_ms: int = 2500
+    capture_ms: int = 30_000
+    names: frozenset[str] = DEFAULT_NAMES
+    quick_phrases: frozenset[str] = QUICK_PHRASES
+
+    def __post_init__(self) -> None:
+        holds = [self.hold_ms(kind) for kind in Kind]
+        margins = (self.adaptive_margin_ms, self.tolerance_ms, self.settle_ms)
+        if (
+            any(type(ms) is not int or ms <= 0 for ms in (*holds, *margins))
+            or not self.quick_ms <= self.complete_ms <= self.incomplete_ms
+            or not self.complete_ms <= self.adaptive_max_ms
+            or not max(*holds, self.adaptive_max_ms) <= self.stale_ms < self.capture_ms
+        ):
+            raise ValueError("invalid endpoint policy")
+
+    def hold_ms(self, kind: Kind) -> int:
+        return {
+            Kind.QUICK: self.quick_ms,
+            Kind.COMPLETE: self.complete_ms,
+            Kind.INCOMPLETE: self.incomplete_ms,
+            Kind.VOCATIVE: self.vocative_ms,
+            Kind.EMPTY: self.empty_ms,
+        }[kind]
+
+
+DEFAULT_POLICY = Policy()
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Heard:
+    """Recognized text of the open segment, covering the upload up to sample end."""
+
+    text: str
+    end: int
+    final: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Endpoint:
+    """sample is where the decision fell, speech_end the last speech or None."""
+
+    reason: Reason
+    kind: Kind
+    sample: int
+    speech_end: int | None
+
+
+class Endpointer:
+    """Pre: one upload in order, results of this upload only.
+
+    Post: at most one Endpoint, returned by the input that caused it.
+    Inv: only received VAD windows add silence. Missing media, late results
+    and elapsed wall time add none. New words can move the end of speech
+    later, never earlier. Text that does not yet cover the speech never earns
+    the quick hold and waits until the recognizer settled or stale_ms passed.
+    """
+
+    def __init__(self, policy: Policy = DEFAULT_POLICY, *, manual: bool = False) -> None:
+        self._policy = policy
+        self._manual = manual
+        self._position = 0
+        self._speech_end: int | None = None
+        self._longest_pause = 0
+        self._closed_text = ""
+        self._open_text = ""
+        self._kind = Kind.EMPTY
+        self._covered = 0
+        self._changed_at = 0
+        self._decided = False
+
+    def vad(self, start: int, end: int, voiced: bool) -> Endpoint | None:
+        if self._decided:
+            return None
+        if end <= start or start < self._position:
+            raise ValueError("VAD window out of order")
+        if start > self._position:
+            return self.gap()
+        self._position = end
+        if voiced:
+            if self._speech_end is not None:
+                self._longest_pause = max(self._longest_pause, start - self._speech_end)
+            self._speech_end = end
+        return self._evaluate()
+
+    def heard(self, result: Heard) -> Endpoint | None:
+        if self._decided:
+            return None
+        if result.end < 0:
+            raise ValueError("invalid recognition position")
+        # The recognizer gets samples before the VAD completes their window.
+        end = min(result.end, self._position)
+        self._covered = max(self._covered, end)
+        spoken = words(result.text)
+        if spoken != words(self._open_text):
+            self._changed_at = self._position
+            if spoken:
+                self._speech_end = max(self._speech_end or 0, end)
+        self._open_text = result.text
+        self._kind = classify(self._text, self._policy.names, self._policy.quick_phrases)
+        if result.final:
+            self._closed_text, self._open_text = self._text, ""
+        return self._evaluate()
+
+    def stop(self) -> Endpoint | None:
+        return self._decide(Reason.STOP)
+
+    def gap(self) -> Endpoint | None:
+        return self._decide(Reason.GAP)
+
+    @property
+    def _text(self) -> str:
+        return f"{self._closed_text} {self._open_text}".strip()
+
+    def _evaluate(self) -> Endpoint | None:
+        policy = self._policy
+        if self._position >= policy.capture_ms * SAMPLES_PER_MS:
+            return self._decide(Reason.LIMIT)
+        if self._manual or self._speech_end is None:
+            return None
+        silence = self._position - self._speech_end
+        covered = self._covered >= self._speech_end - policy.tolerance_ms * SAMPLES_PER_MS
+        if silence < self._hold(covered):
+            return None
+        settled = min(silence, self._position - self._changed_at)
+        if (
+            covered
+            or settled >= policy.settle_ms * SAMPLES_PER_MS
+            or silence >= policy.stale_ms * SAMPLES_PER_MS
+        ):
+            return self._decide(Reason.SILENCE)
+        return None
+
+    def _hold(self, covered: bool) -> int:
+        kind = Kind.COMPLETE if self._kind is Kind.QUICK and not covered else self._kind
+        hold = self._policy.hold_ms(kind) * SAMPLES_PER_MS
+        if kind is not Kind.COMPLETE:
+            return hold
+        # A speaker who already paused longer in this turn gets more time.
+        seen = self._longest_pause + self._policy.adaptive_margin_ms * SAMPLES_PER_MS
+        return max(hold, min(seen, self._policy.adaptive_max_ms * SAMPLES_PER_MS))
+
+    def _decide(self, reason: Reason) -> Endpoint | None:
+        if self._decided:
+            return None
+        self._decided = True
+        return Endpoint(reason, self._kind, self._position, self._speech_end)

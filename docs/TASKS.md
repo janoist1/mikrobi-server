@@ -323,6 +323,8 @@ Start one recognizer per turn with bounded PCM, callbacks, partial freshness, pe
 
 **Own** `src/mikrobi/media/endpoint/`
 
+**Status** Implemented in W1, see [evidence](evidence/SV-013.md).
+
 Port quick, complete, incomplete, manual and empty outcomes. Tune only with paired hesitation and command fixtures.
 
 - **Accept** No extra splits on 400–900 ms pauses, named entities or unfinished clauses. Missing packets never count as silence. Report endpoint median and p95.
