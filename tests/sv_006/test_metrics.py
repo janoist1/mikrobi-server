@@ -6,8 +6,8 @@ from mikrobi.metrics.trace import Trace
 from mikrobi.sessions.core.ports import Fence
 from tests.harness.clock import Clock, settle
 from tests.sv_006.test_session import PACKET, Peer, make, waiting
-from tools.compare.join import REGISTRY, ROOT, join
-from tools.metrics.contract import load_object, validate_record
+from tools.compare.join import CORPUS, REGISTRY, ROOT, join
+from tools.metrics.contract import derive_row, load_object, validate_record
 
 
 @pytest.mark.asyncio
@@ -151,3 +151,18 @@ def test_invalid_projection_and_dispatch() -> None:
     trace.mark("server_abort_received")
     with pytest.raises(ValueError):
         trace.dispatch("unknown", True)
+
+
+@pytest.mark.asyncio
+async def test_unfinished_endpoint_counts_as_missing() -> None:
+    clock, peer = Clock(), Peer()
+    session = make(peer, clock)
+    async with session.open():
+        first = session.start(1, waiting, "stop")
+        assert session.peer_cancel(first, "ack")
+        await settle()
+        record = load_object(ROOT / "examples/abort.json")["record"] | session.trace.snapshot()
+        row = derive_row(REGISTRY, "last_voice_to_endpoint", [record], corpus=CORPUS)
+        assert (row["attempted"], row["valid"], row["missing"]) == (1, 0, 1)
+        assert row["outcomes"]["cancelled"] == 1
+        assert Trace(clock, ()).markers == {}

@@ -8,6 +8,8 @@ import pytest
 
 from mikrobi.identity.admission import Admission
 from mikrobi.identity.principals import DemoPrincipal, Scope, SimPrincipal
+from mikrobi.metrics.trace import Trace
+from mikrobi.sessions.core.mailbox import Mailbox
 from mikrobi.sessions.core.ports import Fence, Frame, Priority
 from mikrobi.sessions.core.session import Session
 from tests.harness.clock import Clock, settle
@@ -188,6 +190,7 @@ async def test_ack_timeout_from_commit() -> None:
         assert peer.sent == ["stop"] and not peer.closed
         await clock.advance(1)
         assert peer.closed == [1011] and not session.acknowledge(f)
+        assert session.trace.counters["timeouts"] == 1
 
 
 async def test_fault_fences_before_reuse() -> None:
@@ -446,7 +449,9 @@ async def test_dispatch_fault_and_callback_failure() -> None:
         assert marks["server_cancel_dispatch_complete"] is None
         clock.now = 1_000_000
         assert not session.acknowledge(f)
+        await settle()
         assert peer.closed == [1011]
+        assert session.trace.counters.get("timeouts") == 1
 
 
 async def test_replaced_before_work_or_callback() -> None:
@@ -510,3 +515,52 @@ async def test_socket_failure_is_terminal() -> None:
         session.start(1, done, "cancel")
         await settle()
         assert peer.closed == [1011] and not peer.sent
+
+
+@pytest.mark.parametrize("handoff", ["stream", "health"])
+async def test_overflow_stays_with_turn(handoff: str) -> None:
+    clock, peer = Clock(), Peer()
+    session = make(peer, clock)
+    rejected: list[bool] = []
+
+    def overflow() -> None:
+        for _ in range(5):
+            rejected.append(not session.post(first, lambda: None))
+
+    def overflow_then_cancel() -> None:
+        worker = Thread(target=overflow)
+        worker.start()
+        worker.join()
+        session.peer_cancel(first, "ack")
+
+    async with session.open():
+        first = session.start(1, waiting, "stop")
+        for _ in range(28):
+            assert session.post(first, lambda: pytest.fail("purged callback"))
+        original = session.trace
+        if handoff == "stream":
+            session.stream(first, 2)
+            overflow_then_cancel()
+        else:
+            assert session.post(first, overflow_then_cancel, Priority.HEALTH)
+        await settle()
+        assert peer.sent == ["ack"] and rejected == [True] * 5
+        second = session.start(2, waiting, "stop")
+        assert session.post(second, lambda: None)
+        await settle()
+        assert (original.counters.get("drops", 0), session.trace.counters.get("drops", 0)) == (5, 0)
+
+
+async def test_rebind_accounts_before_trace_switch() -> None:
+    clock = Clock()
+    old, new = Trace(clock), Trace(clock)
+    mailbox = Mailbox(clock, lambda _, effect: effect())
+    first = Fence(object(), 1)
+    mailbox.bind(old, first)
+    for _ in range(28):
+        assert mailbox.offer(first, lambda: pytest.fail("retired"), Priority.NORMAL)
+    assert not mailbox.offer(first, lambda: None, Priority.NORMAL)
+    mailbox.bind(new, Fence(first.epoch, 2))
+    await settle()
+    assert old.counters["queue_high_water"] == 28 and old.counters["drops"] == 1
+    assert new.counters == {}

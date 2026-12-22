@@ -140,7 +140,7 @@ class Writer:
             return self._sending is item and self._within_budget(commit_by, trace)
 
         def committed() -> None:
-            if self._sending is not item or not self._check():
+            if not allowed():
                 raise ConnectionError
             lane.popleft()
             self._sending = None

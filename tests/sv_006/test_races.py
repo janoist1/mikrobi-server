@@ -370,3 +370,53 @@ async def test_opener_in_commit_step() -> None:
         await settle()
         assert peer.sent == ["end", "end"] and len(opened) == 1
         assert not peer.closed
+
+
+async def test_late_commit_notification_aborts() -> None:
+    class Late(Peer):
+        async def send(
+            self, frame: Frame, allowed: Callable[[], bool], committed: Callable[[], None]
+        ) -> None:
+            assert allowed()
+            clock.now += 100_000
+            committed()
+
+    clock, peer = Clock(), Late()
+    session = make(peer, clock)
+    async with session.open():
+        f = session.start(1, waiting, "stop")
+        assert session.cancel(f, "stop")
+        await settle()
+        assert peer.closed == [1011] and not session.acknowledge(f)
+        assert session.trace.counters["timeouts"] == 1
+
+
+async def test_dispatch_cannot_reopen_before_ack() -> None:
+    clock, peer = Clock(), Peer()
+    session = make(peer, clock)
+    ending = asyncio.Event()
+    dispatched: list[int] = []
+
+    async def work(f: Fence) -> str:
+        ending.set()
+        return "end"
+
+    def dispatch(deadline: int) -> None:
+        assert session.trace.markers["server_abort_local_work_stopped"] == 1
+        dispatched.append(deadline)
+        with pytest.raises(RuntimeError):
+            session.start(2, waiting, "stop")
+
+    async with session.open():
+        f = session.start(1, work, "stop")
+        assert session.on_cancel(f, "asr", dispatch)
+        assert session.on_cancel(f, "tts", dispatched.append)
+        await ending.wait()
+        assert session.peer_cancel(f, "ack")
+        assert session.trace.markers["server_abort_local_work_stopped"] == 1
+        await settle()
+        assert peer.sent == ["ack"] and dispatched == [1_000_000] * 2
+        assert session.trace.markers["server_cancel_dispatch_complete"] == 1
+        session.start(2, done, "stop")
+        await settle()
+        assert peer.sent == ["ack", "end"]

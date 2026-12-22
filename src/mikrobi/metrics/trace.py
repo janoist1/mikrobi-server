@@ -103,6 +103,8 @@ class Trace:
             if type(name) is not str or name not in MARKERS:
                 raise ValueError("invalid marker")
             self._marks.setdefault(name, None)
+            if name == "server_endpoint_decided":
+                self._marks.setdefault("server_last_voiced_sample", None)
 
     def _stamp(self) -> int:
         now = self._clock.now
@@ -129,7 +131,6 @@ class Trace:
                 self._project(sample, stamp)
 
     def _project(self, voiced: int | None, endpoint: int) -> None:
-        self._marks["server_last_voiced_sample"] = None
         pcm = self._marks.get("server_first_usable_pcm")
         if pcm is None or self._anchor is None or voiced is None or voiced < self._anchor:
             return

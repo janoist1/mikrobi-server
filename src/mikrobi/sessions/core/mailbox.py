@@ -14,7 +14,8 @@ type Entry = tuple[Fence, Effect, int]
 class Mailbox:
     """Pre: bind on owner loop, offer from any thread, effects only on owner.
 
-    Post: invalidating a token also purges its entries. A wake holds no payload.
+    Post: bind accounts for pending observations on the prior trace before
+    changing tokens and purging stale entries. A wake holds no payload.
     Inv: <=32 entries, <=28 ordinary, FIFO within lanes, one outstanding wake.
     No callbacks or admission lookups while holding the thread lock.
     """
@@ -38,13 +39,14 @@ class Mailbox:
 
     def bind(self, trace: Trace, *tokens: Fence) -> None:
         with self._lock:
+            if self._tokens:
+                self._sample(0)
             self._tokens = tokens
             old = (self._controls, self._ordinary)
             self._controls, self._ordinary = (
                 deque(item for item in lane if item[0] in tokens) for lane in old
             )
             self._trace = trace
-            self._sample(0)
 
     def offer(self, fence: Fence, effect: Effect, priority: Priority) -> bool:
         with self._lock:
@@ -66,6 +68,8 @@ class Mailbox:
     def _sample(self, age: int) -> None:
         if self._peak or age:
             self._trace.queue(self._peak, age)
+        # A rebind or control pop can reset the peak while the data lane stays full.
+        if self._drops or self._peak:
             self._trace.increment("drops", self._drops)
             self._peak = self._drops = 0
 

@@ -52,6 +52,7 @@ class Session:
         self._cutoff: Task[None] | None = None
         self._ack_timer: Task[None] | None = None
         self._controls: dict[Write, Task[None]] = {}
+        self._dispatching = False
         self._dispatch: dict[str, Callable[[int], None]] = {}
         self._writer = Writer(
             socket, clock, frame_ms, max_payload, self.check, self.close, self._committed
@@ -148,6 +149,7 @@ class Session:
             or self._active
             or self._task is not None
             or self._waiting
+            or self._dispatching
             or self.output_depth
             or type(number) is not int
             or number != expected
@@ -292,21 +294,28 @@ class Session:
         self.trace.mark("server_abort_turn_fenced")
         available = self._writer.purge()
         self.trace.mark("server_abort_output_dropped")
-        if self._task:
+        if self._task is None:
+            self.trace.mark("server_abort_local_work_stopped")
+        elif self._task.done():
+            self._joined(self._task)
+        else:
             self._task.cancel()
             self._cutoff = self._group.create_task(self._interrupt(self._task, start + ABORT_US))
-        else:
-            self.trace.mark("server_abort_local_work_stopped")
         if not available:
             self.close(1011)
-        for provider, dispatch in self._dispatch.items():
-            try:
-                dispatch(start + REMOTE_US)
-            except (Exception, CancelledError):
-                self.trace.dispatch(provider, False)
-            else:
-                self.trace.dispatch(provider, True)
-        self._dispatch.clear()
+        # A synchronous provider callback can re-enter before the ack is queued.
+        pending, self._dispatch = self._dispatch, {}
+        self._dispatching = True
+        try:
+            for provider, dispatch in pending.items():
+                try:
+                    dispatch(start + REMOTE_US)
+                except (Exception, CancelledError):
+                    self.trace.dispatch(provider, False)
+                else:
+                    self.trace.dispatch(provider, True)
+        finally:
+            self._dispatching = False
 
     async def _interrupt(self, task: Task[None], deadline: int) -> None:
         """Interrupt cooperative cleanup that exhausted the original local budget."""
@@ -317,7 +326,7 @@ class Session:
             # Each cancellation can enter another asynchronous finally. A group
             # already joining children won't propagate these further interrupts.
             while not task.done():
-                for child in self._running:
+                for child in tuple(self._running):
                     child.cancel()
                 task.cancel()
                 await self._clock.delay(0)
@@ -381,6 +390,7 @@ class Session:
         if not self.check() or turn is not self._latest or self._ack_timer is None:
             return False
         if self._clock.now >= self._due:
+            self.trace.increment("timeouts")
             self.close(1011)
             return False
         self._ack_timer.cancel()
