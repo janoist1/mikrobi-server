@@ -1,17 +1,18 @@
 """Fixed reservations on the session loop, with exit-driven capacity recovery."""
 
-from asyncio import CancelledError, Event, Task, get_running_loop
+from asyncio import CancelledError, Event, Task, current_task, get_running_loop
 from threading import Lock
 
 from mikrobi.identity.principals import DemoPrincipal
 from mikrobi.metrics.trace import Trace
 from mikrobi.runtime_workers.process import Child, prewarm
 from mikrobi.sessions.core.ports import Clock, Effect, Fence, wait_until
-from mikrobi.sessions.core.session import PASS_US, Session, WorkerTimeout
+from mikrobi.sessions.core.session import PASS_US, Reclamation, Session, WorkerTimeout
 from mikrobi.sessions.core.writer import ABORT_US, WAKE_MARGIN_US
 
-# Waking the expiry alarm and resuming its joiners are both local actions.
-WORK_MARGIN_US = WAKE_MARGIN_US + PASS_US
+# Every wait ends inside its limit even if the alarm wakes late, its dispatch
+# takes one pass and resuming the joiner another. 100 ms limits fire at 60 ms.
+WORK_MARGIN_US = WAKE_MARGIN_US + 2 * PASS_US
 # Three notification passes, worker and lease. At a turn fence three more
 # passes belong to the session join, leaving no grace for another timer.
 KILL_MARGIN_US = WAKE_MARGIN_US + 5 * PASS_US
@@ -43,7 +44,6 @@ class Workers:
         self._idle: list[Child] = []
         self._warming: set[Task[None]] = set()
         self._active: set[Lease] = set()
-        self._recovering: dict[Trace, int] = {}
         self._opened = self._closed = False
 
     async def __aenter__(self) -> "Workers":
@@ -92,18 +92,18 @@ class Workers:
             await child.wait()
         self._idle.clear()
 
-    async def _replace(self, trace: Trace) -> None:
+    async def _replace(self, reclamation: Reclamation) -> None:
         assert self._blocking is not None
         try:
             self._idle.append(await prewarm(self._blocking))
         except Exception:
-            # A lost slot leaves this observation unavailable. At most one
-            # outstanding count per configured slot, even on permanent failure.
-            return
-        self._recovering[trace] -= 1
-        if not self._recovering[trace]:
-            del self._recovering[trace]
-            self._reclaimed(trace)
+            return  # A lost slot is never given back.
+        self._restored(reclamation)
+
+    def _restored(self, reclamation: Reclamation) -> None:
+        # A closing pool admits nothing again, so its slots stay outstanding.
+        if not self._closed:
+            reclamation.give_back()
 
     @property
     def usage(self) -> tuple[int, int]:
@@ -124,6 +124,7 @@ class Workers:
         elif self.usage[0] >= self._short_slots or not any(lease._work is job for job in short):
             return False
         self._active.add(lease)
+        lease._reclamation.borrow()
         return True
 
     def _sample(self, trace: Trace) -> int:
@@ -133,27 +134,16 @@ class Workers:
 
     def _release(self, lease: "Lease") -> None:
         self._active.remove(lease)
-        trace = lease._trace
-        self._sample(trace)
-        if lease._child is not None:
-            if not lease._started:
+        self._sample(lease._trace)
+        if lease._child is None or not lease._started:
+            if lease._child is not None:
                 self._idle.append(lease._child)
-            elif not self._closed:
-                self._recovering[trace] = self._recovering.get(trace, 0) + 1
-                task = get_running_loop().create_task(self._replace(trace))
-                self._warming.add(task)
-                task.add_done_callback(self._warming.discard)
+            self._restored(lease._reclamation)
+        elif not self._closed:
+            task = get_running_loop().create_task(self._replace(lease._reclamation))
+            self._warming.add(task)
+            task.add_done_callback(self._warming.discard)
         lease._released.set()
-        self._reclaimed(trace)
-
-    def _reclaimed(self, trace: Trace) -> None:
-        if (
-            not self._closed
-            and trace not in self._recovering
-            and not any(job._trace is trace for job in self._active)
-            and trace.markers.get("server_abort_received")
-        ):
-            trace.mark("server_workers_reclaimed")
 
 
 class Admission:
@@ -206,6 +196,7 @@ class Lease:
         self._session = session
         self._fence = fence
         self._trace = session.trace
+        self._reclamation = session._reclamation
         self._deadline = deadline
         self._cutoff = deadline - WORK_MARGIN_US
         self._queued = self._clock.now
@@ -219,6 +210,8 @@ class Lease:
         self._result = Event()
         self._stopped = Event()
         self._released = Event()
+        # Waiting tasks and the cancel requests that expiry already answers for.
+        self._joiners: dict[Task[object], int] = {}
         self._limit: int | None = None
         self._alarm: Task[None] | None = None
         self._kill_timer: Task[None] | None = None
@@ -259,7 +252,21 @@ class Lease:
             self._finish()
 
     async def join(self) -> None:
-        await self._result.wait()
+        """Expiry raises WorkerTimeout, although its fence also cancels the joiner.
+
+        That one request is delivered as the timeout. Any other cancellation of
+        the joiner, before or after expiry, stays a CancelledError.
+        """
+        task = current_task()
+        assert task is not None
+        self._joiners[task] = task.cancelling()
+        try:
+            await self._result.wait()
+        except CancelledError:
+            if not self._expired or task.cancelling() != self._joiners[task]:
+                raise
+        finally:
+            del self._joiners[task]
         if self._expired:
             raise WorkerTimeout
 
@@ -374,14 +381,17 @@ class Lease:
         self._trace.increment("timeouts")
         self._expired = True
         self._result.set()
-        if not self._retired:
-            self._session._fail(self._fence)
+        if self._retired:
+            return
+        # The fence cancels in this same step. Charge only its own request.
+        waiting = [task for task, seen in self._joiners.items() if task.cancelling() == seen]
+        self._session._fail(self._fence)
+        for task in waiting:
+            self._joiners[task] = task.cancelling()
 
     def cancel(self, deadline_us: int) -> None:
         if self._stopped.is_set():
             return
-        if self._trace.markers.get("server_abort_received"):
-            self._trace.expect(("server_workers_reclaimed",))
         if self._limit is not None:
             tighter = deadline_us < self._limit
             if tighter:

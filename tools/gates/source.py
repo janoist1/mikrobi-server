@@ -13,8 +13,8 @@ from tools.gates.inventory import PACKAGE, ROOT, inventory, python_files, size_c
 # Mixed modules expose only named members, including to owning adapters.
 COMPONENT_STDLIB = """
     __future__.annotations asyncio.AbstractEventLoop asyncio.CancelledError asyncio.Event
-    asyncio.Lock asyncio.Queue asyncio.Task asyncio.TaskGroup asyncio.get_running_loop asyncio.run
-    asyncio.sleep asyncio.timeout collections.deque collections.abc.AsyncIterator
+    asyncio.Lock asyncio.Queue asyncio.Task asyncio.TaskGroup asyncio.current_task asyncio.get_running_loop
+    asyncio.run asyncio.sleep asyncio.timeout collections.deque collections.abc.AsyncIterator
     collections.abc.Callable collections.abc.Coroutine collections.abc.Iterable
     collections.abc.Mapping contextlib.asynccontextmanager dataclasses.dataclass enum.Enum
     enum.StrEnum faulthandler.dump_traceback_later hashlib.sha256 hmac.compare_digest json.dumps

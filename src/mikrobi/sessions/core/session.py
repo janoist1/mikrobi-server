@@ -36,6 +36,41 @@ class WorkerTimeout(TimeoutError):
     """A lease already dispatched failure against its original fence."""
 
 
+class Reclamation:
+    """What one turn still holds, on the owner loop. Outlives its session slot.
+
+    Post: after an abort that found borrowed slots, the last of the turn's own
+    join and every slot return publishes the marker. Until then it stays null.
+    Inv: only live turns borrow, so nothing is borrowed after the abort. A slot
+    is returned once it can be admitted again, never when its replacement failed.
+    """
+
+    def __init__(self, trace: Trace) -> None:
+        self._trace = trace
+        self._slots = 0
+        self._applicable = self._joined = False
+
+    def borrow(self) -> None:
+        self._slots += 1
+
+    def give_back(self) -> None:
+        self._slots -= 1
+        self._publish()
+
+    def abort(self) -> None:
+        if self._slots:
+            self._applicable = True
+            self._trace.expect(("server_workers_reclaimed",))
+
+    def join(self) -> None:
+        self._joined = True
+        self._publish()
+
+    def _publish(self) -> None:
+        if self._applicable and self._joined and not self._slots:
+            self._trace.mark("server_workers_reclaimed")
+
+
 @dataclass(slots=True, eq=False, repr=False)
 class CancelHook:
     """Release on the owner loop. Only the dispatched registration may
@@ -230,6 +265,7 @@ class Session:
         ):
             raise RuntimeError("turn unavailable")
         self.trace = Trace(self._clock, applicable)
+        self._reclamation = Reclamation(self.trace)
         self.local_deadline_us = None
         self._dispatch = {}
         self._latest = token = Fence(self._epoch, number, _trace=self.trace)
@@ -393,6 +429,7 @@ class Session:
         if self.trace.markers.get("server_abort_received") is not None:
             self.trace.mark("server_abort_local_work_stopped")
             self._check_cleanup_limit()
+        self._reclamation.join()
         self._stopped.set()
 
     def _check_cleanup_limit(self) -> None:
@@ -422,6 +459,7 @@ class Session:
         self.local_deadline_us = start + ABORT_US
         self.trace.expect(ABORT)
         self.trace.mark("server_abort_received")
+        self._reclamation.abort()
         self._retire()
         self.trace.mark("server_abort_turn_fenced")
         available = self._writer.purge()

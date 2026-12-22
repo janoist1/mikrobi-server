@@ -192,6 +192,7 @@ critical_patterns = [
     "asyncio.CancelledError",
     "asyncio.Event",
     "asyncio.Task",
+    "asyncio.current_task",
     "asyncio.get_running_loop",
     "asyncio.timeout",
     "mikrobi.__init__",

@@ -116,7 +116,7 @@ async def test_no_handoff_until_wait(children: list[Stuck]) -> None:
         assert child.actions == ["start", "terminate", "kill"] and observed.is_set()
         assert pool.usage == (0, 1) and len(children) == 1
         assert not second.try_acquire(g, 500_000, blocking)
-        # The caller's 70 ms cutoff has passed, but exit still owns the slot.
+        # The caller's 60 ms cutoff has passed, but exit still owns the slot.
         with pytest.raises(TimeoutError):
             await lease.join()
         original_wait.set()
@@ -161,7 +161,7 @@ async def test_absolute_work_expiry(children: list[Stuck]) -> None:
         await settle()
         lease = pool.bind(session).try_acquire(turn, 77_000, blocking)
         assert lease
-        await clock.advance(46_999)
+        await clock.advance(36_999)
         assert children[0].actions == ["start"]
         await clock.advance(1)
         assert children[0].actions == ["start", "terminate", "kill", "wait"]

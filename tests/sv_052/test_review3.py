@@ -16,24 +16,6 @@ from tests.sv_052.test_workers import Stuck, blocking
 pytestmark = pytest.mark.asyncio
 
 
-@pytest.fixture
-def delayed(monkeypatch: pytest.MonkeyPatch) -> Stuck:
-    """Deliver signals immediately and let each test choose the observed exit."""
-    first = Stuck()
-    available = [first]
-
-    def kill() -> None:
-        first.actions.append("kill")
-
-    async def warm(effect: Effect) -> Stuck:
-        assert effect is blocking
-        return available.pop() if available else Stuck()
-
-    monkeypatch.setattr(first, "kill", kill)
-    monkeypatch.setattr("mikrobi.runtime_workers.pool.prewarm", warm)
-    return first
-
-
 @pytest.mark.parametrize("ack_us", [60_000, 999_999, 1_000_000])
 async def test_worker_stop_preserves_ack_window(delayed: Stuck, ack_us: int) -> None:
     clock, peer = LoadedClock(), Peer()
@@ -72,7 +54,7 @@ async def test_cancel_alarm_includes_lag_and_join(delayed: Stuck, tighten: bool)
         limit = 80_000 if tighten else 100_000
         lease.cancel(limit)
         try:
-            await clock.advance(limit - 10_001)
+            await clock.advance(limit - 20_001)
             assert not waiter.done()
             await clock.advance(1)
             assert waiter.done() and pool.usage == (0, 1)

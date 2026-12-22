@@ -312,7 +312,7 @@ async def test_expired_dispatch_is_never_started(child: Stuck) -> None:
         await settle()
         lease = pool.bind(session).try_acquire(turn, 77_000, blocking)
         assert lease
-        clock.now = 47_000  # All remaining time belongs to expiry and wake lag.
+        clock.now = 37_000  # All remaining time belongs to expiry and wake lag.
         await settle()
         assert not child.actions
         with pytest.raises(TimeoutError):
