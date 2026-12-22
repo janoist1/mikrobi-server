@@ -55,7 +55,7 @@ The robot process owns its event loop, HTTP and WSS listeners, private ingress s
 | Control | 32 small events per socket, four reserved for close, health and cancel | Coalesce progress, then cancel/close a wedged peer |
 | Inbound | 500 ms startup history plus 200 ms live, bounded also by selected packet size and count | Drain history in timestamp order. Cancel a missing prefix or overflow with an explicit retry. |
 | ASR bridge | 800 ms mono PCM, 25.6 kB, oldest age alarm at 500 ms | End turn visibly on loss. Never infer silence from delay. |
-| Text and TTS | Four segments, 2,048 UTF-8 bytes each, plus ≤1 s synthesized PCM | Pause pulling upstream or cancel. Bound overall reply length and provider time. |
+| Text and TTS | Four segments, 2,048 UTF-8 bytes each, plus ≤1 s synthesized PCM. A thinking filler is held whole instead, ≤4 s (192 kB), so that a ready answer can replace it before it sounds | Pause pulling upstream or cancel. Bound overall reply length and provider time. |
 | Encoded output | ≤400 ms, ≤20 packets and selected byte cap per packet | Pace from actual device depth, cut stale epoch, enforce 250 ms normal write deadline and 100 ms local abort |
 | Persistence | 128 bounded event descriptors and independent capped archive spool | Reserve before durable effects, backpressure jobs, shed optional archive with visible alarm |
 
