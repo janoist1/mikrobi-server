@@ -27,13 +27,13 @@ async def exiting(child: Stuck, *held: asyncio.Event) -> AsyncIterator[None]:
             event.set()
 
 
-@pytest.mark.parametrize("worker_us", [0, 20_000, 25_000])
+@pytest.mark.parametrize("worker_us", [0, 19_999, 25_000])
 async def test_marker_waits_for_turn_and_worker(delayed: Stuck, worker_us: int) -> None:
     clock = Clock()
     session = make(Peer(), clock)
     resource = asyncio.Event()
-    ends = {worker_us: [delayed.exited], 20_000: [resource]}
-    if worker_us == 20_000:
+    ends = {worker_us: [delayed.exited], 19_999: [resource]}
+    if worker_us == 19_999:
         ends[worker_us] = [resource, delayed.exited]
 
     async def work(turn: Fence) -> str:

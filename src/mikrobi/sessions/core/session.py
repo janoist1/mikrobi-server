@@ -27,7 +27,8 @@ from mikrobi.sessions.core.writer import PASS_US as PASS_US
 REMOTE_US = 1_000_000
 # Member completion, group exit and the owner's done callback.
 UNWIND_PASSES = 3
-JOIN_PASSES = 2 + UNWIND_PASSES  # After two cleanup awaits.
+# The timer's own task, then one pass per cleanup await, then the unwind.
+JOIN_PASSES = 1 + 2 + UNWIND_PASSES
 # Preserve the tested 32-level immediate unwind, then rate-limit a child
 # that keeps suppressing cancellation. The cutoff counts the timeout once.
 INTERRUPT_BURST = 32
@@ -505,11 +506,11 @@ class Session:
     async def _interrupt(self, task: Task[None], limit: int, contained: bool) -> None:
         """Force the unwind early and end the socket before the abort's one absolute limit.
 
-        A worker's exit may take until the cutoff, plain turn work has no such
-        excuse. Once every exit was seen, only the counted join passes are left.
+        A worker's exit may take until the cutoff, plain turn work gets one pass
+        after the interrupt. Once every exit was seen, only the counted join passes are left.
         """
         await wait_until(self._clock, limit - ABORT_US + CLEANUP_CUTOFF_US)
-        cutoff = limit - ABORT_US + CUTOFF_US if contained else self._clock.now
+        cutoff = limit - ABORT_US + (CUTOFF_US if contained else CLEANUP_CUTOFF_US + PASS_US)
         # Each cancellation can enter another finally. Yield directly to
         # ready tasks without scheduling a new timer per nesting level.
         passes, spare = 0, UNWIND_PASSES if contained else 0

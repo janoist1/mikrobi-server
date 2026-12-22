@@ -135,7 +135,8 @@ async def test_bounded_interrupt_passes(local: bool) -> None:
         await clock.advance(100_001)
         release.set()
         await settle()
-        assert 2 <= len(attempts) <= 40
+        # One cancel, a burst of 32 at 20 ms, then one each 10 ms from 30 to 100 ms.
+        assert len(attempts) == 41
         assert session.trace.counters["timeouts"] == 1
         assert session.trace.markers["server_abort_local_work_stopped"] == 100_002
 

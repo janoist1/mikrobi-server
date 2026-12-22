@@ -21,9 +21,12 @@ class EarlyClock(Clock):
 class LateClock(Clock):
     lag = 5_000
     onset = 0
+    woken: Callable[[], None] | None = None  # Runs in the pass of the woken task.
 
     async def delay(self, us: int) -> None:
         await super().delay(us + self.lag if self.now >= self.onset else us)
+        if self.woken:
+            self.woken()
 
 
 class BusyClock(LateClock):
@@ -71,13 +74,14 @@ async def test_abort_with_late_wakes(blocked: bool) -> None:
         await clock.advance(42)
         assert session.peer_cancel(f, "ack")
         await clock.advance(500_000)
-        assert peer.closed == [1011]
+        # Cleanup that ends when it is interrupted, 5 ms late, keeps the socket.
+        assert peer.closed == ([1011] if blocked else [])
         marks = session.trace.markers
         start = marks["server_abort_received"]
         stop = marks["server_abort_local_work_stopped"]
-        assert start == 43 and stop is not None
-        assert aborted[0] - 42 <= 100_000 and stop - start <= 100_000
-        assert aborted[0] - 42 == (65_000 if blocked else 35_000)
+        assert start == 43 and stop is not None and stop - start <= 100_000
+        assert blocked or stop - start == 25_000
+        assert aborted == ([65_042] if blocked else [])
         assert peer.sent == ([] if blocked else ["ack"])
 
 
@@ -332,36 +336,38 @@ async def test_worker_deadline_and_retired_completion() -> None:
 
 
 @pytest.mark.parametrize(
-    ("clock_type", "depth", "load_us"),
+    ("clock_type", "depth", "load_us", "wake", "closed"),
     [
-        (LateClock, 5, 0),
-        (LateClock, 32, 0),
-        (LateClock, 5, 3_000),
-        (LateClock, 5, 5_000),
-        (LoadedClock, 2, 10_000),
-        (BurstClock, 2, 10_000),
-        (LoadedClock, 3, 10_000),
+        (LateClock, 5, 0, 25_000, []),  # Ended before 30 ms.
+        (LateClock, 32, 0, 25_000, []),
+        (LateClock, 5, 3_000, 25_000, [31_000]),
+        (LateClock, 5, 5_000, 25_000, [30_000]),
+        (LoadedClock, 2, 10_000, 40_000, [50_000]),
+        (BurstClock, 2, 10_000, 20_000, [30_000]),
+        (LoadedClock, 3, 10_000, 40_000, [50_000]),
     ],
 )
 async def test_deep_cleanup_includes_loaded_join(
-    clock_type: type[Clock], depth: int, load_us: int
+    clock_type: type[LateClock], depth: int, load_us: int, wake: int, closed: list[int]
 ) -> None:
-    """Charge each ready-queue pass, including the group and owner callbacks."""
+    """Charge each ready-queue pass, including the timer's, the group and owner callbacks."""
     clock = clock_type()
+    passes = 1 + depth + 3
     refused: list[bool] = []
     loop = asyncio.get_running_loop()
     entries: list[int] = []
     aborted: list[int] = []
 
-    def load(passes: int) -> None:
+    def load(left: int) -> None:
         clock.now += load_us
-        if passes > 1:
-            loop.call_soon(load, passes - 1)
+        if left > 1:
+            loop.call_soon(load, left - 1)
+
+    clock.woken = lambda: load(passes)
 
     class LoadedPeer(Peer):
         def abort(self, code: int) -> None:
             aborted.append(clock.now)
-            loop.call_soon(load, depth + 3)
             super().abort(code)
 
     async def nested(f: Fence, level: int) -> str:
@@ -384,13 +390,13 @@ async def test_deep_cleanup_includes_loaded_join(
         assert session.peer_cancel(f, "ack")
         await clock.advance(500_000)
         assert entries == list(range(1, depth + 1))
-        assert peer.closed == [1011] and aborted[0] < 100_000
-        assert session.trace.counters["timeouts"] == 1
+        assert aborted == closed and peer.closed == [1011] * len(closed)
+        assert session.trace.counters.get("timeouts", 0) == len(closed)
         assert refused == [True] * (depth * 3) and peer.sent == ["ack"]
         marks = session.trace.markers
         start, stop = marks["server_abort_received"], marks["server_abort_local_work_stopped"]
         assert start is not None and stop is not None
-        assert stop - start == aborted[0] + (depth + 3) * load_us
+        assert stop - start == wake + passes * load_us
         if depth == 3:  # Outside the two-level contract. Never clamp the measurement.
             assert stop - start > 100_000
         else:

@@ -87,11 +87,11 @@ class TurnWork(Protocol):
 
     Turn work and children never block the loop or suppress cancellation.
     After cancellation allow at most two nested cancellable cleanup awaits.
-    With up to 20 ms wake lag and 10 ms per ready pass, the 30 ms cutoff
-    leaves five passes for unwind and join. Use SV-052 containment for
-    blocking or deeper teardown. Work that is still unfinished at the 30 ms
-    cutoff is counted as one timeout and closes the socket with 1011. A turn
-    that held a worker lease at the abort gets until 60 ms, because its exit
+    Cleanup is interrupted at 20 ms. With up to 20 ms wake lag and 10 ms per
+    ready pass, that leaves six passes for the timer's task, unwind and join.
+    Use SV-052 containment for blocking or deeper teardown. Work that is still
+    unfinished at 30 ms is counted as one timeout and closes the socket with
+    1011. A turn that held a worker lease at the abort gets until 60 ms, because its exit
     must be observed. If every exit was seen by then, the join still gets its
     three ready passes, none of which starts past the limit. All end the socket
     by 100 ms, or by the end of a pass that began before it. The peer keeps its

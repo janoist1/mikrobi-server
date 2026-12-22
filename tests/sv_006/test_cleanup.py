@@ -1,0 +1,69 @@
+"""Two nested cleanup awaits end inside FEN-7's 100 ms with every supported delay together."""
+
+from collections.abc import Callable
+
+import pytest
+
+from mikrobi.sessions.core.ports import Child, Fence, TurnWork
+from tests.harness.clock import settle
+from tests.sv_006.test_races import nested_cleanup
+from tests.sv_006.test_session import make, waiting
+from tests.sv_052.test_limits import CAUSES, ChargedClock, TimedPeer
+
+pytestmark = [
+    pytest.mark.asyncio,
+    pytest.mark.parametrize("cause", CAUSES),
+    pytest.mark.parametrize("member", [False, True]),
+]
+
+
+async def measure(
+    clock: ChargedClock, cause: str, member: bool
+) -> tuple[int, list[int], list[int], int]:
+    """Abort work with two cleanup awaits. Return its end, the close and the timeouts."""
+    peer = TimedPeer(clock)
+    session = make(peer, clock)
+    cleaned: list[int] = []
+    work = in_turn(session.spawn, nested_cleanup(clock, cleaned), member)
+    async with session.open():
+        turn = session.start(1, work, "stop")
+        await settle()
+        assert CAUSES[cause](session, turn)
+        await clock.advance(500_000)
+        marks = session.trace.markers
+        start, stop = marks["server_abort_received"], marks["server_abort_local_work_stopped"]
+        assert start is not None and stop is not None and len(cleaned) == 1
+        # Only the acknowledgement window of a kept socket is still open.
+        assert clock.pending == (cause == "local" and not peer.closed)
+        timeouts = session.trace.counters.get("timeouts", 0)
+        return stop - start, list(peer.ended), list(peer.closed), timeouts
+
+
+def in_turn(spawn: Callable[[Fence, Child], bool], cleanup: Child, member: bool) -> TurnWork:
+    async def work(turn: Fence) -> str:
+        if member:
+            assert spawn(turn, cleanup)
+            return await waiting(turn)
+        await cleanup(turn)
+        return "end"
+
+    return work
+
+
+async def test_two_cleanup_awaits_end_at_the_limit(cause: str, member: bool) -> None:
+    """The timer is due at 20 ms and wakes at 40. Six passes of 10 ms follow.
+
+    They are the timer's own task, one per cleanup await, the member's
+    completion, the group's exit and the owner's callback. Nothing is spare.
+    """
+    assert await measure(ChargedClock(), cause, member) == (100_000, [50_000], [1011], 1)
+
+
+async def test_interrupted_cleanup_may_end_until_the_overrun(cause: str, member: bool) -> None:
+    """Both are interrupted at 20 ms. Only work still there at 30 ms loses the socket."""
+    clock = ChargedClock()
+    clock.lag, clock.cost = 0, 1_500
+    assert await measure(clock, cause, member) == (29_000, [], [], 0)
+    clock = ChargedClock()
+    clock.lag, clock.cost = 0, 2_500
+    assert await measure(clock, cause, member) == (35_000, [30_000], [1011], 1)

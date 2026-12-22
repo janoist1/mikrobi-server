@@ -21,6 +21,7 @@ pytestmark = pytest.mark.asyncio
 class ChargedClock(LoadedClock):
     """Timers wake 20 ms late, and from then on every pass with ready work costs 10 ms."""
 
+    cost = 10_000
     _now = 0
     _charging = False
 
@@ -36,7 +37,7 @@ class ChargedClock(LoadedClock):
         ready = asyncio.get_running_loop()._ready  # type: ignore[attr-defined]
         self._charging = any(handle._callback is not _poll for handle in ready)
         if self._charging:
-            self.now += 10_000
+            self.now += self.cost
             asyncio.get_running_loop().call_soon(self._pass)
 
     async def delay(self, us: int) -> None:
@@ -46,7 +47,7 @@ class ChargedClock(LoadedClock):
     def _charge(self) -> None:
         if not self._charging:
             self._charging = True
-            self.now += 10_000  # This pass, spent before the woken task got its turn.
+            self.now += self.cost  # This pass, spent before the woken task got its turn.
             asyncio.get_running_loop().call_soon(self._pass)
 
 
