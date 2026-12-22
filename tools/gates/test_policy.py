@@ -2,8 +2,7 @@
 
 import json
 import signal
-from collections.abc import Callable, Generator, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Generator
 from pathlib import Path
 from typing import Any, cast
 from unittest.mock import patch
@@ -16,6 +15,7 @@ from hypothesis.statistics import collector
 from hypothesis.utils.dynamicvariables import DynamicVariable
 
 MIN_EXAMPLES = 200
+COLLECTOR = cast(DynamicVariable[Callable[[StatisticsDict], None] | None], collector)
 EXECUTION: Any = vars(core)["StateForActualGivenExecution"]  # Created once per property run.
 REQUIRED_PROPERTIES = {
     "tests/test_gate_smoke.py::test_positive": "property",
@@ -50,6 +50,8 @@ class TestPolicy:
         self.collected: set[str] = set()
         self.collection_omissions = 0
         self.examples: dict[str, int] = {}
+        self.started = 0
+        self.observed: list[int] = []
 
     def pytest_collectreport(self, report: pytest.CollectReport) -> None:
         self.collection_omissions += int(report.skipped)
@@ -73,65 +75,56 @@ class TestPolicy:
                 if not is_hypothesis_test(obj) or stateful != (expected == "stateful"):
                     raise pytest.UsageError(f"{item.nodeid}: required {expected} test")
 
+    def observe(self, stats: StatisticsDict) -> None:
+        self.observed.append(valid_examples(stats))
+
     @pytest.hookimpl(wrapper=True)
     def pytest_runtest_protocol(self, item: pytest.Item) -> Generator[None, object, object]:
+        self.started = 0
+        self.observed = []
+
+        def start(state: Any, *args: Any, **kwargs: Any) -> None:
+            self.started += 1
+            EXECUTION.__init__(state, *args, **kwargs)
+
+        counted = type(EXECUTION.__name__, (EXECUTION,), {"__init__": start})
         previous = signal.signal(signal.SIGALRM, timeout)
         signal.setitimer(signal.ITIMER_REAL, 20)
         try:
-            return (yield)
+            # The default reaches every thread, the value only this one.
+            with (
+                patch.object(core, EXECUTION.__name__, counted),
+                patch.object(COLLECTOR, "default", self.observe),
+                COLLECTOR.with_value(self.observe),
+            ):
+                return (yield)
         finally:
             signal.setitimer(signal.ITIMER_REAL, 0)
             signal.signal(signal.SIGALRM, previous)
 
-    @contextmanager
-    def observing(self, item: pytest.Item, required: bool = False) -> Iterator[None]:
-        """Hold every property that runs in this phase, on any thread, to the example minimum."""
-        stats_collector = cast(DynamicVariable[Callable[[StatisticsDict], None] | None], collector)
-        prior = stats_collector.value
-        execution: Any = vars(core)[EXECUTION.__name__]
-        started: list[None] = []
-        observed: list[int] = []
-
-        def start(state: Any, *args: Any, **kwargs: Any) -> None:
-            started.append(None)
-            execution.__init__(state, *args, **kwargs)
+    @pytest.hookimpl(wrapper=True, trylast=True)
+    def pytest_runtest_call(self) -> Generator[None, object, object]:
+        report = COLLECTOR.value  # The Hypothesis plugin replaces the collector for its own tests.
 
         def observe(stats: StatisticsDict) -> None:
-            observed.append(valid_examples(stats))
-            if prior is not None:
-                prior(stats)
+            self.observe(stats)
+            if report is not None and report != self.observe:
+                report(stats)
 
-        with (
-            patch.object(
-                core,
-                EXECUTION.__name__,
-                type(EXECUTION.__name__, (execution,), {"__init__": start}),
-            ),
-            patch.object(stats_collector, "default", observe),
-            stats_collector.with_value(observe),
-        ):
-            yield
-        # Explicit examples alone and an unfinished run leave no statistics and count as zero.
-        observed += [0] * max(len(started) - len(observed), int(required and not observed))
-        for count in observed:
-            enforce_examples(item.nodeid, count)
-            self.examples[item.nodeid] = min(count, self.examples.get(item.nodeid, count))
-
-    @pytest.hookimpl(wrapper=True, trylast=True)
-    def pytest_runtest_setup(self, item: pytest.Item) -> Generator[None, object, None]:
-        with self.observing(item):
-            yield
-
-    @pytest.hookimpl(wrapper=True, trylast=True)
-    def pytest_runtest_call(self, item: pytest.Item) -> Generator[None, object, None]:
-        is_property = isinstance(item, pytest.Function) and is_hypothesis_test(item.obj)
-        with self.observing(item, is_property or item.nodeid in REQUIRED_PROPERTIES):
-            yield
+        with COLLECTOR.with_value(observe):
+            return (yield)
 
     @pytest.hookimpl(wrapper=True, trylast=True)
     def pytest_runtest_teardown(self, item: pytest.Item) -> Generator[None, object, None]:
-        with self.observing(item):
-            yield
+        """Hold every property that ran for this test, in any phase or thread, to the minimum."""
+        yield
+        is_property = isinstance(item, pytest.Function) and is_hypothesis_test(item.obj)
+        required = is_property or item.nodeid in REQUIRED_PROPERTIES
+        # Explicit examples alone and an unfinished run leave no statistics and count as zero.
+        missing = max(self.started, int(required)) - len(self.observed)
+        for count in self.observed + [0] * missing:
+            enforce_examples(item.nodeid, count)
+            self.examples[item.nodeid] = min(count, self.examples.get(item.nodeid, count))
 
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
         if report.when == "call" and report.passed and not hasattr(report, "wasxfail"):

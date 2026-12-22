@@ -2,12 +2,8 @@
 
 import asyncio
 import sys
-from typing import Any, cast
 
 import pytest
-from hypothesis import core
-from hypothesis.statistics import collector
-from hypothesis.utils.dynamicvariables import DynamicVariable
 
 from tools.gates import test_policy
 from tools.gates.source import LOOP_CAPABILITIES
@@ -53,6 +49,28 @@ def checked():
 def test_uses_the_fixture(checked):
     {inside}
 """
+SPANNING = """
+from threading import Event
+
+@pytest.fixture
+def release():
+    first, go = Event(), Event()
+
+    @settings(max_examples={examples}, database=None, deadline=None)
+    @given(st.integers())
+    def slow(_value):
+        first.set()
+        assert go.wait(5)
+
+    worker = Thread(target=slow)
+    worker.start()
+    assert first.wait(5)
+    yield go
+    worker.join()
+
+def test_releases_the_worker(release):
+    release.set()
+"""
 SUBTESTS = """
 import pytest
 
@@ -78,12 +96,9 @@ def accepts(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, source: 
     pytester.makepyfile(source)
     output = pytester.path / "tests.json"
     output.unlink(missing_ok=True)
-    # The gate that runs this test would otherwise count the synthetic properties too.
-    monkeypatch.setattr(core, "StateForActualGivenExecution", test_policy.EXECUTION)
-    with cast(DynamicVariable[Any], collector).with_value(None):
-        result = pytester.runpytest_inprocess(
-            "-p", "no:cacheprovider", "-p", "no:asyncio", plugins=[GateTestPolicy(output)]
-        )
+    result = pytester.runpytest_inprocess(
+        "-p", "no:cacheprovider", "-p", "no:asyncio", plugins=[GateTestPolicy(output)]
+    )
     assert output.exists() == (result.ret == pytest.ExitCode.OK)
     return output.exists()
 
@@ -104,6 +119,15 @@ def test_explicit_examples_alone_fail(
 ) -> None:
     source = PROPERTY.format(examples=200, before=calls, inside="check()", after="pass")
     assert not accepts(pytester, monkeypatch, source)
+
+
+def test_a_property_may_span_phases(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = PROPERTY.format(examples="{examples}", before="pass", inside="pass", after="pass")
+    source += SPANNING
+    assert accepts(pytester, monkeypatch, source.replace("{examples}", "200"))
+    assert not accepts(pytester, monkeypatch, source.replace("{examples}", "2"))
 
 
 def test_a_skipped_subtest_fails(
