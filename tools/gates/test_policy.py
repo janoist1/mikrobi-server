@@ -25,6 +25,7 @@ REQUIRED_PROPERTIES = {
     "tests/sv_022/test_reference.py::test_histories_match_the_reference": "property",
     "tests/sv_020/test_media.py::test_round_trip": "property",
     "tests/sv_020/test_walk.py::TestWalk::runTest": "stateful",
+    "tests/sv_021/test_shape.py::test_shapes_agree_with_the_schema": "property",
 }
 REQUIRED_TESTS = {
     *REQUIRED_PROPERTIES,
@@ -42,6 +43,9 @@ REQUIRED_TESTS = {
     "tests/sv_022/test_ownership.py::test_window_equality[60000000-context]",
     "tests/sv_022/test_ownership.py::test_forged_and_future_turns[3-expired]",
     "tests/sv_020/test_media.py::test_retired_payload_is_never_inspected",
+    "tests/sv_021/test_vectors.py::test_no_vector_is_missing",
+    "tests/sv_021/test_adapter.py::test_no_audio_before_the_begin_is_out",
+    "tests/sv_021/test_conversation.py::test_next_capture_follows_the_final_drain",
 }
 
 

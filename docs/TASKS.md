@@ -513,6 +513,8 @@ Implement exact 16-byte framing, directional clocks, close counts, silence and g
 
 **Own** `src/mikrobi/adapters/v1/turn/`
 
+**Status** Implemented in W1, see [evidence](evidence/SV-021.md).
+
 Map turn events, cues, filler, buffering, playback feedback, drain, explicit next state and cancellation to the shared engine.
 
 - **Accept** Audio begins after media_begin and next capture follows final drain. Queue limits hold, cancel reaches local quiescence within 100 ms and speaking starts on actual playout.
