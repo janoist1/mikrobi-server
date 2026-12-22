@@ -62,6 +62,8 @@ def validate_ledger(ledger: dict[str, Any]) -> None:
         assert entry.get("disposition") in DISPOSITIONS, "disposition"
         assert entry["approval"] in {"policy", "approved", "pending-owner"}, "approval"
         assert isinstance(entry.get("verified"), bool), "verified"
+        if entry["approval"] == "pending-owner":
+            assert entry["disposition"] == "hold", "use before the owner decision"
         if entry["disposition"] in {"hold", "replace"}:
             assert entry.get("replacement", "").strip(), "replacement"
         if not entry["verified"]:
@@ -171,6 +173,7 @@ def candidate() -> dict[str, Any]:
     [
         ({"source": ""}, "source"),
         ({"disposition": "ignore"}, "disposition"),
+        ({"disposition": "use", "approval": "pending-owner"}, "before the owner decision"),
         ({"disposition": "replace"}, "replacement"),
         ({"disposition": "hold"}, "replacement"),
         ({"license": "MIT OR"}, "license expression"),
