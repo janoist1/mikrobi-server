@@ -42,18 +42,19 @@ EDGE = " .,!?"
 
 @dataclass(frozen=True, slots=True, repr=False)
 class Source(Redacted):
-    """Hints of one origin. Only product vocabulary that names nobody may omit the scope."""
+    """Hints of one origin. Only product vocabulary that names nobody may state None as
+    its scope. There is no default, so a forgotten scope cannot make private phrases shared."""
 
     priority: int
     phrases: tuple[str, ...]
-    scope: Scope | None = None
+    scope: Scope | None
 
 
 @dataclass(frozen=True, slots=True, repr=False)
 class PhraseSet(Redacted):
     """Usable only in a session with exactly this scope. Without a scope it is shared vocabulary."""
 
-    scope: Scope | None = None
+    scope: Scope | None
     phrases: tuple[str, ...] = ()
 
 

@@ -40,14 +40,19 @@ class Kind(Enum):
 
 @dataclass(frozen=True, slots=True, repr=False)
 class Event(Redacted):
-    """`covered_us` is the position in this attempt's audio that the text reaches.
+    """`covered_us` is the position in this attempt's audio that the text reaches. Every adapter
+    states it, because an event that does not reach past the last FINAL counts as its repeat.
 
     A FINAL without text closes a segment in which nothing was understood.
     """
 
     kind: Kind
-    text: str = ""
-    covered_us: int = 0
+    text: str
+    covered_us: int
+
+
+ENDED = Event(Kind.ENDED, "", 0)
+FAILED = Event(Kind.FAILED, "", 0)
 
 
 type Emit = Callable[[Event], None]
@@ -96,7 +101,8 @@ class Hypothesis(Redacted):
 class Result(Redacted):
     """The one outcome of a turn. Empty text means that nothing was understood.
 
-    Not `final` means that the provider missed its window and the last partial stands in.
+    Not `final` means that the provider missed its window and a partial stands in, at least for
+    the last words. Text that the provider itself finalized is final, even if ENDED never came.
     """
 
     text: str

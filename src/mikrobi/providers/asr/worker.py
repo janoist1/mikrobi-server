@@ -9,7 +9,7 @@ from typing import Protocol
 from mikrobi.identity.principals import Redacted
 from mikrobi.providers.asr import wire
 from mikrobi.providers.asr.azure import Pipe, serve
-from mikrobi.providers.asr.ports import Emit, Event, Failure, Kind, RecognitionError
+from mikrobi.providers.asr.ports import FAILED, Emit, Failure, RecognitionError
 from mikrobi.sessions.core.ports import Clock, Fence, WorkerLease, wait_until
 from mikrobi.sessions.core.session import Session
 from mikrobi.sessions.core.writer import ABORT_US
@@ -148,7 +148,7 @@ class WorkerRecognizer:
         emit = self._emit
         self.close()
         if emit is not None:
-            emit(Event(Kind.FAILED))
+            emit(FAILED)
         async with TaskGroup() as group:
             overdue = group.create_task(self._cancel_overdue(self._lease))
             try:

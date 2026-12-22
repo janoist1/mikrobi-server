@@ -11,7 +11,7 @@ from importlib import import_module
 from typing import Any, Protocol
 
 from mikrobi.providers.asr import wire
-from mikrobi.providers.asr.ports import BYTES_PER_MS, Event, Kind
+from mikrobi.providers.asr.ports import BYTES_PER_MS, ENDED, FAILED, Event, Kind
 
 LANGUAGE = "hu-HU"
 SEGMENT_SILENCE_MS = 600
@@ -83,7 +83,7 @@ class _Stream:
         self._recognizer.recognizing.connect(lambda event: self._text(Kind.PARTIAL, event))
         self._recognizer.recognized.connect(lambda event: self._text(Kind.FINAL, event))
         self._recognizer.canceled.connect(self._canceled)
-        self._recognizer.session_stopped.connect(lambda _: self._emit(Event(Kind.ENDED)))
+        self._recognizer.session_stopped.connect(lambda _: self._emit(ENDED))
         # The push stream takes audio while the service still connects, so do not wait here.
         starting = self._recognizer.start_continuous_recognition_async()
         threading.Thread(target=self._confirm, args=(starting,), daemon=True).start()
@@ -92,7 +92,7 @@ class _Stream:
         try:
             starting.get()
         except Exception:
-            self._emit(Event(Kind.FAILED))
+            self._emit(FAILED)
 
     def _emit(self, event: Event) -> None:
         with self._lock:
@@ -109,7 +109,7 @@ class _Stream:
     def _canceled(self, event: Any) -> None:
         # The end of the stream also cancels, and session_stopped follows it.
         if event.cancellation_details.reason == self._sdk.CancellationReason.Error:
-            self._emit(Event(Kind.FAILED))
+            self._emit(FAILED)
 
     def stop(self) -> None:
         """May hang in native code. The parent bounds that by killing this process."""
@@ -159,7 +159,7 @@ def serve(pipe: Pipe, load: Callable[[], Sdk] = load_sdk) -> None:
             else:
                 raise ValueError("unexpected frame")
     except Exception:
-        report(Event(Kind.FAILED))
+        report(FAILED)
     if stream is not None:
         try:
             stream.stop()

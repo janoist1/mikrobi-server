@@ -35,8 +35,12 @@ def final(text: str, ms: int) -> Event:
     return Event(Kind.FINAL, text, ms * 1_000)
 
 
-ENDED = Event(Kind.ENDED)
-FAILED = Event(Kind.FAILED)
+def wake_late(clock: Clock, us: int) -> None:
+    """Move time without the passes that Clock.advance grants first, like a stalled loop does."""
+    clock.now += us
+    for at, _, waiter in clock._waiting:
+        if at <= clock.now and not waiter.done():
+            waiter.set_result(None)
 
 
 class Manual:

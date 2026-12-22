@@ -299,6 +299,7 @@ critical_patterns = [
     "asyncio.Event",
     "asyncio.Task",
     "asyncio.TaskGroup",
+    "asyncio.sleep",
     "collections.abc.Callable",
     "collections.abc.Iterable",
     "collections.deque",

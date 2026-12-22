@@ -51,7 +51,7 @@ class ScriptedRecognizer:
         self._release(None)
         emit, self._emit = self._require(), None
         if self._ending is not None:
-            emit(Event(self._ending))
+            emit(Event(self._ending, "", 0))
 
     def close(self) -> None:
         self.closed = True

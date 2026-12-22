@@ -10,7 +10,7 @@ import pytest
 
 from mikrobi.providers.asr import wire
 from mikrobi.providers.asr.azure import build, load_sdk, serve
-from mikrobi.providers.asr.ports import Event, Kind
+from mikrobi.providers.asr.ports import ENDED, FAILED, Event, Kind
 from tests.sv_012 import fake_sdk
 from tests.sv_012.fake_sdk import FakeSdk, SpeechRecognizer
 
@@ -115,7 +115,7 @@ def test_results_and_end() -> None:
 
         recognizer.stream.on_close = stopped
         parent.finish()
-        assert parent.event() == Event(Kind.ENDED)
+        assert parent.event() == ENDED
         recognizer.text("RecognizedSpeech", "Késő.", 0, 0)
         recognizer.cancel("Error")
         parent.begin()
@@ -145,7 +145,7 @@ def test_only_owned_audio_is_acknowledged() -> None:
         parent.begin()
         parent.finish()  # The fake refuses audio after this.
         parent.end.sendall(wire.pack(wire.Tag.AUDIO, b"\0\0"))
-        assert parent.event() == Event(Kind.FAILED) and parent.read() is None
+        assert parent.event() == FAILED and parent.read() is None
 
 
 def arm(name: str) -> Callable[[SpeechRecognizer], None]:
@@ -205,7 +205,7 @@ def test_malformed_frames_fail(data: bytes) -> None:
     sdk = FakeSdk()
     with child(lambda: sdk) as parent:
         parent.end.sendall(data)
-        assert parent.event() == Event(Kind.FAILED) and parent.read() is None
+        assert parent.event() == FAILED and parent.read() is None
     assert not sdk.made
 
 

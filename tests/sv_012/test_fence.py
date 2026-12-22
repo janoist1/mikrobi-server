@@ -9,13 +9,11 @@ import pytest
 from mikrobi.identity.principals import Scope
 from mikrobi.providers.asr.double import Script, ScriptedRecognizer
 from mikrobi.providers.asr.phrases import PhraseSet
-from mikrobi.providers.asr.ports import Event, Failure, Kind, RecognitionError
+from mikrobi.providers.asr.ports import ENDED, FAILED, Event, Failure, RecognitionError
 from tests.harness.clock import settle
 from tests.sv_006.test_session import waiting
 from tests.sv_012.bench import (
     CHUNK,
-    ENDED,
-    FAILED,
     SCOPE,
     Manual,
     Turn,
@@ -25,6 +23,7 @@ from tests.sv_012.bench import (
     partial,
     replayed,
     turn,
+    wake_late,
 )
 
 
@@ -207,7 +206,8 @@ async def test_released_call_after_a_failure_goes_nowhere(gate: str) -> None:
 
 
 @pytest.mark.asyncio
-async def test_callbacks_from_a_thread_with_a_full_mailbox() -> None:
+@pytest.mark.parametrize("end", [ENDED, FAILED])
+async def test_callbacks_from_a_thread_with_a_full_mailbox(end: Event) -> None:
     """The mailbox may refuse the wake. The state still reaches the next timer."""
     async with turn() as t:
         manual = Manual()
@@ -220,7 +220,7 @@ async def test_callbacks_from_a_thread_with_a_full_mailbox() -> None:
             while t.session.post(t.fence, lambda: None):
                 pass
             manual.emits[0](final("Igen.", 100))
-            manual.emits[0](ENDED)
+            manual.emits[0](end)
 
         thread = Thread(target=callbacks)
         thread.start()
@@ -228,9 +228,40 @@ async def test_callbacks_from_a_thread_with_a_full_mailbox() -> None:
         await settle()
         assert not task.done()
         await t.clock.advance(400_000)
-        result = await task
-        assert (result.text, result.final) == ("Igen.", True)
+        if end is FAILED:
+            with pytest.raises(RecognitionError, match="provider"):
+                await task
+        else:
+            result = await task
+            assert (result.text, result.final) == ("Igen.", True)
         assert not t.counters.get("timeouts")
+
+
+@pytest.mark.parametrize("passes", range(10))
+@pytest.mark.asyncio
+async def test_answer_races_the_expired_window(passes: int) -> None:
+    """In whichever pass the answer lands, there is one outcome and no error of our own."""
+    async with turn() as t:
+        manual = Manual()
+        heard = t.recognize(manual)
+        await t.play(heard, 20)
+        task = finishing(heard)
+        await settle()
+        await t.clock.advance(399_999)
+        wake_late(t.clock, 1)
+        for _ in range(passes):
+            await asyncio.sleep(0)
+        manual.emits[0](final("Igen.", 20))
+        manual.emits[0](ENDED)
+        await settle()
+        assert task.done() and manual.closes == 1
+        if passes < 6:
+            result = await task
+            assert (result.text, result.final) == ("Igen.", True) and t.session.live(t.fence)
+        else:
+            assert t.counters["timeouts"] == 1
+            with pytest.raises(RecognitionError, match="stalled"):
+                await task
 
 
 @pytest.mark.parametrize("count", [100])
@@ -254,7 +285,7 @@ async def test_churn_leaves_nothing_behind(count: int) -> None:
             await settle()
         for emit in manual.emits:
             emit(final("Késő.", 20))
-            emit(Event(Kind.ENDED))
+            emit(ENDED)
         assert t.clock.pending == 0
     await settle()
     assert asyncio.all_tasks() == before

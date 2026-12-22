@@ -10,13 +10,13 @@ import pytest
 
 from mikrobi.providers.asr import wire, worker
 from mikrobi.providers.asr.azure import Pipe, serve
-from mikrobi.providers.asr.ports import BYTES_PER_MS, Event, Kind, RecognitionError
+from mikrobi.providers.asr.ports import BYTES_PER_MS, ENDED, Event, Kind, RecognitionError
 from mikrobi.providers.asr.turn import MAX_AUDIO_BYTES, Recognition
 from mikrobi.providers.asr.worker import AzureConfig, LinkedLease, WorkerRecognizer
 from mikrobi.runtime_workers.pool import Admission, Lease, Workers
 from mikrobi.sessions.core.ports import Fence
 from tests.harness.clock import settle
-from tests.sv_012.bench import CHUNK, ENDED, Turn, final, partial, turn
+from tests.sv_012.bench import CHUNK, Turn, final, partial, turn, wake_late
 from tests.sv_012.fake_sdk import FakeSdk, SpeechRecognizer
 from tests.sv_052.test_workers import Stuck
 
@@ -156,6 +156,26 @@ async def test_each_chunk_waits_for_the_child(children: list[Stuck]) -> None:
         b.link.reply(wire.pack(wire.Tag.TAKEN))
         await settle()
         assert len(b.link.sent) == 3 and b.t.session.live(b.t.fence)
+
+
+@pytest.mark.parametrize("late", [1, 20_001])
+async def test_acknowledgement_just_inside_the_horizon_counts(
+    children: list[Stuck], late: int
+) -> None:
+    async with bench(children) as b:
+        b.link.take = False
+        heard = b.start()
+        assert heard.feed(CHUNK)
+        await b.t.clock.advance(799_999)
+        wake_late(b.t.clock, late)
+        # The stalled loop reads the waiting bytes in the pass in which the watcher wakes.
+        asyncio.get_running_loop().call_soon(b.link.reply, wire.pack(wire.Tag.TAKEN))
+        await settle()
+        assert b.t.session.live(b.t.fence) and heard.alarmed
+        assert not b.t.counters.get("timeouts")
+        assert heard.feed(CHUNK)
+        await b.t.clock.advance(800_000)
+        assert b.t.counters["timeouts"] == 1 and not b.t.session.live(b.t.fence)
 
 
 async def test_child_that_hangs_at_exit_does_not_fail_the_turn(children: list[Stuck]) -> None:

@@ -12,7 +12,7 @@ HOME = Scope("p", "d", "s", 1)
 
 
 def ranked(*sources: tuple[int, tuple[str, ...]], limit: int = MAX_PHRASES) -> tuple[str, ...]:
-    return rank(None, [Source(*source) for source in sources], limit=limit).phrases
+    return rank(None, [Source(*source, None) for source in sources], limit=limit).phrases
 
 
 def test_priority_deduplication_and_limit() -> None:
@@ -53,7 +53,7 @@ def test_only_speakable_phrases(phrase: str, kept: bool) -> None:
 
 
 def test_misheard_forms_are_not_boosted() -> None:
-    source = Source(1, ("Gond újra!", "Mondd újra"))
+    source = Source(1, ("Gond újra!", "Mondd újra"), None)
     assert rank(None, [source], misheard=(" gond  újra",)).phrases == ("Mondd újra",)
 
 
@@ -67,7 +67,7 @@ def test_limit_is_bounded(limit: int) -> None:
     "other", [Scope("p", "d", "other", 1), Scope("p", "x", "s", 1), Scope("p", "d", "s", 2)]
 )
 def test_sources_of_another_scope_are_refused(other: Scope) -> None:
-    shared, own = Source(1, ("metró",)), Source(2, ("Kék Hold",), HOME)
+    shared, own = Source(1, ("metró",), None), Source(2, ("Kék Hold",), HOME)
     assert rank(HOME, [shared, own]) == PhraseSet(HOME, ("Kék Hold", "metró"))
     for scope in (other, None):
         with pytest.raises(ValueError, match="another scope") as caught:
@@ -82,5 +82,5 @@ def test_ranking_invariants(sources: list[tuple[int, list[str]]], limit: int) ->
     keys = [phrase.strip(" .,!?").casefold() for phrase in phrases]
     assert len(phrases) <= limit and len(set(keys)) == len(keys) and all(keys)
     assert all(2 <= len(p) <= 50 and p.encode() and p == " ".join(p.split()) for p in phrases)
-    again = rank(None, [Source(1, phrases)])
+    again = rank(None, [Source(1, phrases, None)])
     assert again.phrases == phrases

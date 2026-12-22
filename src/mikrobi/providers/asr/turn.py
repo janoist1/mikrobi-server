@@ -1,7 +1,7 @@
 """One turn's recognition: bounded audio in, fenced text out."""
 
 from asyncio import Event as Signal
-from asyncio import Task, TaskGroup
+from asyncio import Task, TaskGroup, sleep
 from collections import deque
 from threading import Lock
 
@@ -27,6 +27,8 @@ ALARM_US = 500_000
 # Windows granted to the recognizer. Timers fire at them, never earlier.
 FINAL_US = 400_000
 RETRY_US = 2_000_000
+# From an answer that is ready on the socket to the pump that acts on it, with one to spare.
+ANSWER_PASSES = 5
 # The endpoint owner cuts a turn at about 30 s. This only bounds memory.
 MAX_AUDIO_BYTES = 35_000 * BYTES_PER_MS
 MAX_TEXT = 4_000
@@ -41,7 +43,8 @@ class _Attempt:
     """Text of one attempt. Guarded by the lock of its turn."""
 
     def __init__(self) -> None:
-        self.submitted = self.finals_us = self.covered_us = 0
+        self.submitted = self.covered_us = 0
+        self.finals_us = -1
         self.finals: list[str] = []
         self.partial = ""
         self.updated_us: int | None = None
@@ -56,13 +59,13 @@ class _Attempt:
         text = " ".join(event.text.split())
         heard = self.submitted * 1_000 // BYTES_PER_MS
         covered = min(max(event.covered_us, 0), heard)
-        if text and self.finals and covered <= self.finals_us:
-            return  # A repeat of a segment that is already final.
+        if covered <= self.finals_us or (event.kind is Kind.PARTIAL and not text):
+            return  # A repeat of a segment that is already final, or no news.
         self.updated_us = now
-        self.covered_us = max(covered, self.finals_us)
+        self.covered_us = covered
         self.partial = text if event.kind is Kind.PARTIAL else ""
         if event.kind is Kind.FINAL:
-            self.finals_us = self.covered_us
+            self.finals_us = covered
             if text:
                 self.finals.append(text)
         if len(self.text) > MAX_TEXT:
@@ -295,6 +298,10 @@ class Recognition:
             now = self._clock.now
             oldest = self._queue[0][1] if self._queue else now
             if now - oldest >= BRIDGE_US:
+                chunk = self._queue[0]
+                await self._answers()
+                if not self._queue or self._queue[0] is not chunk:
+                    continue  # Taken in time, only the news of it was late.
                 self._trace.increment("timeouts")
                 self._fail(Failure.STALLED)
                 return
@@ -319,9 +326,12 @@ class Recognition:
 
     async def _expire(self, at: int) -> None:
         await wait_until(self._clock, at)
-        # An answer that arrived in time counts, even if its wake is still on the way.
+        # An answer that arrived in time counts, even if its wake is still on the way. A pump
+        # that can go on cancels this timer in these passes. Any other pump is stuck in a call,
+        # also when the stream itself has already ended.
         self._observe()
-        if self._ended.is_set() or self._settled.is_set():
+        await self._answers()
+        if self._settled.is_set():
             return
         attempt = self._running()
         with self._lock:
@@ -332,11 +342,16 @@ class Recognition:
         else:
             self._fail(Failure.STALLED)
 
+    async def _answers(self) -> None:
+        for _ in range(ANSWER_PASSES):
+            await sleep(0)
+
     def _settle(self) -> None:
         attempt = self._running()
         with self._lock:
             text = attempt.text if attempt.understood else ""
-            final = attempt.terminal is Kind.ENDED and not attempt.partial
+            closed = attempt.terminal is Kind.ENDED or bool(attempt.finals)
+            final = closed and not attempt.partial
             self._result = Result(text, final, attempt.covered_us, self._retried)
         self._session.mark(self._fence, "server_asr_final")
         self._hook.release()

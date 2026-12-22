@@ -8,13 +8,11 @@ from hypothesis import strategies as st
 
 from mikrobi.providers.asr.double import Script, ScriptedRecognizer
 from mikrobi.providers.asr.phrases import PhraseSet
-from mikrobi.providers.asr.ports import Event, Failure, RecognitionError, Result
+from mikrobi.providers.asr.ports import ENDED, FAILED, Event, Failure, RecognitionError, Result
 from mikrobi.providers.asr.turn import BRIDGE_BYTES, MAX_AUDIO_BYTES, MAX_TEXT
 from tests.harness.clock import settle
 from tests.sv_012.bench import (
     CHUNK,
-    ENDED,
-    FAILED,
     SCOPE,
     Manual,
     failed,
@@ -87,6 +85,9 @@ async def test_event_order_and_coverage() -> None:
             (final("Egy.", 400), "Egy."),
             (partial("egy", 350), "Egy."),  # Late partial of the finished segment.
             (final("Egy.", 400), "Egy."),  # The same final twice.
+            (partial("ketto", 550), "Egy. ketto"),
+            (final("", 400), "Egy. ketto"),  # A repeat without text erases nothing.
+            (partial("", 560), "Egy. ketto"),
             (partial("  kettő \n", 600), "Egy. kettő"),
             (partial("ketten", 600), "Egy. ketten"),
             (final("", 700), "Egy."),  # Nothing understood in that segment after all.
@@ -95,8 +96,10 @@ async def test_event_order_and_coverage() -> None:
             emit(event)
             now = heard.hypothesis
             assert now and now.text == text
+            assert now.final is (text in ("Egy.", "Egy. Három."))
         assert now and now.final and now.covered_us == 1_000_000  # Not beyond the audio.
         emit(partial("vég", -5))
+        emit(partial("vég", 1_000))
         assert heard.hypothesis == now
 
 
@@ -208,6 +211,7 @@ async def test_recovered_lag_loses_nothing() -> None:
         (None, 400_000, None, Failure.STALLED),
         (None, 400_000, "...", Failure.STALLED),
         (None, 400_000, "igen", "igen"),
+        ("end", 800_000, "igen", "igen"),
     ],
 )
 @pytest.mark.asyncio
@@ -234,6 +238,75 @@ async def test_silent_recognizer_gets_its_whole_window(
         else:
             result = await task
             assert (result.text, result.final) == (outcome, False)
+
+
+@pytest.mark.parametrize("retry", [False, True])
+@pytest.mark.parametrize("text", ["Igen.", ""])
+@pytest.mark.asyncio
+async def test_stream_that_ended_inside_a_stalled_end(retry: bool, text: str) -> None:
+    """The outcome is there, but the call never returns. The window still closes the turn."""
+    async with turn() as t:
+        manual = Manual()
+        heard = t.recognize(manual)
+        await t.play(heard, 1_600)
+        if retry:
+            task = finishing(heard)
+            await settle()
+            manual.gates["end"].clear()
+            manual.emits[0](ENDED)
+            await settle()
+        else:
+            manual.gates["end"].clear()
+            task = finishing(heard)
+            await settle()
+        assert manual.ends == retry
+        manual.emits[-1](final(text, 900))
+        manual.emits[-1](ENDED)
+        await t.clock.advance((2_000_000 if retry else 800_000) - 1)
+        assert not task.done()
+        await t.clock.advance(1)
+        assert task.done() and manual.closes == 1 and t.counters["timeouts"] == 1
+        if text:
+            result = await task
+            assert (result.text, result.final, result.retried) == (text, True, retry)
+        else:
+            with pytest.raises(RecognitionError, match="stalled"):
+                await task
+            assert not t.session.live(t.fence)
+
+
+@pytest.mark.asyncio
+async def test_finalized_text_stays_final_without_the_end() -> None:
+    for events, text, whole in (
+        ((final("Igen.", 100),), "Igen.", True),
+        ((final("Igen.", 100), partial("de", 200)), "Igen. de", False),
+    ):
+        async with turn() as t:
+            manual = Manual()
+            heard = t.recognize(manual)
+            await t.play(heard, 200)
+            task = finishing(heard)
+            await settle()
+            for event in events:
+                manual.emits[0](event)
+            await t.clock.advance(400_000)
+            assert task.done() and t.counters["timeouts"] == 1
+            result = await task
+            assert (result.text, result.final) == (text, whole)
+
+
+@pytest.mark.asyncio
+async def test_waiting_audio_shortens_the_start_window() -> None:
+    """A pre-roll of 500 ms leaves 300 ms, because the 800 ms bound covers both."""
+    async with turn() as t:
+        manual = Manual()
+        manual.gates["begin"].clear()
+        heard = t.recognize(manual)
+        assert heard.feed(bytes(500 * 32))
+        await t.play(heard, 300)
+        assert t.session.live(t.fence)
+        assert not heard.feed(CHUNK)
+        await failed(t, heard, Failure.LOST)
 
 
 @pytest.mark.asyncio
