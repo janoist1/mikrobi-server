@@ -3,18 +3,28 @@
 import ctypes.util
 import hashlib
 import ipaddress
+import re
 import socket
 import sys
 import tomllib
 from collections.abc import Callable
 from functools import partial, wraps
-from importlib.metadata import distribution
+from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
 from types import FrameType
 from typing import Any
 
 from tools.gates.inventory import PACKAGE, ROOT
 from tools.gates.source import NETWORK_GRANTS, OPUS_ADAPTER, PROCESS_GRANTS, SPEECH_ADAPTER
+
+# The hook cannot see the SDK's own sockets. So tests reach only the functions that configure a
+# recognizer and feed its input. Everything that could start or connect is refused.
+SPEECH_OFFLINE = re.compile(
+    r"(audio_config|audio_stream|error|grammar|phrase_list_grammar|property_bag"
+    r"|push_audio_input_stream|speech_config)_\w+"
+    r"|recognizer_(create_speech_recognizer_from_config|get_property_bag|handle_\w+"
+    r"|\w+_set_callback)"
+)
 
 
 class NetworkBlocked(PermissionError):
@@ -103,11 +113,14 @@ def opus_library() -> str:
 def speech_library() -> str:
     """Check every native file of the installed SDK, because the core library loads the others."""
     policy = tomllib.loads((ROOT / "docs/quality/dependencies.toml").read_text())
-    wheel = distribution("azure-cognitiveservices-speech")
+    try:
+        wheel = distribution("azure-cognitiveservices-speech")
+    except PackageNotFoundError:
+        raise ValueError("the speech SDK is missing: run uv sync with --extra speech") from None
     package = Path(str(wheel.locate_file("azure/cognitiveservices/speech")))
     found = {
-        path.name: hashlib.sha256(path.read_bytes()).hexdigest()
-        for path in package.iterdir()
+        path.relative_to(package).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in package.rglob("*")
         if ".so" in path.suffixes or path.suffix == ".dylib"
     }
     if (
@@ -152,6 +165,11 @@ def audit(
         require_address(address)
     elif event in {"socket.getaddrinfo", "socket.gethostbyname"}:
         require_loopback(args[0])
+    elif event == "ctypes.dlsym":
+        speech = libraries.get(str(ROOT / SPEECH_ADAPTER))
+        if speech and getattr(args[0], "_name", None) == speech:
+            if not SPEECH_OFFLINE.fullmatch(str(args[1])):
+                raise NetworkBlocked(f"test speech SDK call is blocked: {args[1]}")
     elif event == "socket.gethostbyaddr":
         raise NetworkBlocked("test reverse DNS is blocked")
     elif event == "socket.getnameinfo":

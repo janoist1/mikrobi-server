@@ -22,8 +22,15 @@ PERMISSIVE_LICENSES = frozenset(
     "MIT BSD-2-Clause BSD-3-Clause 0BSD Apache-2.0 ISC Zlib CC0-1.0 PSF-2.0".split()
 )
 
-# Exact proprietary terms that the owner approved for one package. No other package may use them.
-PACKAGE_TERMS = {"azure-cognitiveservices-speech": "LicenseRef-Microsoft-Speech-SDK-1.53.2"}
+# Exact proprietary terms that the owner approved for one version of one package: the reference,
+# the version and the digest of its LICENSE.md. No other package may use them.
+PACKAGE_TERMS = {
+    "azure-cognitiveservices-speech": (
+        "LicenseRef-Microsoft-Speech-SDK-1.53.2",
+        "1.53.2",
+        "3339202801c0a08939229159994a66bc18425f87218ba176f220f61d340679a3",
+    )
+}
 
 
 def load(path: str) -> dict[str, Any]:
@@ -96,7 +103,11 @@ def validate_terms(name: str, entry: dict[str, Any]) -> None:
         raise ValueError(f"{name}: declared license disagrees with wheel SPDX terms")
     approved = PERMISSIVE_LICENSES | {"MPL-2.0", "LLVM-exception", "OR", "AND", "WITH"}
     if name in PACKAGE_TERMS:
-        approved = frozenset({PACKAGE_TERMS[name]})
+        reference, version, license_sha256 = PACKAGE_TERMS[name]
+        texts = [value for key, value in entry["notices"].items() if key.endswith("/LICENSE.md")]
+        if entry["version"] != version or not texts or any(t != [license_sha256] for t in texts):
+            raise ValueError(f"{name}: unapproved license version or text")
+        approved = frozenset({reference})
     if set(SPDX_TOKEN.findall(license_terms)) - approved or not entry["notices"]:
         raise ValueError(f"{name}: unapproved license expression or missing notice declarations")
     for notice in entry["notices"]:
