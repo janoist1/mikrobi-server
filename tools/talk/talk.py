@@ -32,12 +32,10 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from hashlib import sha256
 from pathlib import Path
-from statistics import median
 from tempfile import TemporaryDirectory
 from typing import Any
 from urllib.request import urlopen
 
-from mikrobi.providers.gateway.stream import ATTEMPT_UNITS, MAX_TOKENS
 from tests.integration.interop.firmware import (
     LOCK,
     ROOT,
@@ -51,6 +49,7 @@ from tests.integration.interop.firmware import (
 )
 from tests.integration.interop.scripted import write_clip
 from tools.talk import live
+from tools.talk.outcome import LENGTH_S, Session, limits, summary
 
 # The digest is the one of the entry `sdl3` in the provenance ledger of the firmware.
 SDL = "SDL3-3.4.22"
@@ -60,20 +59,22 @@ WORK = ROOT / "build/talk"
 JOBS = "4"
 
 SETTINGS = (*live.SPEECH, *live.GATEWAY, live.LOOPBACK_HTTP, live.UNMETERED)
-SDL_DRIVERS = ("SDL_VIDEO_DRIVER", "SDL_AUDIO_DRIVER")  # For a run without a screen.
-LENGTH_S = live.LENGTH_US // 1_000_000
+# Only --proba passes them on, and only as "dummy", for a run without a screen. Others, such as
+# "disk", would save the audio.
+SDL_DRIVERS = ("SDL_VIDEO_DRIVER", "SDL_AUDIO_DRIVER")
 READY_S = 30
 STOP_S = 15  # Longer than the hard exit of the server.
 LAST_S = 60  # For the turn that runs when a limit is reached.
-EURO_PER_RECOGNIZED_MS = 1 / 3_600_000
-EURO_PER_CHARACTER = 16 / 1e6
-EURO_PER_MODEL_UNIT = 25 / 1e6  # As if all of it were output.
-
-# Runs the robot and asks it to end once stdin closes. The descriptor is copied, because a shell
-# gives its background jobs an empty stdin.
+# Runs the robot and asks it to end once stdin closes. After five seconds it is killed, because
+# one that hangs in a device cannot hear the request, and this process may be gone. The descriptor
+# is copied, because a shell gives its background jobs an empty stdin.
 TIED = """exec 3<&0
 "$@" 3<&- & robot=$!
-{ cat <&3; kill "$robot"; } >/dev/null 2>&1 & exec 3<&-
+{
+    cat <&3; kill "$robot"
+    for _ in 1 2 3 4 5; do kill -0 "$robot" || exit; sleep 1; done
+    kill -9 "$robot"
+} >/dev/null 2>&1 & exec 3<&-
 wait "$robot"
 """
 
@@ -89,14 +90,6 @@ KEYS = """Billentyűk a robot ablakában:
   szóköz  beszélgetés indítása, a kérdés lezárása, vagy a válasz félbeszakítása
   g  köszönés    w  ébresztés    c  megszakítás    q  kilépés
 Ebben a terminálban a Ctrl-C is mindent leállít."""
-QUESTIONS = """Ezekre válaszolj magadnak, és írd fel:
-  [ ] Megértette, amit mondtál?
-  [ ] Jól hallható és érthető volt a válasz?
-  [ ] A válasz után magától figyelt tovább, és ment a folytatás?
-  [ ] A szóköz lezárta a kérdést, illetve elhallgattatta a választ?
-  [ ] A megszakítás (c) azonnali volt, és semmi régi nem szólt utána?
-  [ ] Megszakítás után ment az újrapróbálás?
-  [ ] A szem követte, hogy figyel, gondolkodik vagy beszél?"""
 
 
 class Stop(Exception):
@@ -110,35 +103,8 @@ class Plan:
     devices: tuple[str, ...]
     steps: tuple[str, ...] = ()
     secrets: dict[str, str] = field(default_factory=dict, repr=False)
+    drivers: dict[str, str] = field(default_factory=dict)
     length_s: float = LENGTH_S
-
-
-@dataclass
-class Session:
-    """What both processes said. Numbers and fixed words only."""
-
-    server: list[dict[str, Any]] = field(default_factory=list)
-    robot: list[dict[str, Any]] = field(default_factory=list)
-    over: asyncio.Event = field(default_factory=asyncio.Event)
-    idle: asyncio.Event = field(default_factory=asyncio.Event)
-    ended: str = ""
-
-    def hear_server(self, line: dict[str, Any]) -> None:
-        self.server.append(line)
-        if line.get("event") == "trial_over":
-            self.over.set()
-
-    def hear_robot(self, line: dict[str, Any]) -> None:
-        self.robot.append(line)
-        name = str(line.get("name"))
-        if name in ("talk", "wake_scripted", "listen_open"):
-            self.idle.clear()
-        elif name.startswith("turn_") or name in ("peer_cancel", "cancel", "offline"):
-            self.idle.set()
-
-    @property
-    def trial(self) -> dict[str, Any]:
-        return next((line for line in self.server if line.get("event") == "trial_closed"), {})
 
 
 # What has to be there
@@ -308,6 +274,34 @@ async def listen(process: Process, hear: Callable[[dict[str, Any]], None]) -> No
             hear(json.loads(raw))
 
 
+async def facts_of(server: Process, stop: asyncio.Event) -> dict[str, Any]:
+    """What the server says once it is ready. A stop or a server that does not start raises."""
+    assert server.stdout is not None
+    said: list[str] = []
+    stopped = asyncio.create_task(stop.wait())
+    line = asyncio.create_task(server.stdout.readline())
+    try:
+        async with asyncio.timeout(READY_S):
+            while True:
+                await asyncio.wait({line, stopped}, return_when="FIRST_COMPLETED")
+                if stop.is_set():
+                    raise Stop("Megszakítottad. A robot el sem indult, a mikrofon zárva maradt.")
+                if not (raw := line.result()):
+                    break
+                with suppress(ValueError):
+                    facts: dict[str, Any] = json.loads(raw)
+                    if facts.get("event") == "ready":
+                        return facts
+                    said += [str(facts[key]) for key in ("event", "error") if key in facts]
+                line = asyncio.create_task(server.stdout.readline())
+    except TimeoutError:
+        said.append("időtúllépés")
+    finally:
+        stopped.cancel()
+        line.cancel()
+    raise Stop(f"A szerver nem indult el ({', '.join(said) or 'nem mondott okot'}).")
+
+
 async def watch(plan: Plan, session: Session, stop: asyncio.Event, *both: Process) -> str:
     """Wait for the first reason to end, and say it."""
     server, robot = both
@@ -341,34 +335,34 @@ async def watch(plan: Plan, session: Session, stop: asyncio.Event, *both: Proces
 
 
 async def converse(plan: Plan) -> Session:
-    """Pre: a live plan was confirmed. Post: no process and no private file is left."""
+    """Pre: a live plan was confirmed. Post: no process and no private file is left.
+
+    Raises Stop only before the robot runs. After that a failure is in the session, because what
+    was said and paid until then still counts.
+    """
     session, stop, loop = Session(), asyncio.Event(), asyncio.get_running_loop()
     session.idle.set()
-    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    # Ctrl-Z too: the robot is in another group, so its microphone would stay open.
+    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGTSTP):
         loop.add_signal_handler(number, stop.set)
     with TemporaryDirectory(prefix="mikrobi-talk-", ignore_cleanup_errors=True) as name:
         folder = Path(name)
         command = [sys.executable, "-m", "addon.v1", "--providers", plan.providers]
         env = environment() | plan.secrets | {"TMPDIR": name}
         server = await start([*command, "--households", "1"], env)
-        assert server.stdin is not None and server.stdout is not None
+        assert server.stdin is not None
         readers: list[asyncio.Task[None]] = []
         try:
-            facts: dict[str, Any] = {}
-            with suppress(TimeoutError, ValueError):
-                async with asyncio.timeout(READY_S):
-                    facts = json.loads(await server.stdout.readline())
-            if facts.get("event") != "ready":
-                raise Stop("A szerver nem indult el.")
+            facts = await facts_of(server, stop)
             readers.append(asyncio.create_task(listen(server, session.hear_server)))
-            drivers = {key: os.environ[key] for key in SDL_DRIVERS if key in os.environ}
-            robot_env = environment() | drivers
             tied = ["/bin/sh", "-c", TIED, "robot", *robot_command(plan, facts, folder)]
-            robot = await start(tied, robot_env)
+            robot = await start(tied, environment() | plan.drivers)
             assert robot.stdin is not None
             readers.append(asyncio.create_task(listen(robot, session.hear_robot)))
             try:
                 session.ended = await watch(plan, session, stop, server, robot)
+            except Stop as reason:
+                session.failure = str(reason)
             finally:
                 robot.stdin.close()
                 await finish(robot)
@@ -381,28 +375,6 @@ async def converse(plan: Plan) -> Session:
 
 
 # What the user reads
-
-
-def euro(value: float) -> str:
-    return f"{value:.3f}".replace(".", ",") + " EUR"
-
-
-def limits(unmetered: bool) -> str:
-    attempt = ((ATTEMPT_UNITS - MAX_TOKENS) * 5 + MAX_TOKENS * 25) / 1e6
-    model = (
-        "  A gateway nem jelent fogyasztást, ezért a modell költsége ismeretlen. Csak a kérések\n"
-        f"  száma korlátozza: legfeljebb {live.REQUESTS}."
-        if unmetered
-        else f"  A modell egy kérése legfeljebb {euro(attempt)}, ha a gateway betartja a max_tokens\n"
-        "  korlátot. Ha nem, az az egy kérés többe is kerülhet, és utána a próba véget ér."
-    )
-    return (
-        "Keret: "
-        + ("a beszédszolgáltatásra " if unmetered else "összesen ")
-        + f"legfeljebb 1 EUR, {LENGTH_S // 60} perc, {live.TURNS} forduló,\n"
-        f"  {live.RECOGNIZED_US // 60_000_000} perc felismert hang és {live.SYNTHESIZED_CHARS} "
-        f"karakter szintézis. Listaárral számolva, áfa nélkül.\n{model}"
-    )
 
 
 def confirmed(unmetered: bool) -> bool:
@@ -422,72 +394,6 @@ def confirmed(unmetered: bool) -> bool:
         return False
 
 
-def waits(events: list[dict[str, Any]], end: str) -> list[float]:
-    """Milliseconds from the end of each question to its first `end`."""
-    asked: dict[tuple[int, int], int] = {}
-    found: dict[tuple[int, int], float] = {}
-    session = 0  # Each one counts its turns from 1.
-    for event in events:
-        name, turn = event.get("name"), (session, event.get("turn", 0))
-        if name == "online":
-            session += 1
-        elif name in ("listen_closed", "listen_stop"):
-            asked.setdefault(turn, event["at_us"])
-        elif name == end and turn in asked:
-            found.setdefault(turn, (event["at_us"] - asked[turn]) / 1_000)
-    return list(found.values())
-
-
-def cost(trial: Mapping[str, Any]) -> str:
-    if not trial:
-        return "  Becsült költség: 0 EUR (helyi dublőrök)"
-    speech = trial["recognized_ms"] * EURO_PER_RECOGNIZED_MS
-    voice = trial["synthesized_chars"] * EURO_PER_CHARACTER
-    units = trial["model_units"]
-    known = units != "unknown"
-    model = units * EURO_PER_MODEL_UNIT if known else 0
-    return (
-        "  Becsült költség, felső becslés listaárral, áfa nélkül:\n"
-        f"    felismerés {euro(speech)} ({trial['recognized_ms'] / 1_000:.0f} s)\n"
-        f"    szintézis  {euro(voice)} ({trial['synthesized_chars']} karakter)\n"
-        + (
-            f"    modell     {euro(model)} ({units} token)\n    együtt     "
-            if known
-            else "    modell     ismeretlen\n    együtt     ismeretlen, a modell nélkül "
-        )
-        + euro(speech + voice + model)
-    )
-
-
-def summary(session: Session, live_run: bool) -> str:
-    report = next((line for line in session.robot if line.get("type") == "report"), {})
-    lines = [session.ended, "", "Összegzés"]
-    names = {
-        "teljes forduló": ("turns_completed",),
-        "üres": ("turns_empty",),
-        "megszakítás": ("cancels",),
-        "hibás": ("turns_failed", "turns_broken", "turns_busy", "turns_expired"),
-    }
-    counts = {name: sum(report.get(key, 0) for key in keys) for name, keys in names.items()}
-    lines.append("  " + ", ".join(f"{name}: {count}" for name, count in counts.items()))
-    phases = {"szöveg": "transcript", "első hang": "play"}
-    for name, event in phases.items():
-        if found := waits(session.robot, event):
-            middle, worst = f"{median(found):.0f}", f"{max(found):.0f}"
-            lines.append(
-                f"  A kérdés lezárásától, {name}: középen {middle} ms, legrosszabb {worst} ms"
-            )
-    if live_run and not session.trial:
-        lines.append("  Becsült költség: ismeretlen, a szerver nem adott záró jelentést")
-    else:
-        lines.append(cost(session.trial))
-    if session.trial.get("reason") == "usage":
-        lines.append(
-            "  A gateway egy kérésnél nem jelentett elfogadható fogyasztást, ezért állt le."
-        )
-    return "\n".join([*lines, "", QUESTIONS])
-
-
 def main(args: list[str]) -> int:
     mode = args[0] if args else ""
     if len(args) > 1 or mode not in ("", "--proba", "--ellenorzes"):
@@ -502,7 +408,8 @@ def main(args: list[str]) -> int:
             return 0
         sim = build()
         if mode == "--proba":
-            plan = Plan(sim, "doubles", ("--window", "--speaker"), PROBA)
+            dummies = {name: "dummy" for name in SDL_DRIVERS if os.environ.get(name) == "dummy"}
+            plan = Plan(sim, "doubles", ("--window", "--speaker"), PROBA, drivers=dummies)
             print(
                 "Próba dublőrökkel, mikrofon nélkül. Beszéd helyett sípolást hallasz.", flush=True
             )
@@ -514,8 +421,11 @@ def main(args: list[str]) -> int:
             devices = ("--window", "--speaker", "--microphone")
             plan = Plan(sim, "tools.talk.live:live", devices, secrets=secrets)
             print(f"\n{KEYS}\n", flush=True)
-        print(summary(asyncio.run(converse(plan)), mode == ""))
-        return 0
+        session = asyncio.run(converse(plan))
+        print(summary(session, mode == ""))
+        if session.failure:
+            print(f"\n{session.failure}")
+        return 1 if session.failure else 0
     except Stop as reason:
         print(reason)
         return 1

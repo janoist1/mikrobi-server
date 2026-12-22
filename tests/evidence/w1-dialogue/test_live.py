@@ -173,10 +173,13 @@ def test_request_without_an_accepted_report_ends_the_run(
     assert purse.reserve_usage(who, ATTEMPT_UNITS) is None, "two requests at once"
     assert purse.settle_usage(first, used)
     assert budget.over is purse.stopped is stops
+    purse.report("trial_closed")
+    units = "unknown" if stops else used
+    counts = {"recognized_ms": 0, "synthesized_chars": 0, "model_units": units}
+    assert lines == [{"event": "trial_closed", "turns": 1, **counts}]
     assert (purse.reserve_usage(who, ATTEMPT_UNITS) is None) is stops
     purse.report("trial_closed")
-    counts = {"recognized_ms": 0, "synthesized_chars": 0, "model_units": used}
-    assert lines == [{"event": "trial_closed", "turns": 1, **counts}]
+    assert lines[1]["model_units"] == "unknown", "the open request may cost anything"
 
 
 @pytest.mark.parametrize(
@@ -488,7 +491,7 @@ async def test_gateway_that_reports_no_usage_gets_one_request(
         assert await made.ask() == "cancel"
         assert made.robot.last("cancel")["reason"] == "timeout"
         assert len(made.cloud.asked) == 1 and len(made.cloud.recognizers) == 1
-    assert lines[-1]["turns"] == 1 and lines[-1]["model_units"] == ATTEMPT_UNITS
+    assert lines[-1]["turns"] == 1 and lines[-1]["model_units"] == "unknown"
     assert (lines[-1]["event"], lines[-1]["reason"]) == ("trial_closed", "usage")
     private(lines)
 

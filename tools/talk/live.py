@@ -20,7 +20,7 @@ What it reports on stdout, numbers and fixed words only:
     trial_over         no turn starts any more, the last one may still run
     trial_closed       reason=usage|limit|stopped and the counts at the end
 
-model_units is "unknown" as soon as one unmetered request had no usage report.
+model_units is "unknown" as soon as one request had no accepted usage report, or still runs.
 
 Spend. The Trial and the gateway's reserve bound what is requested. The prices are list
 prices as the author knew them on 2026-12-22, without VAT. The public Azure price list for
@@ -195,14 +195,15 @@ class Purse:
         return self._ledger.commit(reservation, used)
 
     def report(self, event: str, **fields: str) -> None:
-        trial = self._trial
+        trial, used = self._trial, self._budget.used
         report(
             event,
             **fields,
             turns=TURNS - trial.turns_left - self._unused,
             recognized_ms=(RECOGNIZED_US - trial.recognized_us_left) // 1_000,
             synthesized_chars=SYNTHESIZED_CHARS - trial.synthesized_chars_left,
-            model_units="unknown" if self._allowed > 1 and self._unreported else self._budget.used,
+            # The reserve of a request without a report is no upper bound of what it cost.
+            model_units="unknown" if self._unreported or self._budget.reserved else used,
         )
 
 

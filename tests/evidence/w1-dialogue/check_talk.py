@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tarfile
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import suppress
 from hashlib import sha256
 from pathlib import Path
@@ -20,7 +20,7 @@ import pytest
 
 from tests.integration.interop.check_gate import fake
 from tests.integration.interop.firmware import ROOT, VARIABLE, Build, environment
-from tools.talk import live, talk
+from tools.talk import live, outcome, talk
 
 SECRETS = {
     "MIKROBI_TALK_SPEECH_KEY": "syntheticSpeechKey",
@@ -35,9 +35,9 @@ ENDLESS = ("wait online", "talk c3", "wait playing", "sleep 60000", "quit")
 HOLD = """
 import asyncio, sys
 from pathlib import Path
-from tools.talk import talk
+from tools.talk import outcome, talk
 plan = talk.Plan(Path(sys.argv[1]), "doubles", (), tuple(sys.argv[2].split(",")))
-print(talk.summary(asyncio.run(talk.converse(plan)), False))
+print(outcome.summary(asyncio.run(talk.converse(plan)), False))
 """
 
 
@@ -50,26 +50,99 @@ def folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return private
 
 
-def processes(folder: Path) -> list[int]:
-    """What has a file or its temporary directory in this folder: servers and robots."""
-    if sys.platform == "linux":
-        found = []
-        for entry in Path("/proc").glob("[0-9]*"):
-            with suppress(OSError):
-                said = (entry / "cmdline").read_bytes() + (entry / "environ").read_bytes()
-                if os.fsencode(folder) in said:
-                    found.append(int(entry.name))
+class Tracked:
+    """The processes of a run, by number only. The environment of a process is never read."""
+
+    def __init__(self) -> None:
+        self.roots: set[int] = set()
+        self.seen: set[int] = set()
+        self.groups: set[int] = set()
+
+    @staticmethod
+    def table() -> dict[int, tuple[int, int]]:
+        """Parent and group of each process that has not ended."""
+        columns = ["ps", "-A", "-o", "pid=,ppid=,pgid=,state="]
+        shown = subprocess.run(columns, capture_output=True, text=True, check=True)
+        rows = [line.split() for line in shown.stdout.splitlines()]
+        found = {int(row[0]): (int(row[1]), int(row[2])) for row in rows if row[3][0] != "Z"}
+        assert os.getpid() in found, "the process list is not complete"
         return found
-    shown = subprocess.run(["ps", "-axEww", "-o", "pid=,command="], capture_output=True, text=True)
-    lines = [line.split(maxsplit=1) for line in shown.stdout.splitlines()]
-    return [int(pid) for pid, *rest in lines if rest and str(folder) in rest[0]]
+
+    def follow(self) -> set[int]:
+        """The roots and all below them, remembered for after the end of their parents."""
+        table = self.table()
+        found = self.roots & table.keys()
+        while more := {pid for pid, (parent, _) in table.items() if parent in found} - found:
+            found |= more
+        self.seen |= found
+        self.groups |= {table[pid][1] for pid in found} - {os.getpgrp()}
+        return found
+
+    def left(self) -> list[int]:
+        table = self.table().items()
+        return [pid for pid, (_, group) in table if pid in self.seen or group in self.groups]
+
+    def gone(self, within_s: float = 0) -> bool:
+        assert self.seen, "nothing was tracked"
+        until = time.monotonic() + within_s
+        while (left := self.left()) and time.monotonic() < until:
+            time.sleep(0.1)
+        return not left
 
 
-def gone(folder: Path, within_s: float = 20) -> bool:
-    until = time.monotonic() + within_s
-    while processes(folder) and time.monotonic() < until:
-        time.sleep(0.1)
-    return not processes(folder)
+@pytest.fixture(autouse=True)
+def tracked(monkeypatch: pytest.MonkeyPatch) -> Iterator[Tracked]:
+    """Knows what talk.start() starts here. What a test starts itself is added by hand.
+
+    A failed test must not leave a process either, so the rest is killed at the end."""
+    found, begin = Tracked(), talk.start
+
+    async def start(command: Sequence[str], env: Mapping[str, str]) -> asyncio.subprocess.Process:
+        process = await begin(command, env)
+        found.roots.add(process.pid)
+        found.groups.add(process.pid)  # Its own group, also if it has ended already.
+        found.follow()
+        return process
+
+    monkeypatch.setattr(talk, "start", start)
+    yield found
+    for pid in found.left():
+        with suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
+
+
+def test_the_process_check_sees_a_bare_child_and_its_own_failure(
+    tracked: Tracked, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The child has no environment and no path of ours, and it outlives its parent."""
+    command = ["/bin/sh", "-c", "sleep 60 & read _"]
+    parent = subprocess.Popen(command, env={}, stdin=subprocess.PIPE, start_new_session=True)
+    tracked.roots.add(parent.pid)
+    until = time.monotonic() + 10
+    while len(tracked.follow()) < 2 and time.monotonic() < until:
+        time.sleep(0.05)
+    parent.communicate(timeout=10)
+    try:
+        assert len(tracked.left()) == 1 and not tracked.gone()
+    finally:
+        os.killpg(parent.pid, signal.SIGKILL)
+    assert tracked.gone(10)
+    with monkeypatch.context() as patch:
+        patch.setenv("PATH", "")
+        with pytest.raises(OSError):
+            tracked.gone()
+    for code, error in ((1, subprocess.CalledProcessError), (0, AssertionError)):
+        silent = f"import sys; sys.exit({code})"
+        run = subprocess.run
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                "subprocess.run",
+                lambda _, silent=silent, run=run, **more: run(
+                    [sys.executable, "-c", silent], **more
+                ),
+            )
+            with pytest.raises(error):
+                tracked.gone()
 
 
 def private_files(folder: Path) -> list[Path]:
@@ -78,44 +151,44 @@ def private_files(folder: Path) -> list[Path]:
 
 
 @pytest.mark.asyncio
-async def test_the_trial_run_ends_by_itself(sim: Build, folder: Path) -> None:
+async def test_the_trial_run_ends_by_itself(sim: Build, folder: Path, tracked: Tracked) -> None:
     session = await talk.converse(talk.Plan(sim.sim, "doubles", (), talk.PROBA))
-    said = talk.summary(session, False)
+    said = outcome.summary(session, False)
     assert said.startswith("Kiléptél.")
     assert "teljes forduló: 3, üres: 0, megszakítás: 2, hibás: 0" in said
-    assert "0 EUR (helyi dublőrök)" in said and "első hang: középen" in said
+    assert "0 EUR (helyi dublőrök)" in said and "első hang (lehet töltelék is): középen" in said
     assert "A szem követte" in said
-    assert gone(folder, 0) and not list(folder.iterdir())
+    assert tracked.gone() and not list(folder.iterdir())
 
 
 @pytest.mark.asyncio
 async def test_a_limit_ends_the_run(
-    sim: Build, folder: Path, capsys: pytest.CaptureFixture[str]
+    sim: Build, folder: Path, tracked: Tracked, capsys: pytest.CaptureFixture[str]
 ) -> None:
     session = await talk.converse(talk.Plan(sim.sim, CAPPED, (), ENDLESS))
     assert "Elfogyott a keret" in capsys.readouterr().out
-    said = talk.summary(session, True)
+    said = outcome.summary(session, True)
     assert said.startswith("A keret elfogyott.")
     assert "teljes forduló: 1" in said, "the last turn was cut"
     assert "felismerés 0,010 EUR" in said and "szintézis  0,016 EUR" in said
     assert "modell     ismeretlen" in said and "nélkül 0,026 EUR" in said
-    assert gone(folder, 0) and not list(folder.iterdir())
+    assert tracked.gone() and not list(folder.iterdir())
 
 
 @pytest.mark.asyncio
 async def test_the_length_ends_the_run_too(
-    sim: Build, folder: Path, capsys: pytest.CaptureFixture[str]
+    sim: Build, folder: Path, tracked: Tracked, capsys: pytest.CaptureFixture[str]
 ) -> None:
     steps = ("wait online", "sleep 60000")
     plan = talk.Plan(sim.sim, "doubles", (), steps, length_s=1)
     session = await talk.converse(plan)
     assert session.ended == "A keret elfogyott."
-    assert gone(folder, 0) and not list(folder.iterdir())
+    assert tracked.gone() and not list(folder.iterdir())
 
 
 @pytest.mark.asyncio
 async def test_a_killed_server_leaves_nothing(
-    sim: Build, folder: Path, monkeypatch: pytest.MonkeyPatch
+    sim: Build, folder: Path, tracked: Tracked, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     begin = talk.start
 
@@ -131,9 +204,68 @@ async def test_a_killed_server_leaves_nothing(
 
     started: list[asyncio.subprocess.Process] = []
     monkeypatch.setattr(talk, "start", start)
-    with pytest.raises(talk.Stop, match="váratlanul leállt"):
-        await talk.converse(talk.Plan(sim.sim, "doubles", (), ENDLESS))
-    assert gone(folder, 0) and not list(folder.iterdir())
+    session = await talk.converse(talk.Plan(sim.sim, "doubles", (), ENDLESS))
+    assert "váratlanul leállt" in session.failure
+    assert "ismeretlen, a szerver nem adott záró" in outcome.summary(session, True)
+    assert tracked.gone() and not list(folder.iterdir())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGTSTP])
+async def test_a_stop_while_the_server_starts_starts_no_robot(
+    number: int, folder: Path, tmp_path: Path, tracked: Tracked, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    begin, commands = talk.start, []
+
+    async def start(command: Sequence[str], env: Mapping[str, str]) -> asyncio.subprocess.Process:
+        commands.append(command)
+        process = await begin(command, env)
+        if len(commands) == 1:
+            os.kill(os.getpid(), number)
+        return process
+
+    monkeypatch.setattr(talk, "start", start)
+    robot = fake(tmp_path, "sleep 1")
+    with pytest.raises(talk.Stop, match="a mikrofon zárva maradt"):
+        await talk.converse(talk.Plan(robot, "doubles", ("--microphone",)))
+    assert len(commands) == 1 and "addon.v1" in commands[0]
+    assert tracked.gone() and not list(folder.iterdir())
+
+
+@pytest.mark.asyncio
+async def test_a_server_that_does_not_start_says_why(folder: Path, tmp_path: Path) -> None:
+    """The live set without its settings. The names of the variables are not repeated."""
+    with pytest.raises(talk.Stop) as raised:
+        await talk.converse(talk.Plan(fake(tmp_path, "exit 0"), "tools.talk.live:live", ()))
+    assert "nem indult el (settings_rejected" in str(raised.value)
+    assert "MIKROBI" not in str(raised.value)
+
+
+@pytest.mark.asyncio
+async def test_the_summary_survives_a_crash_of_the_robot(folder: Path, tmp_path: Path) -> None:
+    said = [
+        {"type": "event", "name": name, "turn": 1, "at_us": at}
+        for at, name in enumerate(("online", "listen_closed", "play", "turn_ok", "cancel"))
+    ]
+    lines = "; ".join(f"echo '{json.dumps(line)}'" for line in said)
+    robot = fake(tmp_path, f"{lines}; exit 3")
+    session = await talk.converse(talk.Plan(robot, CAPPED, ()))
+    assert "hibával állt le (3)" in session.failure
+    shown = outcome.summary(session, True)
+    assert "teljes forduló: 1, üres: 0, megszakítás: 1, hibás: 0" in shown
+    assert "felismerés 0,010 EUR" in shown and "együtt     ismeretlen" in shown
+
+
+def test_a_robot_that_ignores_the_request_is_killed(tmp_path: Path, tracked: Tracked) -> None:
+    """As when it hangs in a device. Nobody but the shell is left to end it."""
+    stuck = fake(tmp_path, "trap '' TERM; echo on; while :; do sleep 0.1; done")
+    tied = ["/bin/sh", "-c", talk.TIED, "robot", str(stuck)]
+    shell = subprocess.Popen(tied, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    assert shell.stdout is not None and shell.stdout.readline() == b"on\n"
+    tracked.roots.add(shell.pid)
+    tracked.follow()
+    shell.communicate(timeout=12)  # It closes stdin.
+    assert shell.returncode == 128 + signal.SIGKILL
 
 
 def test_a_robot_that_never_connects_ends_with_its_launcher(tmp_path: Path) -> None:
@@ -147,8 +279,10 @@ def test_a_robot_that_never_connects_ends_with_its_launcher(tmp_path: Path) -> N
     assert (shell.returncode, said) == (0, b"asked\n")
 
 
-@pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGTERM, signal.SIGKILL])
-def test_the_end_of_the_launcher_ends_all(sim: Build, folder: Path, number: int) -> None:
+@pytest.mark.parametrize("number", [signal.SIGINT, signal.SIGTERM, signal.SIGTSTP, signal.SIGKILL])
+def test_the_end_of_the_launcher_ends_all(
+    sim: Build, folder: Path, tracked: Tracked, number: int
+) -> None:
     launcher = subprocess.Popen(
         [sys.executable, "-c", HOLD, str(sim.sim), ",".join(ENDLESS)],
         cwd=ROOT,
@@ -157,13 +291,15 @@ def test_the_end_of_the_launcher_ends_all(sim: Build, folder: Path, number: int)
         text=True,
         start_new_session=True,
     )
+    tracked.roots.add(launcher.pid)
     until = time.monotonic() + 30
-    while not list(folder.rglob("scenario.txt")) or len(processes(folder)) < 3:
+    # The launcher, the server, the shell, its watch and the robot.
+    while not list(folder.rglob("scenario.txt")) or len(tracked.follow()) < 5:
         assert launcher.poll() is None and time.monotonic() < until
         time.sleep(0.1)
     launcher.send_signal(number)
     said, _ = launcher.communicate(timeout=40)
-    assert gone(folder)
+    assert tracked.gone(20)
     if number == signal.SIGKILL:
         assert not private_files(folder)
     else:
@@ -178,6 +314,7 @@ async def test_only_the_server_gets_the_settings(
     """The robot writes down what it can see of them, and which files lie around."""
     for name, value in SECRETS.items():
         monkeypatch.setenv(name, value)
+    monkeypatch.setenv("SDL_AUDIO_DRIVER", "disk")
     seen = tmp_path / "seen"
     robot = fake(tmp_path, f'(env; echo "$@"; cat "{folder}"/*/*/h1d1 "{folder}"/*/*.txt) > {seen}')
     plan = talk.Plan(robot, "doubles", ("--window",), ENDLESS, SECRETS)
@@ -194,6 +331,7 @@ async def test_only_the_server_gets_the_settings(
     await talk.converse(plan)
     text = seen.read_text()
     assert "--window" in text and "--microphone" not in text
+    assert "SDL_" not in environments[1]
     for value in SECRETS.values():
         assert value in environments[0]
         assert value not in text + environments[1] + "".join(commands) + repr(plan)
@@ -221,9 +359,9 @@ def owner(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[talk.Plan]:
         monkeypatch.setenv(name, value)
     plans: list[talk.Plan] = []
 
-    def converse(plan: talk.Plan) -> talk.Session:
+    def converse(plan: talk.Plan) -> outcome.Session:
         plans.append(plan)
-        return talk.Session()
+        return outcome.Session()
 
     monkeypatch.setattr(talk, "build", lambda: tmp_path / "sim")
     monkeypatch.setattr(talk, "converse", converse)
@@ -270,11 +408,39 @@ def test_the_trial_run_needs_no_yes_and_opens_no_microphone(owner: list[talk.Pla
     assert plan.providers == "doubles"
 
 
+def test_only_the_trial_run_takes_a_driver_and_only_the_dummy(
+    owner: list[talk.Plan], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With "disk" SDL would write what is played into a file and read the microphone from one."""
+    monkeypatch.setattr("builtins.input", lambda prompt: "igen")
+    monkeypatch.setenv("SDL_VIDEO_DRIVER", "dummy")
+    monkeypatch.setenv("SDL_AUDIO_DRIVER", "disk")
+    assert (talk.main([]), talk.main(["--proba"])) == (0, 0)
+    live_plan, trial_plan = owner
+    assert live_plan.drivers == {} and trial_plan.drivers == {"SDL_VIDEO_DRIVER": "dummy"}
+
+
+def test_a_failure_comes_after_the_summary(
+    owner: list[talk.Plan], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    broken = outcome.Session(failure="Elromlott.")
+    monkeypatch.setattr(talk, "converse", lambda plan: broken)
+    assert talk.main(["--proba"]) == 1
+    said = capsys.readouterr().out
+    assert 0 < said.index("Összegzés") < said.index("Becsült költség") < said.index("Elromlott.")
+
+
+def test_a_small_cost_is_not_shown_as_nothing() -> None:
+    shown = [outcome.euro(value) for value in (0, 0.00016, 0.00099, 0.001, 0.0256)]
+    under = "0,001 EUR alatt"
+    assert shown == ["0,000 EUR", under, under, "0,001 EUR", "0,026 EUR"]
+
+
 def test_an_unmetered_gateway_is_never_shown_as_free() -> None:
-    assert "ismeretlen" in talk.limits(True) and str(live.REQUESTS) in talk.limits(True)
+    assert "ismeretlen" in outcome.limits(True) and str(live.REQUESTS) in outcome.limits(True)
     counts = {"recognized_ms": 0, "synthesized_chars": 0}
-    assert "modell     ismeretlen" in talk.cost(counts | {"model_units": "unknown"})
-    assert "modell     0,025 EUR" in talk.cost(counts | {"model_units": 1_000})
+    assert "modell     ismeretlen" in outcome.cost(counts | {"model_units": "unknown"})
+    assert "modell     0,025 EUR" in outcome.cost(counts | {"model_units": 1_000})
 
 
 def test_only_the_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
