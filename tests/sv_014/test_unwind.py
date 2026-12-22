@@ -4,11 +4,13 @@ import asyncio
 import gc
 
 import pytest
-from aiohttp import TCPConnector, ThreadedResolver
+from aiohttp import ClientTimeout, TCPConnector, ThreadedResolver
 from aiohttp.abc import ResolveResult
 from aiohttp.client_proto import ResponseHandler
 
-from mikrobi.providers.gateway.client import TOTAL_US, open_gateway
+from mikrobi.dialogue.prompt import Prompt
+from mikrobi.providers.gateway import client
+from mikrobi.providers.gateway.client import TOTAL_US, GatewayError, open_gateway
 from mikrobi.providers.gateway.stream import ATTEMPT_UNITS
 from mikrobi.sessions.core.ports import Fence
 from tests.harness.clock import Clock, settle
@@ -208,3 +210,123 @@ async def test_provider_disconnect_has_nothing_left_to_cancel(
         assert marks["server_model_cancel_dispatched"] is None
         assert marks["server_cancel_dispatch_complete"] is None
         assert service.directory.inspect_device_usage("sim").used == 1 + ATTEMPT_UNITS
+
+
+@pytest.mark.parametrize("cause", ["timer", "read", "event"])
+async def test_caller_cannot_outlive_a_failed_attempt(
+    monkeypatch: pytest.MonkeyPatch, cause: str
+) -> None:
+    clock, service = Clock(), Service(device=100_000, household=100_000)
+    run = Run(service, clock, service.admitted("sim"))
+    peer = SilentPeer()
+    stall_network(monkeypatch, peer, "body")
+    continued: list[str] = []
+
+    async def work(f: Fence) -> str:
+        assert run.scope is not None
+        try:
+            await gateway.stream(run.session, f, Prompt(run.scope, f, "x"), run.emit)
+        except GatewayError:
+            await clock.delay(5_000_000)
+            continued.append("apology")
+        return "end"
+
+    async with open_gateway(CONFIG, service.access, clock) as gateway, run.session.open():
+        fence = run.session.start(1, work, "cancel")
+        await settle()
+        peer.headers()
+        await settle()
+        if cause == "timer":
+            await clock.advance(TOTAL_US)
+        elif cause == "read":
+            peer.protocol._on_read_timeout()
+        else:
+            peer.protocol.data_received(BAD_EVENT)
+        await clock.advance(200_000)
+        assert run.peer.sent == ["cancel"] and not run.peer.closed and not continued
+        assert run.session.trace.counters.get("timeouts", 0) == (cause != "event")
+        assert run.session.acknowledge(fence) and await run.session.settled()
+        peer.protocol.connection_lost(None)
+
+
+@pytest.mark.parametrize("phase", ["dns", "connect", "headers", "body"])
+async def test_configured_limits_end_a_stalled_attempt(
+    monkeypatch: pytest.MonkeyPatch, phase: str
+) -> None:
+    """Real loop timers with short limits. The virtual deadline never comes."""
+    waits = phase in ("dns", "connect")
+    limits = ClientTimeout(total=30, connect=0.02 if waits else 30, sock_read=30 if waits else 0.02)
+    monkeypatch.setattr(client, "LIMITS", limits)
+    clock, service = Clock(), Service(device=100_000, household=100_000)
+    run = Run(service, clock, service.admitted("sim"))
+    peer = SilentPeer()
+    stall_network(monkeypatch, peer, phase)
+    fenced = asyncio.Event()
+    async with (
+        asyncio.timeout(2),
+        open_gateway(CONFIG, service.access, clock) as gateway,
+        run.session.open(),
+    ):
+        run.begin(gateway)
+        assert run.session.on_cancel(run.fence, "asr", lambda _: fenced.set())
+        await settle()
+        if phase == "body":
+            peer.headers()
+        await fenced.wait()
+        await settle()
+        assert str(run.error) == "gateway timeout" and run.peer.sent == ["cancel"]
+        assert run.session.trace.counters["timeouts"] == 1
+        assert bool(peer.posts) is not waits
+        peer.protocol.connection_lost(None)
+
+
+async def test_slow_lookup_blocks_only_until_it_returns(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(client, "LIMITS", ClientTimeout(total=30, connect=0.02))
+    clock, service = Clock(), Service(device=100_000, household=100_000)
+    run = Run(service, clock, service.admitted("sim"))
+    answers: list[asyncio.Event] = []
+
+    async def lookup(*args: object, **kwargs: object) -> None:
+        answers.append(asyncio.Event())
+        await answers[-1].wait()
+        raise OSError
+
+    async def attempt(gateway: client.Gateway, number: int) -> None:
+        fenced = asyncio.Event()
+        run.begin(gateway, number)
+        assert run.session.on_cancel(run.fence, "asr", lambda _: fenced.set())
+        await fenced.wait()
+        await settle()
+        assert run.session.acknowledge(run.fence) and await run.session.settled()
+
+    monkeypatch.setattr(ThreadedResolver, "resolve", lookup)
+    async with asyncio.timeout(2):
+        async with open_gateway(CONFIG, service.access, clock) as gateway, run.session.open():
+            await attempt(gateway, 1)
+            await attempt(gateway, 2)
+            assert len(answers) == 1
+            answers[0].set()
+            await settle()
+            await attempt(gateway, 3)
+            assert len(answers) == 2
+        # Exit did not wait for the second lookup, which never answers.
+
+
+async def test_complete_reply_on_a_closing_connection_is_tracked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock, service = Clock(), Service(device=100_000, household=100_000)
+    run = Run(service, clock, service.admitted("sim"))
+    peer = SilentPeer()
+    stall_network(monkeypatch, peer, "body")
+    async with open_gateway(CONFIG, service.access, clock) as gateway, run.session.open():
+        run.begin(gateway)
+        await settle()
+        peer.protocol.data_received(HEAD.replace(b"\r\n\r\n", b"\r\nConnection: close\r\n\r\n"))
+        peer.body(GOOD, end=True)
+        await settle()
+        assert run.calls == () and run.peer.sent == ["end"]
+        assert peer.aborts == 1 and gateway._active
+        peer.protocol.connection_lost(None)
+        await settle()
+        assert not gateway._active

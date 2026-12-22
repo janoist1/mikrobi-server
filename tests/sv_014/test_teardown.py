@@ -219,7 +219,7 @@ async def test_lookup_failures_have_one_owner(
             assert run.error and run.session.acknowledge(run.fence)
             assert await run.session.settled()
             assert service.directory.inspect_device_usage("sim").used == 1
-        assert attempts == (1 if error is TimeoutError else 2)
+        assert attempts == 2
 
 
 async def test_resolver_shares_one_result_between_waiters(monkeypatch: pytest.MonkeyPatch) -> None:

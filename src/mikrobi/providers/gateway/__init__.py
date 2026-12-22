@@ -1,4 +1,4 @@
-"""SV-014 interface 2. Use client.open_gateway once around all device sessions.
+"""SV-014 interface 3. Use client.open_gateway once around all device sessions.
 
 Pre: one loop, injected HTTPS chat-completions URL, one AccessControl and
 the session clock. Await gateway.stream inside TurnWork with a live turn
@@ -15,12 +15,14 @@ service closes after all turns join.
 Post: the sink may have seen partial text on failure. Only success returns
 tool proposals, after finish, [DONE], object validation, settlement and a
 final liveness check. SV-023 must recheck the fence, schema and authority
-before any effect. SV-015/017 mark the first finalized segment separately.
+before any effect, on ToolCall.raw and not on the parsed arguments. SV-015/017 mark the first finalized segment separately.
 
 Once an attempt has started, every failure ends the turn. The step that
 detects it fences first, before the response closes or anything yields, and
-counts at most one timeout. A caller that catches GatewayError after that
-holds a dead fence. Refusals before the attempt leave the turn usable.
+counts at most one timeout. A failure found by stream() itself raises
+GatewayError. One found elsewhere, including the total deadline, arrives as
+the CancelledError of the turn. Either way the fence is dead and the next
+await of the caller is cancelled. Refusals before the attempt leave the turn usable.
 The first accepted POST body write marks reply dispatch and makes usage
 uncertain until confirmed. Bind the request to its connection only until
 aiohttp releases it. Cancel dispatch requires aborting an attached transport,
@@ -34,7 +36,6 @@ this household is refused as busy. Addresses are tried in order, because
 racing them would make a cancelled turn join the losers.
 
 DNS belongs to the single-endpoint service. At most one native lookup may
-be outstanding. Turns only wait for its result. On a resolver timeout stop
-submitting for this service lifetime because cancellation of a native lookup
-cannot prove that its thread has exited.
+be outstanding and only its actual end admits the next one. Turns wait for
+its result within their own connect limit. Service exit stops waiting for it.
 """

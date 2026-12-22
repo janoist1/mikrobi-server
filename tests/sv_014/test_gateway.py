@@ -7,7 +7,7 @@ from dataclasses import replace
 from typing import Any
 
 import pytest
-from aiohttp import ClientSession, DummyCookieJar
+from aiohttp import ClientSession, ClientTimeout, DummyCookieJar
 
 from mikrobi.dialogue.prompt import Prompt
 from mikrobi.identity.admission import Admission
@@ -198,6 +198,7 @@ async def test_cache_boundary_pool_and_scoped_usage(rig: Rig) -> None:
         assert rig.pools[1] is pool and not pool.closed
         assert isinstance(pool.cookie_jar, DummyCookieJar) and not pool.trust_env
         assert pool.connector is not None and pool.connector.limit == 2
+        assert pool.timeout == ClientTimeout(total=20, connect=5, sock_read=10)
         usage = rig.service.directory.inspect_household_usage
         assert usage("south").reserved == usage("north").reserved == ATTEMPT_UNITS
         first.send(GOOD, 1)
@@ -248,8 +249,25 @@ async def test_interleaved_tools_wait_for_done(rig: Rig) -> None:
         assert run.calls is None and not run.error
         rig.response.send(DONE, 1)
         await settle()
-        assert run.calls == (ToolCall("id-0", "count", {"n": 2}), ToolCall("id-1", "count", {}))
+        assert run.calls == (
+            ToolCall("id-0", "count", {"n": 2}, '{"n":2}'),
+            ToolCall("id-1", "count", {}, "{}"),
+        )
         assert not run.text and run.session.trace.markers["server_first_model_text"] is None
+
+
+async def test_repeated_opening_fields_and_exact_argument_text(rig: Rig) -> None:
+    run = rig.run
+    source = '{ "n": -0, "x": 1.0e0,\n "ő": "\\u0151" }'
+    async with rig.open() as gateway, run.session.open():
+        run.begin(gateway)
+        blank = call(source[4:9]) | {"id": "", "type": ""}
+        rig.response.send(
+            delta(tool_calls=[start(source[:4]), blank, start(source[9:])]) + TOOLS + DONE
+        )
+        await settle()
+        assert run.calls is not None and run.calls[0].raw == source
+        assert run.calls[0].arguments == {"n": 0, "x": 1.0, "ő": "ő"}
 
 
 @pytest.mark.parametrize(
@@ -307,7 +325,9 @@ async def rejected(rig: Rig, body: bytes) -> None:
         delta(tool_calls={}) + GOOD,
         delta(tool_calls=[True]) + GOOD,
         delta(tool_calls=[start("{}", 4)]) + TOOLS + DONE,
-        delta(tool_calls=[start(""), start("{}")]) + TOOLS + DONE,
+        delta(tool_calls=[start(""), start("{}") | {"id": "id-9"}]) + TOOLS + DONE,
+        delta(tool_calls=[start(""), start("{}", name="other")]) + TOOLS + DONE,
+        delta(tool_calls=[start(""), start("{}") | {"type": "custom"}]) + TOOLS + DONE,
         delta(tool_calls=[start("{}") | {"function": {"name": "count", "arguments": {}}}])
         + TOOLS
         + DONE,
@@ -416,7 +436,8 @@ async def test_deadline_includes_headers_and_body(rig: Rig, headers: bool) -> No
         await rig.clock.advance(TOTAL_US - 1)
         assert not rig.run.error and not rig.response.closed
         await rig.clock.advance(1)
-        assert rig.run.error and rig.run.peer.sent == ["cancel"]
+        # The timer cancelled the turn. Converting that would suppress it.
+        assert rig.run.error is None and rig.run.peer.sent == ["cancel"]
         assert rig.run.session.trace.counters["timeouts"] == 1
         assert rig.response.closed is headers
         assert not rig.service.directory.inspect_device_usage("sim").reserved

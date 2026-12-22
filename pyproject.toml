@@ -250,8 +250,8 @@ critical_patterns = [
     "aiohttp.ThreadedResolver",
     "aiohttp.abc.ResolveResult",
     "asyncio.Event",
+    "asyncio.Task",
     "asyncio.TaskGroup",
-    "asyncio.timeout",
     "typing.Any",
 ]
 "mikrobi.providers.gateway.client" = [

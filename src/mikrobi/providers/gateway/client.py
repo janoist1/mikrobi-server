@@ -28,6 +28,7 @@ from mikrobi.sessions.core.session import CancelHook, Session
 
 TOTAL_US = 20_000_000
 POOL_SIZE = 2
+LIMITS = ClientTimeout(total=TOTAL_US / 1e6, connect=5, sock_read=10)
 # Book a conservative byte allowance plus template overhead and completion tokens.
 REQUEST_BYTES = ATTEMPT_UNITS - MAX_TOKENS - 1024
 type Sink = Callable[[Fence, str], bool]
@@ -71,26 +72,28 @@ def _serialize(value: object) -> str:
 async def open_gateway(
     config: Config, access: AccessControl, clock: Clock
 ) -> AsyncIterator["Gateway"]:
-    async with (
-        TaskGroup() as jobs,
-        ClientSession(
-            connector=TCPConnector(
-                limit=POOL_SIZE,
-                resolver=Resolver(jobs),
-                use_dns_cache=False,
-                # Racing addresses would make a cancelled turn join the losers.
-                happy_eyeballs_delay=None,
-            ),
-            request_class=_Request,
-            response_class=_Response,
-            timeout=ClientTimeout(total=TOTAL_US / 1e6, connect=5, sock_read=10),
-            cookie_jar=DummyCookieJar(),
-            json_serialize=_serialize,
-            auto_decompress=False,
-            trust_env=False,
-        ) as pool,
-    ):
-        yield Gateway(config, access, clock, pool, jobs)
+    async with TaskGroup() as jobs:
+        resolver = Resolver(jobs)
+        try:
+            async with ClientSession(
+                connector=TCPConnector(
+                    limit=POOL_SIZE,
+                    resolver=resolver,
+                    use_dns_cache=False,
+                    # Racing addresses would make a cancelled turn join the losers.
+                    happy_eyeballs_delay=None,
+                ),
+                request_class=_Request,
+                response_class=_Response,
+                timeout=LIMITS,
+                cookie_jar=DummyCookieJar(),
+                json_serialize=_serialize,
+                auto_decompress=False,
+                trust_env=False,
+            ) as pool:
+                yield Gateway(config, access, clock, pool, jobs)
+        finally:
+            resolver.stop()
 
 
 def _request(
@@ -270,7 +273,6 @@ class _Attempt:
         self.response: ClientResponse | None = None
         self._connection: Connection | None = None
         self._hook: CancelHook | None = None
-        self._timed_out = False
         # Created on abort. Set at connection_lost.
         self.lost: Event | None = None
         self.charge = 0
@@ -301,6 +303,8 @@ class _Attempt:
         if self._hook is not None:
             self._hook.release()
         conn = self._connection
+        # A graceful TLS close could linger untracked, so abort whatever the
+        # pool will not keep, including a complete "Connection: close" reply.
         # aiohttp can close before POST returns (timeout or failed headers).
         # In aiohttp 3.14 close sets _released. Clean EOF can return the
         # connection before ClientResponse.start even assigns content.
@@ -348,7 +352,6 @@ class _Attempt:
         if not self._session.live(self._fence):
             return
         if isinstance(error, TimeoutError):
-            self._timed_out = True
             self._session.trace.increment("timeouts")
         if self._hook is not None and not self.charge:
             # Nothing reached the provider, so no cancellation applies to it.
@@ -387,18 +390,18 @@ class _Attempt:
                 raise GatewayError("gateway request unwritten")
             return await self._read(self.response, reply, emit)
         except CancelledError as error:
+            # Also from our own timer. The caller must never outlive the fence.
             self.fail(error)
-            # Our own timer cancelled the turn. Report why.
-            if not self._timed_out:
-                raise
+            raise
         except Exception as error:
             self.fail(error)
+            timed_out = isinstance(error, TimeoutError)
         finally:
             timer.cancel()
             if self.response is not None:
                 self.response.close()
         # Raised outside the handlers, so no transport error is chained.
-        raise GatewayError("gateway timeout" if self._timed_out else "gateway failed")
+        raise GatewayError("gateway timeout" if timed_out else "gateway failed")
 
     async def _read(
         self, response: ClientResponse, reply: Reply, emit: Sink

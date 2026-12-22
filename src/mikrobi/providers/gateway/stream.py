@@ -10,7 +10,9 @@ optional usage event and the end sentinel are legal. Malformed, truncated
 and empty replies fail closed. Never reuse a decoder after failure or end.
 
 Post: release all calls together or none. Each has a unique ID, an offered
-name and exactly one complete, unambiguous JSON object. No execution here.
+name and exactly one complete, unambiguous JSON object. raw is the exact
+received text of that object, because parsing loses forms such as -0 that an
+effect must refuse. No execution here.
 """
 
 from collections.abc import Iterable
@@ -23,6 +25,7 @@ class ToolCall:
     id: str
     name: str
     arguments: dict[str, object]
+    raw: str
 
 
 EVENT_BYTES = 16_384
@@ -213,10 +216,15 @@ class Reply:
             ):
                 raise ValueError
             self._calls[index] = _Call(identifier, name)
-        elif any(
-            v is not None for v in (fragment.get("id"), fragment.get("type"), function.get("name"))
-        ):
-            raise ValueError
+        else:
+            # Compatible servers may repeat or blank the opening fields. Never change them.
+            call = self._calls[index]
+            if (
+                fragment.get("type") not in (None, "", "function")
+                or fragment.get("id") not in (None, "", call.id)
+                or function.get("name") not in (None, "", call.name)
+            ):
+                raise ValueError
         part = function.get("arguments", "")
         if not isinstance(part, str):
             raise ValueError
@@ -230,4 +238,4 @@ class Reply:
         if not self._finished or not (self._nonempty or self._calls):
             raise ValueError
         ordered = [self._calls[i] for i in range(len(self._calls))]
-        return tuple(ToolCall(c.id, c.name, _object(c.arguments)) for c in ordered)
+        return tuple(ToolCall(c.id, c.name, _object(c.arguments), c.arguments) for c in ordered)
