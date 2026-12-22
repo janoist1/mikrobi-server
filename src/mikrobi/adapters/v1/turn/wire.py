@@ -42,15 +42,20 @@ EMOTIONS = {
 class Records(Protocol):
     """What a session leaves behind, SV-022's Owner. health and timing raise ValueError."""
 
-    def confirm(self) -> object: ...
+    def confirm(self) -> object:
+        """Call it for every valid message of the device after its hello."""
 
-    def remember(self, turn: int, exchange: Exchange) -> object: ...
+    def remember(self, turn: int, exchange: Exchange) -> object:
+        """Keep or correct the text of the latest turn. Ignored after its farewell."""
 
-    def forget(self, turn: int) -> object: ...
+    def end_conversation(self, turn: int, *, farewell: bool) -> object:
+        """A resume from this turn on gets no older text, after a farewell none of it either."""
 
-    def health(self, uptime_ms: object, counters: object) -> object: ...
+    def health(self, uptime_ms: object, counters: object) -> object:
+        """Check and record a `health`."""
 
-    def timing(self, turn: object, retired: int, marks: object) -> object: ...
+    def timing(self, turn: object, retired: int, marks: object) -> object:
+        """Check and record a `timing`. `retired` is the last turn that is over."""
 
 
 def shorten(text: str) -> str:
@@ -140,8 +145,7 @@ class TurnWire:
         self._opening: Reply | None = None
         self._heard = ""
         self._conversation = link.conversation()
-        self._farewell = False
-        self._over = False  # A farewell has ended this turn's own conversation.
+        self.farewell = False  # This turn ends the conversation, not a silence before it.
 
     def frame(self, kind: str, /, **fields: object) -> str:
         return self._link.control(kind, turn=self.number, **fields)
@@ -160,13 +164,11 @@ class TurnWire:
         self._send("listen_close", stream=self.upload, reason=reason, **counts)
 
     def transcript(self, text: str) -> None:
-        self.forget()  # First, because a record takes nothing for an earlier turn after this.
         self._heard = text
         self._send("transcript", text=shorten(text), final=True)
         self._remember("")
 
     def reply_begin(self, kind: Role) -> None:
-        self.forget()
         self._send("reply_begin", kind=kind)
 
     def cue(self, sample: int, emoji: str | None, caption: str) -> None:
@@ -221,7 +223,7 @@ class TurnWire:
         return samples
 
     def turn_end(self, outcome: Outcome, following: Next) -> str:
-        self._farewell = following is Next.SLEEP
+        self.farewell |= following is Next.SLEEP
         return self.frame("turn_end", outcome=outcome, next=following)
 
     def cancel(self, reason: Cancel) -> str:
@@ -260,9 +262,13 @@ class TurnWire:
             case "turn_end":
                 self.told = True
                 self._link.streams.fence()
+                self._settled()
             case "cancel":
                 self.told = self.asked = True
                 self._link.streams.fence()
+                self._settled()
+            case "cancelled":
+                self._settled()
 
     def report(self, reply: Reply, played: int) -> None:
         """A validated position. Also after the fence, from the report in `cancelled`."""
@@ -271,17 +277,11 @@ class TurnWire:
         if self._heard and reply.role is Role.ANSWER and (spoken := reply.spoken(played)):
             self._remember(spoken)
 
-    def forget(self, *, own: bool = False) -> None:
-        """If a conversation has ended in this turn, no resume gets its text any more.
-
-        Usually it ended before this turn's voice or greeting. A farewell is part of it, and
-        no later report brings its text back. `own` says that the end of a reply caused it.
-        """
+    def _settled(self) -> None:
+        """From this step on the device can offer this turn, so what ended in it counts now."""
         if self._conversation != (number := self._link.conversation()):
             self._conversation = number
-            self._over = own or self._farewell
-            self._link.records.forget(self.number if self._over else self.number - 1)
+            self._link.records.end_conversation(self.number, farewell=self.farewell)
 
     def _remember(self, spoken: str) -> None:
-        if not self._over:
-            self._link.records.remember(self.number, Exchange(self._heard, spoken))
+        self._link.records.remember(self.number, Exchange(self._heard, spoken))

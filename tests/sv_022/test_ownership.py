@@ -153,19 +153,6 @@ async def test_only_acknowledged_text_is_stored() -> None:
     assert record.turns == ((1, text(1)),) and record.settled == 1
 
 
-@pytest.mark.parametrize("last", [1, 2])
-async def test_forgotten_text_is_gone_whether_its_turn_settles_or_not(last: int) -> None:
-    rig = Rig()
-    async with rig.session() as old:
-        await old.turn(1)
-        old.session.start(2, waiting, "cancel")
-        assert old.owner.forget(last) and not old.owner.forget(last - 1)
-        assert not old.owner.remember(last - 1, text(1))
-    assert not old.owner.forget(3), "the end was first"
-    (record,) = rig.owners._records._by_sid.values()
-    assert record.settled == 1 and record.restore(1) == ()
-
-
 async def test_a_confirmation_spends_only_its_own_scope() -> None:
     rig = Rig()
     for principal in ("robot-a", "robot-b"):

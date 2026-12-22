@@ -317,7 +317,6 @@ class Adapter:
     def _hear(self, state: _State, audio: Audio | None) -> None:
         if audio is not None and state.turn is not None:
             state.turn.hear(audio)
-            state.wire.forget()  # Now, because the socket may be lost before the turn ends.
 
     def _usable(self, state: _State, audio: Capture | None) -> None:
         """Decoded capture only. The projection of speech counts from where it starts."""
@@ -358,7 +357,6 @@ class Adapter:
                     assert state.turn is not None
                     self._usable(state, end.audio)
                     state.turn.stop(end.audio, end.windows)
-                    state.wire.forget()
 
                 close = m["reason"], m["packets"], m["samples"]
                 self._streamed(state, lambda: streams.listen_close(stream, *close), closed)
@@ -395,8 +393,9 @@ class Adapter:
             wire.report(reply, playback.played)
             if taken and playback.drained and state.turn is not None:
                 # In this step, so that no cancel comes between a farewell and its effect.
+                before = self._talk.conversation
                 state.turn.drained()
-                wire.forget(own=True)
+                wire.farewell |= self._talk.conversation != before
         except Exception:  # A fault of the dialogue costs its turn, as in the mailbox.
             self._session.cancel(wire.fence, wire.cancel(Cancel.TIMEOUT))
 
@@ -426,8 +425,6 @@ class Adapter:
             except BaseException:  # The fence or a fault. Either one retires the streams.
                 self._streams.fence()
                 raise
-            finally:
-                wire.forget()
 
         self._state = state
         failure = wire.cancel(Cancel.TIMEOUT)

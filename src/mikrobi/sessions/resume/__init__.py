@@ -58,9 +58,14 @@ fresh or expired session spends none, and a replaced one cannot.
 remember(turn, exchange) keeps the text for a later resume. Repeat it for the latest
 turn, for example with what was really heard after a cancel. It is acknowledged only
 once that turn's end is committed. Text above the byte limit is refused and leaves a gap.
-Nothing from before a gap is restored after it. forget(turn) drops all text up to
-that turn at once, also if it never settles, because a conversation has ended in it.
-context has what this session itself resumed.
+Nothing from before a gap is restored after it. context has what this session itself
+resumed.
+
+end_conversation(turn, farewell=...) erases no older text, it sets a mark at that turn. An
+offer at or above the mark gets nothing from before it, inherited text included. After a
+farewell it gets nothing of the turn itself either, whatever is remembered later. An offer
+below the mark gets exactly the turns up to the offered one. The latest mark at or below
+the offer counts. Call it before or in the step in which the turn's end is committed.
 
 jobs(store) plans J3 for the owner's own scope. Every retained job is resent, also at an
 equal revision and in a terminal state. Only one that the device holds at a future

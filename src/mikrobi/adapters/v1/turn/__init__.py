@@ -41,11 +41,12 @@ Postconditions
     A cancel is answered once. Its local work stops as SV-006 promises. If a packet is
     then in the hands of a blocked transport, the socket closes with 1011 (FEN-8).
     Only answer text that the device reports as played is remembered, at the grain of a
-    segment, also from the position in `cancelled`. If `talk.conversation`
-    changed in a turn, a resume gets no text of the turns before it. The change counts in the
-    step of the input that caused it, so a socket lost right after a voice keeps no old text.
-    A farewell is over with the confirmed drain of its audio. Then a resume gets none of that
-    turn either, whatever comes later. One that is cancelled before that drops nothing.
+    segment, also from the position in `cancelled`. If `talk.conversation` changed in a
+    turn, a resume that offers this turn or a later one gets no text of the turns before it.
+    A farewell is over with the confirmed drain of its audio. Then such a resume gets none of
+    its own turn either, whatever comes later. One that is cancelled before that drops nothing.
+    A device that offers a lower turn gets the turns up to that one, as RES-3 says. So the
+    change is recorded in the step in which the socket takes the end of the turn.
 Waits
     A `wake_event` without a greeting waits RESERVE_US for its `listen_open`.
     SV-017 ends a turn whose player waits 10 s for PCM. PAUSE_US is only a backstop

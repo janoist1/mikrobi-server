@@ -20,6 +20,7 @@ from tests.sv_017.rig import SCOPE
 from tests.sv_017.robot import CAPS, Robot
 from tests.sv_021.rig import MS, SECOND, Room, connected, opus
 from tests.sv_022.rig import Link
+from tests.sv_022.rig import Rig as Home
 
 TONE = b"".join(int(9000 * sin(i / 4)).to_bytes(2, "little", signed=True) for i in range(320))
 VOICE, QUIET = opus(16000, TONE).hex(), opus(16000, bytes(640)).hex()
@@ -111,7 +112,10 @@ class House:
 
 @asynccontextmanager
 async def conversation(
-    *, healthy: bool = True, robot: Callable[[], Device] | None = None
+    *,
+    healthy: bool = True,
+    robot: Callable[[], Device] | None = None,
+    home: Home | None = None,
 ) -> AsyncIterator[House]:
     device = (robot or Device)()
     parts: list[tuple[Ears, Brain, Mouth]] = []
@@ -130,7 +134,9 @@ async def conversation(
             lambda manual: Endpointer(manual=manual),
         )
 
-    async with connected(caps=(*CAPS, "expressions"), talk=talk, transport=device) as room:
+    async with connected(
+        caps=(*CAPS, "expressions"), talk=talk, transport=device, home=home
+    ) as room:
         house = House(room, device)
         house.ears, house.brain, house.mouth = parts[0]
         device.device.caps = (*CAPS, "expressions")

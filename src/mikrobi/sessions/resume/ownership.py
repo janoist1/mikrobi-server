@@ -20,7 +20,7 @@ from mikrobi.sessions.resume.records import (
     Offer,
     Record,
     Records,
-    newest,
+    fitting,
     plan_jobs,
 )
 from mikrobi.sessions.resume.telemetry import Health, Media, Report, Telemetry
@@ -70,6 +70,8 @@ class Owner:
         self._carried: Context = ()
         self._confirmed = False
         self._turns: dict[int, Exchange | None] = {}
+        self._marks: set[int] = set()  # Of `_turns`: a conversation ended there.
+        self._writable = 1  # The lowest turn that still takes text.
         self._telemetry = Telemetry(number)
 
     def __enter__(self) -> "Owner":
@@ -130,23 +132,23 @@ class Owner:
 
         Too much text leaves a gap, and nothing from before a gap is restored after it.
         """
-        latest = max(self._turns, default=0)
-        if not self.open or turn < max(1, latest):
+        if not self.open or turn < self._writable:
             return False
         kept = exchange if exchange.size <= MAX_BYTES else None
-        # The unfinished turn must not push acknowledged text out, so it is not counted yet.
-        older = {number: text for number, text in self._turns.items() if number < turn}
-        fitting = len(newest(older.values()))
-        if fitting < len(older):
-            self._carried = ()
-        self._turns = dict(tuple(older.items())[len(older) - fitting :]) | {turn: kept}
+        self._put(turn, kept)
         return kept is not None
 
-    def forget(self, turn: int) -> bool:
-        """The conversation ended in this turn. Nothing up to it is restored, settled or not."""
-        if not self.open or turn < max(self._turns, default=0):
+    def end_conversation(self, turn: int, *, farewell: bool) -> bool:
+        """An offer of this turn or a later one gets nothing from before it. False if stale.
+
+        A farewell belongs to the old conversation, so its own turn has no text, now or later.
+        Otherwise the new one starts with this turn. A lower offer is not affected (RES-3).
+        """
+        if not self.open or turn < self._writable:
             return False
-        self._carried, self._turns = (), {turn: None}
+        self._marks.add(turn)
+        self._put(turn, None if farewell else self._turns.get(turn))
+        self._writable = turn + farewell
         return True
 
     def jobs(self, store: DurableJobs) -> JobPlan:
@@ -168,6 +170,17 @@ class Owner:
     def server_record(self, turn: int, trace: Trace, media: Media | None = None) -> Report:
         """Also after the end, since an abort finishes its trace later."""
         return self._telemetry.server_record(turn, trace, media)
+
+    def _put(self, turn: int, text: Exchange | None) -> None:
+        """Pre: no later turn is stored. The oldest text makes room, and its marks go with it."""
+        # The unfinished turn must not push acknowledged text out, so it is not counted yet.
+        older = [(number, old) for number, old in self._turns.items() if number < turn]
+        dropped = len(older) - fitting([old for _, old in older])
+        if dropped:
+            self._carried = ()
+        self._turns = dict(older[dropped:]) | {turn: text}
+        self._marks &= self._turns.keys()
+        self._writable = turn
 
     def _look_up(self, offer: Offer) -> bool:
         if self._sid is not None or not self.current:
@@ -198,7 +211,8 @@ class Owner:
         if self._sid is None:
             return None
         turns = tuple((n, text) for n, text in self._turns.items() if n <= self._settled)
-        return self._sid, Record(self.scope, self._settled, now, self._carried, turns)
+        marks = frozenset(self._marks)
+        return self._sid, Record(self.scope, self._settled, now, self._carried, turns, marks)
 
     def _end(self, code: int) -> None:
         """SES-3 in one step. Each part runs even if the one before it raises."""

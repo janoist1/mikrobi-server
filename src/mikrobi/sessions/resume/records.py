@@ -30,18 +30,25 @@ type Context = tuple[Exchange, ...]
 type Turns = tuple[tuple[int, Exchange | None], ...]
 
 
+def fitting(entries: list[Exchange | None]) -> int:
+    """How many of the last entries are inside both limits. A gap counts as an empty one."""
+    size = 0
+    for count, entry in enumerate(reversed(entries)):
+        size += entry.size if entry else 0
+        if count == MAX_TURNS or size > MAX_BYTES:
+            return count
+    return len(entries)
+
+
 def newest(entries: Iterable[Exchange | None]) -> Context:
     """The longest gapless run up to the last entry inside both limits."""
-    kept: list[Exchange] = []
-    size = 0
-    for entry in reversed(tuple(entries)):
+    run: list[Exchange] = []
+    for entry in entries:
         if entry is None:
-            break
-        size += entry.size
-        if len(kept) == MAX_TURNS or size > MAX_BYTES:
-            break
-        kept.append(entry)
-    return tuple(reversed(kept))
+            run.clear()
+        else:
+            run.append(entry)
+    return tuple(run[len(run) - fitting([*run]) :])
 
 
 class Offer(Protocol):
@@ -62,17 +69,24 @@ class Offer(Protocol):
 
 @dataclass(frozen=True, slots=True, repr=False)
 class Record(Redacted):
-    """RES-1. `turns` are the session's own, all at or below `settled`."""
+    """RES-1. `turns` are the session's own, all at or below `settled`.
+
+    From a turn in `marks` on, an offer gets nothing from before that turn. A lower offer
+    does not know of the mark.
+    """
 
     scope: Scope
     settled: int
     ended_us: int
     inherited: Context
     turns: Turns
+    marks: frozenset[int] = frozenset()
 
     def restore(self, turn: int) -> Context:
         """RES-3: exactly the turns up to the offered one, after what the session resumed."""
-        return newest((*self.inherited, *(text for number, text in self.turns if number <= turn)))
+        start = max((mark for mark in self.marks if mark <= turn), default=0)
+        texts = (text for number, text in self.turns if start <= number <= turn)
+        return newest((*(() if start else self.inherited), *texts))
 
 
 class Records:

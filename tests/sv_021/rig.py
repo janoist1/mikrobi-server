@@ -223,12 +223,13 @@ async def connected(
     talk: Callable[[Link, Clock, asyncio.TaskGroup], Talk] | None = None,
     transport: Any = None,
     clock: Any = None,
+    home: Home | None = None,
     new_input: Callable[[int, int], InputStream] = InputStream,
     offer: Frame | None = None,
 ) -> AsyncIterator[Room]:
     """An adapter behind the committed acknowledgement. The caller reads for it."""
     before = asyncio.all_tasks()
-    home = Home()
+    home = home or Home()
     if clock is not None:
         home.clock = clock
         home.restart()

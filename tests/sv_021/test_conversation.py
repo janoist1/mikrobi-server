@@ -9,6 +9,8 @@ from tests.harness.clock import settle
 from tests.sv_014.test_unwind import slow_passes
 from tests.sv_021.home import QUIET, VOICE, House, conversation
 from tests.sv_021.rig import MS, SECOND
+from tests.sv_022.rig import Rig as Home
+from tests.sv_022.rig import hello
 
 pytestmark = pytest.mark.asyncio
 # The device renders on arrival. A 1,200-sample character of the speech double is 50 ms.
@@ -191,7 +193,7 @@ async def test_a_cancelled_farewell_ends_nothing(side: str) -> None:
 
 
 @pytest.mark.parametrize("side", ["robot", "server"])
-@pytest.mark.parametrize("passes", [3, 5, 50])
+@pytest.mark.parametrize("passes", [0, 2, 50])
 async def test_a_farewell_is_over_with_its_drain(side: str, passes: int) -> None:
     """The line is blocked, so turn_end cannot go out before either side cancels."""
     async with conversation() as house:
@@ -209,9 +211,14 @@ async def test_a_farewell_is_over_with_its_drain(side: str, passes: int) -> None
         await settle()
         house.robot.playing = True
         house.robot.render()
+        for _ in range(20):
+            if room.wire._link.conversation():
+                break
+            await asyncio.sleep(0)
+        assert room.wire._link.conversation() == 1, "the report has been read"
         for _ in range(passes):
             await asyncio.sleep(0)
-        assert room.closed is None and restored(house) == [], "the report has been read"
+        assert room.closed is None and restored(house) == ["Mi újság?"], "turn 2 is not over"
         cancel(house, side)
         await settle()
         house.robot.drained.set()
@@ -223,21 +230,36 @@ async def test_a_farewell_is_over_with_its_drain(side: str, passes: int) -> None
         assert restored(house) == ["Szia!"]
 
 
-async def test_a_farewell_is_over_even_if_its_end_is_never_out() -> None:
-    """The turn does not settle, so the device resumes behind the one before it."""
-    async with conversation(healthy=False) as house:
+@pytest.mark.parametrize("written", [False, True])
+async def test_a_reconnect_after_a_farewell_gets_the_turns_that_it_offers(written: bool) -> None:
+    """The socket is lost after the drain, right before or after turn_end is out."""
+    home = Home()
+    async with conversation(healthy=False, home=home) as house:
         await house.ask("Mi újság?")
         await house.run()
         house.robot.playing = False
         await house.ask("Köszi, menj aludni.")
         await house.run(200 * MS)
         await house.play_all_but_the_last_frame()
-        house.robot.ready.clear()
+        if not written:
+            house.robot.ready.clear()
+        house.robot.playing = True
         house.robot.render()
+        await house.run(10 * MS)
+        assert house.robot.flow[-1] == ("turn_end:ok:sleep" if written else "media_end")
+        assert house.room.session.check()
         house.robot.incoming.put_nowait(None)
         await settle()
-        assert house.robot.flow[-1] == "media_end" and not house.room.session.check()
-        assert restored(house) == []
+        assert not house.room.session.check()
+    assert await resumed(home, 1) == ["Mi újság?"]
+    assert await resumed(home, 2) == ([] if written else None)
+
+
+async def resumed(home: Home, offered: int) -> list[str] | None:
+    """What a new socket gets for its offer. None if it is refused."""
+    async with home.link() as link:
+        state = await link.greet(hello("s1", offered))
+        return [text.heard for text in link.owner.context] if state == "context" else None
 
 
 async def test_a_farewell_without_a_sound_is_over_as_well() -> None:
@@ -267,14 +289,14 @@ async def test_a_question_after_a_long_silence_starts_the_text_anew(pause: int) 
         assert restored(house) == [*before, "Itt vagy?"]
 
 
-async def test_a_greeting_after_a_long_silence_drops_the_text_when_it_starts() -> None:
+async def test_a_greeting_after_a_long_silence_starts_the_text_anew() -> None:
     async with conversation() as house:
         await house.ask("Mi újság?")
         await house.run(LATER + 5 * SECOND)
         house.robot.playing = False
         house.wake()
         await house.run(100 * MS)
-        assert house.robot.flow[0] == "reply_begin:greeting" and restored(house) == []
+        assert house.robot.flow[0] == "reply_begin:greeting" and restored(house) == ["Mi újság?"]
         house.robot.act("cancel", reason="button")
         await house.run(1 * SECOND)
         assert restored(house) == []
@@ -300,34 +322,33 @@ async def test_a_voice_after_a_long_silence_counts_however_its_turn_ends(text: s
         assert restored(house) == ([text] if text else [])
 
 
+@pytest.mark.parametrize("mode", ["auto", "manual"])
 @pytest.mark.parametrize("cancelled", [True, False])
-async def test_a_voice_counts_even_if_the_socket_is_lost_at_once(cancelled: bool) -> None:
-    """The owner takes its record before the cancelled turn has unwound."""
-    async with conversation(healthy=False) as house:
+async def test_a_voice_after_a_long_silence_counts_with_the_end_of_its_turn(
+    mode: str, cancelled: bool
+) -> None:
+    """The socket is lost as soon as `cancelled` is out, or before the turn has any end."""
+    home = Home()
+    async with conversation(healthy=False, home=home) as house:
         await house.ask("Mi újság?")
         await house.run(LATER + 5 * SECOND)
-        assert restored(house) == ["Mi újság?"]
-        house.listen()
-        await house.hear(600, voiced=True)
+        house.listen(mode)
+        # Only the close releases a manual capture that is shorter than the detector's window.
+        await house.hear(600 if mode == "auto" else 20, voiced=True)
+        if mode == "manual":
+            house.robot.act("stop", reason="stop", work=house.robot.work)
         if cancelled:
             house.robot.act("cancel", reason="button")
+            for _ in range(50):
+                if house.robot.flow[-1:] == ["cancelled"]:
+                    break
+                await asyncio.sleep(0)
+            assert house.robot.flow[-1] == "cancelled"
         house.robot.incoming.put_nowait(None)
         await settle()
-        assert not house.room.session.check() and restored(house) == []
-
-
-async def test_a_voice_that_only_the_close_releases_counts_at_once_too() -> None:
-    async with conversation(healthy=False) as house:
-        await house.ask("Mi újság?")
-        await house.run(LATER + 5 * SECOND)
-        house.listen("manual")
-        await house.hear(20, voiced=True)
-        assert restored(house) == ["Mi újság?"], "no window of the detector is complete"
-        house.robot.act("stop", reason="stop", work=house.robot.work)
-        house.robot.act("cancel", reason="button")
-        house.robot.incoming.put_nowait(None)
-        await settle()
-        assert not house.room.session.check() and restored(house) == []
+        assert not house.room.session.check()
+    assert await resumed(home, 1) == ["Mi újság?"]
+    assert await resumed(home, 2) == ([] if cancelled else None)
 
 
 def restored(house: House) -> list[str]:
