@@ -61,7 +61,7 @@ class Fault(Enum):
     UNOWNED = "the hook starts the lookup of the shared resolver outside its slot"
     RESOLVER = "the hook looks up an endpoint with a resolver of its own"
     ASTRAY = "the hook has the shared resolver look up a host that is no endpoint"
-    CLEANUP = "the work needs three nested cleanup awaits"
+    CLEANUP = "the work needs four nested cleanup awaits, two more than the session allows"
     LATE_RESULT = "a callback publishes a result after the fence"
     LATE_FRAME = "a callback writes to the socket after the fence"
 
@@ -273,7 +273,7 @@ class World:
             finally:
                 await self.clock.delay(500_000)
 
-        await nested(3 if broken else self.case.cleanups)
+        await nested(4 if broken else self.case.cleanups)
 
     def block(self) -> None:
         """Each way in which the socket can hold back the announcement."""

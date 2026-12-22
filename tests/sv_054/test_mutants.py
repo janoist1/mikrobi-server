@@ -3,6 +3,7 @@
 import asyncio
 import re
 from collections.abc import Callable
+from dataclasses import replace
 
 import pytest
 
@@ -12,7 +13,7 @@ from mikrobi.providers.cancel.report import Report
 from mikrobi.sessions.core.ports import Frame
 from tests.sv_006.test_session import Peer
 from tests.sv_054.scenario import Case, Fault, World, cuts_itself, judge
-from tests.sv_054.test_cooperative import ALL
+from tests.sv_054.test_cooperative import ALL, CONTAINED
 
 STAGES = {"asr": "final", "model": "body", "tts": "body"}
 SLOW = [
@@ -43,6 +44,8 @@ EXPECTED = {
     Fault.UNOWNED: FOREVER,
     Fault.RESOLVER: FOREVER,
     Fault.ASTRAY: FOREVER,
+    # The gateway's own limit fails the turn from inside its work, so that cancel already
+    # ends the first of the four awaits.
     Fault.CLEANUP: ["turn join after 1[12]0000 us"],
     Fault.LATE_RESULT: STALE,
     Fault.LATE_FRAME: STALE,
@@ -95,8 +98,18 @@ def test_speech_child_that_stays_fails(stage: str) -> None:
     )
 
 
-def test_two_cleanup_awaits_fail() -> None:
-    report, _, _ = judge(Case(ALL.stages, cleanups=2))
+@pytest.mark.parametrize("case", [ALL, CONTAINED], ids=["loop", "worker"])
+def test_three_cleanup_awaits_fail(case: Case) -> None:
+    """One more than the session allows. `test_two_cleanup_awaits_fit` is the other side."""
+    report, _, _ = judge(replace(case, cleanups=3))
+    assert report.failures == ("turn join after 110000 us",)
+
+
+@pytest.mark.parametrize("case", [ALL, CONTAINED], ids=["loop", "worker"])
+def test_later_cleanup_cutoff_fails(monkeypatch: pytest.MonkeyPatch, case: Case) -> None:
+    """Regression for CLEANUP_CUTOFF_US: with the former 30 ms two allowed awaits are late."""
+    monkeypatch.setattr(session_module, "CLEANUP_CUTOFF_US", 30_000)
+    report, _, _ = judge(replace(case, cleanups=2))
     assert report.failures == ("turn join after 110000 us",)
 
 
@@ -117,11 +130,18 @@ def test_two_cleanup_awaits_fail() -> None:
 def test_later_write_cutoff_fails(
     monkeypatch: pytest.MonkeyPatch, blocked: str, cutoff: int, failures: tuple[str, ...]
 ) -> None:
-    """Regression for CUTOFF_US: 80 ms was too late, and 70 ms still leaves a blocked write."""
+    """Regression for CUTOFF_US: 80 ms was too late, and 70 ms still leaves a blocked write.
+
+    A turn with a worker, as in production, depends on this cutoff alone. A loaded turn whose
+    recognizer runs on the loop is covered twice: its cleanup limit closes the socket first,
+    so there the same break does no harm.
+    """
     for module in (writer_module, session_module):
         monkeypatch.setattr(module, "CUTOFF_US", cutoff)
-    report, _, _ = judge(Case(ALL.stages, blocked))
+    report, _, _ = judge(replace(CONTAINED, blocked=blocked))
     assert report.failures == failures
+    report, _, _ = judge(replace(ALL, blocked=blocked))
+    assert not report.failures and report.settled_us == 50_000
 
 
 class Deaf(Peer):
@@ -160,18 +180,21 @@ class Stubborn(Peer):
         raise ConnectionError
 
 
-def test_write_that_ignores_the_abort_fails() -> None:
+@pytest.mark.parametrize(("stage", "settled"), [("begin", 50_000), ("worker-begin", 90_000)])
+def test_write_that_ignores_the_abort_fails(stage: str, settled: int) -> None:
+    """Whichever limit aborts the transport, the cleanup's or the writer's."""
     peer = Stubborn()
-    report, _, _ = judge(Case((("asr", "begin"),), "ack"), peer=peer, after=peer.freed.set)
-    assert report.settled_us == 90_000
+    report, _, _ = judge(Case((("asr", stage),), "ack"), peer=peer, after=peer.freed.set)
+    assert report.settled_us == settled
     assert report.failures == ("blocked write end never happened", "aborted socket never released")
 
 
 def test_reader_that_outlives_the_abort_fails() -> None:
-    peer = Deaf()
-    report, _, _ = judge(Case(ALL.stages, "ack"), peer=peer, after=peer.leave)
+    """With a worker the write cutoff aborts at 90 ms, so the lag of 0.8 s counts from there."""
+    case, peer = replace(CONTAINED, blocked="ack"), Deaf()
+    report, _, _ = judge(case, peer=peer, after=peer.leave)
     assert report.failures == ("aborted socket never released",)
-    report, _, _ = judge(Case(ALL.stages, "ack"), peer=Deaf(0.8))
+    report, _, _ = judge(case, peer=Deaf(0.8))
     assert report.failures == ("aborted socket released after 830000 us",)
 
 

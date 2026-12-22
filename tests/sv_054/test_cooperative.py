@@ -52,29 +52,36 @@ def test_each_stalled_adapter(stall: tuple[str, str], trigger: str) -> None:
         assert world.usable == (trigger != "lost")
 
 
-@pytest.mark.parametrize("load", [(LATE_US, PASS_US), (19_000, 9_900)])
-def test_only_a_contained_recognizer_keeps_the_connection(load: tuple[int, int]) -> None:
-    """The adapter needs seven passes to join and the session cuts the cleanup at 30 ms.
-    It then closes the socket, except for a turn with an SV-052 worker. At the exact edge
-    of the envelope the join still wins the race by its place in the ready queue."""
-    late, busy = load
+@pytest.mark.parametrize(
+    ("late", "busy", "kept"),
+    [(LATE_US, PASS_US, False), (19_000, 9_900, False), (10_000, 5_000, True)],
+)
+def test_only_a_contained_recognizer_keeps_the_connection(late: int, busy: int, kept: bool) -> None:
+    """The adapter needs seven passes to join. The session interrupts the cleanup at 20 ms
+    and closes the socket if the timer still finds work at 30 ms or later, except for a turn
+    with an SV-052 worker. Under full load the late timer finds it at 50 ms, before the join
+    at 70 ms. Under half of that load the join at 35 ms wins."""
     report, world, _ = judge(Case((("asr", "worker-final"),)), late_us=late, pass_us=busy)
     assert not report.failures and world.usable
     report, world, _ = judge(Case((("asr", "final"),)), late_us=late, pass_us=busy)
-    assert not report.failures and world.usable == (busy == PASS_US)
+    assert not report.failures and world.usable == kept
 
 
 @pytest.mark.parametrize("trigger", ["peer", "local", "lost"])
 @pytest.mark.parametrize("blocked", ["", "write", "drain", "control", "ack"])
 @pytest.mark.parametrize("case", [ALL, CONTAINED], ids=["loop", "worker"])
 def test_all_adapters_with_blocked_socket(case: Case, blocked: str, trigger: str) -> None:
+    """Two own limits end a blocked write. Without a worker the cleanup limit comes first.
+    With one, as in production, only the write cutoff does it."""
     report, _, loop = judge(replace(case, blocked=blocked, trigger=trigger))
     assert (loop.max_late, loop.max_pass) == (LATE_US, PASS_US)
     assert not report.failures
     assert [stop.provider for stop in report.stops] == ["asr", "model", "tts"]
     if trigger != "lost" and blocked in ("drain", "control", "ack"):
-        # The own deadline of 60 ms, the late wake, one pass to abort and one to unblock.
-        assert (report.settled_us, report.released_us) == (90_000, 100_000)
+        # Interrupt at 20 ms or write cutoff at 60 ms, then the late wake, one pass to
+        # abort and one to unblock.
+        settled = 90_000 if case is CONTAINED else 50_000
+        assert (report.settled_us, report.released_us) == (settled, settled + PASS_US)
 
 
 def test_drain_of_a_committed_ack_keeps_its_window() -> None:
@@ -92,9 +99,13 @@ def test_idle_loop() -> None:
     assert (report.joined_us, report.settled_us, report.quiet_us) == (0, 60_000, 60_000)
 
 
-def test_one_cleanup_await_fits() -> None:
-    report, _, _ = judge(replace(ALL, cleanups=1))
-    assert not report.failures and report.joined_us == 100_000
+@pytest.mark.parametrize("case", [ALL, CONTAINED], ids=["loop", "worker"])
+@pytest.mark.parametrize(("cleanups", "joined"), [(1, 90_000), (2, 100_000)])
+def test_two_cleanup_awaits_fit(case: Case, cleanups: int, joined: int) -> None:
+    """Two is the most that the session allows. With a worker the connection survives them."""
+    report, world, _ = judge(replace(case, cleanups=cleanups))
+    assert not report.failures and report.joined_us == joined
+    assert world.usable == (case is CONTAINED)
 
 
 def test_trickling_gateway_ends_at_its_total_deadline() -> None:
