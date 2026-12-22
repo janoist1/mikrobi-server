@@ -1,7 +1,7 @@
 """What one socket can do to the server: silence, floods, a full pipe and broken frames."""
 
 import asyncio
-from socket import SO_RCVBUF, SOL_SOCKET
+from socket import SO_RCVBUF, SO_SNDBUF, SOL_SOCKET
 
 import pytest
 
@@ -68,13 +68,16 @@ async def test_a_robot_that_does_not_read_loses_only_its_own_session(
         link, session = room.link(deaf), connection.session
         assert session is not None
         deaf.socket.pause()
-        # A fixed window. Linux would let it grow while the test runs.
+        # Fixed buffers. Linux would let both grow while the test runs.
         deaf.socket.transport.get_extra_info("socket").setsockopt(SOL_SOCKET, SO_RCVBUF, 65_536)
+        link.meter.get_extra_info("socket").setsockopt(SOL_SOCKET, SO_SNDBUF, 65_536)
         for _ in range(500):
-            if link._stuck:
-                await asyncio.sleep(0.25)  # Longer than a delayed TCP acknowledgement.
-                if link._stuck:
+            for _ in range(50):  # Longer than a delayed TCP acknowledgement.
+                if not link._stuck:
                     break
+                await asyncio.sleep(0.005)
+            else:
+                break
             deaf.socket.write(frame(PING, bytes(125)) * 50)
             await room.rest()
         assert link._stuck, "the pipe never filled"
