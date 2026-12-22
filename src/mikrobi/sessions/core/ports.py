@@ -87,15 +87,18 @@ class TurnWork(Protocol):
 
     Turn work and children never block the loop or suppress cancellation.
     After cancellation allow at most two nested cancellable cleanup awaits, each
-    of which ends in one ready pass: a timer, event, lock or plain future. A
-    gather or TaskGroup needs more passes and belongs in SV-052 containment.
+    of which ends in one ready pass: a timer, event, lock or plain future.
+    Never await a gather or a TaskGroup in a cleanup. Work that is inside a
+    TaskGroup at the abort may leave it, but its children are cancelled only
+    once, so their own cleanup must not wait.
     Cleanup is interrupted at 20 ms. With up to 20 ms wake lag and 10 ms per
     ready pass, that leaves six passes for the timer's task, unwind and join.
     Use SV-052 containment for blocking or deeper teardown. Work that is still
     unfinished at 30 ms is counted as one timeout and closes the socket with
     1011. The interrupt's timer sees it, so with wake lag it may be seen up to
-    20 ms later, and work that ended before that keeps the socket. A turn that held a worker lease at the abort gets until 60 ms, because its exit
-    must be observed. If every exit was seen by then, the join still gets its
+    20 ms later, and work that ended before that keeps the socket. A turn that
+    held a worker lease at the abort gets until 60 ms, because its exit must be
+    observed. If every exit was seen by then, the join still gets its
     three ready passes, none of which starts past the limit. All end the socket
     by 100 ms, or by the end of a pass that began before it. The peer keeps its
     acknowledgement window only if local work ended first. All effects stay

@@ -5,10 +5,13 @@ from collections.abc import Callable
 
 import pytest
 
+from mikrobi.providers.asr.phrases import PhraseSet
+from mikrobi.providers.asr.turn import Recognition
 from mikrobi.sessions.core.ports import Child, Fence, TurnWork
 from tests.harness.clock import settle
 from tests.sv_006.test_races import nested_cleanup
 from tests.sv_006.test_session import make, waiting
+from tests.sv_012.bench import SCOPE, Manual
 from tests.sv_052.test_limits import CAUSES, ChargedClock, TimedPeer
 
 pytestmark = [
@@ -124,3 +127,27 @@ async def test_composed_cleanup_is_outside_the_contract(cause: str, member: bool
         # The real join time is recorded, the abort itself stays inside FEN-7.
         assert stop - start == 120_000 and peer.ended == [50_000]
         assert peer.closed == [1011] and session.trace.counters["timeouts"] == 1
+
+
+async def test_a_stalled_recognition_ends_inside_the_limit(cause: str, member: bool) -> None:
+    """SV-012's member leaves a TaskGroup, whose children are cancelled only once."""
+    clock = ChargedClock()
+    clock.lag = 0
+    peer = TimedPeer(clock)
+    session = make(peer, clock)
+    recognizer = Manual()
+    recognizer.gates["begin"].clear()
+
+    async def recognize(turn: Fence) -> None:
+        heard = Recognition(session, clock, turn, recognizer, PhraseSet(SCOPE))
+        await heard.finish(voiced_us=1)
+
+    async with session.open():
+        turn = session.start(1, in_turn(session.spawn, recognize, member), "stop")
+        await settle()
+        assert CAUSES[cause](session, turn)
+        clock._charge()  # From the abort on every pass costs 10 ms.
+        await clock.advance(500_000)
+        marks = session.trace.markers
+        start, stop = marks["server_abort_received"], marks["server_abort_local_work_stopped"]
+        assert start is not None and stop == start + 70_000 and not peer.closed

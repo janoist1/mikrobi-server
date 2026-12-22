@@ -67,6 +67,7 @@ class Recognizer(Protocol):
     would duplicate.
     Inv: events of one attempt are emitted in provider order, from any thread.
     A raised exception is a failure of the turn. It must not carry text.
+    A cancelled call ends without waiting for anything. It is cancelled only once.
     """
 
     async def begin(self, phrases: tuple[str, ...], emit: Emit) -> None:
