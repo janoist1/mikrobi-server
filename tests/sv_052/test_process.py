@@ -1,12 +1,18 @@
 """The guarded pytest process never launches a child."""
 
 import asyncio
+import os
 import signal
+import socket
 import sys
+from io import BytesIO
+from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from mikrobi.runtime_workers.link import Pipe
 from mikrobi.runtime_workers.process import prewarm
 
 
@@ -73,9 +79,6 @@ async def test_exit_zero_alone_is_not_success(monkeypatch: pytest.MonkeyPatch) -
 
 @pytest.mark.parametrize("command", [b"", b"G"])
 def test_worker_command(monkeypatch: pytest.MonkeyPatch, command: bytes) -> None:
-    from io import BytesIO
-    from types import SimpleNamespace
-
     from mikrobi.runtime_workers.child import main
 
     events: list[bytes] = []
@@ -115,3 +118,110 @@ async def test_lost_status_pipe_still_reaps(monkeypatch: pytest.MonkeyPatch) -> 
     child.kill()
     assert await child.wait() == -9
     proc.wait.assert_awaited_once()
+
+
+def warmed() -> None:
+    raise AssertionError("ran in the parent")
+
+
+def linked(pipe: Pipe) -> None:
+    raise AssertionError("ran in the parent")
+
+
+@pytest.mark.asyncio
+async def test_link_reaches_one_child_only_as_a_descriptor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    proc = Mock()
+    proc.stdout.readexactly = AsyncMock(return_value=b"R")
+    proc.stdout.read = AsyncMock(return_value=b"D")
+    proc.wait = AsyncMock(return_value=0)
+    kept: list[socket.socket] = []
+
+    async def launch(*args: str, **kwargs: Any) -> Mock:
+        (number,) = kwargs["pass_fds"]
+        assert args[5:] == (__name__, "linked", "warmed", "link") and kwargs["env"] == {}
+        kept.append(socket.socket(fileno=os.dup(number)))  # What the new process holds.
+        numbers.append(number)
+        return proc
+
+    numbers: list[int] = []
+    monkeypatch.setattr("mikrobi.runtime_workers.process.create_subprocess_exec", launch)
+    idle = len(os.listdir("/dev/fd"))
+    child = await prewarm(linked, warmed, linked=True)
+    proc.stdin.write.assert_called_once_with(numbers[0].to_bytes(4, "big"))
+    assert child.link and len(os.listdir("/dev/fd")) == idle + 2  # The child's end is closed here.
+    with kept[0] as end:
+        await child.link.send(b"key")
+        assert end.recv(9) == b"key"
+        end.sendall(b"last")
+    assert await child.wait() == 0
+    assert len(os.listdir("/dev/fd")) == idle
+    assert await child.link.receive(9) == b"last"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["launch", "warm"])
+async def test_unavailable_child_leaves_no_descriptor(
+    monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    proc = Mock()
+    proc.stdout.readexactly = AsyncMock(side_effect=asyncio.IncompleteReadError(b"", 1))
+    proc.stdout.read = AsyncMock(return_value=b"")
+    proc.wait = AsyncMock(return_value=1)
+    launch = AsyncMock(return_value=proc, side_effect=OSError if failure == "launch" else None)
+    monkeypatch.setattr("mikrobi.runtime_workers.process.create_subprocess_exec", launch)
+    idle = len(os.listdir("/dev/fd"))
+    with pytest.raises((OSError, EOFError)):
+        await prewarm(linked, warmed, linked=True)
+    assert len(os.listdir("/dev/fd")) == idle
+    assert proc.kill.called is proc.wait.called is (failure == "warm")
+
+
+@pytest.mark.asyncio
+async def test_hook_must_be_importable_from_the_same_module() -> None:
+    for hook in (lambda: None, signal.pause):
+        with pytest.raises(ValueError, match="importable worker"):
+            await prewarm(linked, hook, linked=True)
+
+
+@pytest.mark.parametrize("fails", ["", "warm", "work"])
+def test_linked_command(monkeypatch: pytest.MonkeyPatch, fails: str) -> None:
+    from mikrobi.runtime_workers import child
+
+    ours, theirs = socket.socketpair()
+    number = os.dup(theirs.fileno())
+    os.set_inheritable(number, True)
+    theirs.close()
+    events: list[bytes] = []
+
+    def load() -> None:
+        events.append(b"warm")
+        if fails == "warm":
+            raise ImportError
+
+    def work(pipe: socket.socket) -> None:
+        assert not pipe.get_inheritable()
+        pipe.sendall(pipe.recv(4))
+        if fails == "work":
+            raise ValueError
+
+    stream = SimpleNamespace(buffer=BytesIO(number.to_bytes(4, "big") + b"G"))
+    argv = ["", "fixture", "work", "load", "link"]
+    monkeypatch.setattr(child, "sys", SimpleNamespace(argv=argv, stdin=stream))
+    monkeypatch.setattr(child, "dup", lambda fd: 3)
+    monkeypatch.setattr(child, "dup2", lambda source, target: None)
+    monkeypatch.setattr(child, "write", lambda fd, data: events.append(data))
+    monkeypatch.setattr(child, "close", lambda fd: None)
+    monkeypatch.setattr(child, "import_module", lambda name: SimpleNamespace(work=work, load=load))
+    ours.sendall(b"echo")
+    with ours:
+        if fails:
+            with pytest.raises((ImportError, ValueError)):
+                child.main()
+        else:
+            child.main()
+        assert events == [b"warm", b"R", b"S", b"D"][: {"warm": 1, "work": 3}.get(fails, 4)]
+        assert ours.recv(9) == (b"" if fails == "warm" else b"echo")
+        if fails != "warm":
+            assert ours.recv(9) == b""

@@ -35,6 +35,8 @@ def main() -> None:
                 work(link)
         write(ready, b"D")
     finally:
+        if link is not None:
+            link.close()
         close(ready)
 
 

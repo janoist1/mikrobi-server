@@ -2,7 +2,6 @@
 
 import asyncio
 import os
-import socket
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
@@ -93,6 +92,8 @@ async def test_every_ending_closes_the_link(children: list[Linked], ending: str)
         await settle()
         child = children[0]
         assert child.heard() is not None and not receiving.done() and not sending.done()
+        child.end.sendall(b"xy")  # Half a result. No ending may deliver it.
+        await settle()
         endings: dict[str, Callable[[], object]] = {
             "peer cancel": lambda: session.peer_cancel(turn, "ack"),
             "local cancel": lambda: session.cancel(turn, "stop"),
@@ -107,10 +108,10 @@ async def test_every_ending_closes_the_link(children: list[Linked], ending: str)
                 await settle()
             assert lease.link._sock is None  # In the same step.
         else:
-            await clock.advance(59_999 + LoadedClock.lag)
+            await clock.advance(39_999 + LoadedClock.lag)
             assert lease.link._sock
             await clock.advance(1)
-            assert lease.link._sock is None and clock.now == 80_000
+            assert lease.link._sock is None and clock.now == 60_000
         while child.heard():
             pass
         assert child.heard() is None
@@ -159,7 +160,9 @@ async def test_shutdown_reaps_an_unused_child(children: list[Linked]) -> None:
         async with Workers(clock, linked=serve, warm=load) as pool:
             turn = session.start(1, waiting, "stop")
             await settle()
-            assert pool.bind_linked(session).try_acquire(turn, 500_000, serve)
+            lease = pool.bind_linked(session).try_acquire(turn, 500_000, serve)
+            assert lease
+            lease.cancel(100_000)  # Before its first step, so the child never started.
         assert len(children) == 1 and children[0].actions == ["kill", "wait"]
         children[0].end.close()
         assert len(os.listdir("/dev/fd")) == idle
@@ -229,12 +232,3 @@ async def test_lanes_do_not_mix(children: list[Linked], monkeypatch: pytest.Monk
         lease = today.bind(session).try_acquire(turn, 500_000, blocking)
         assert lease and not isinstance(lease, LinkedLease)
         assert warmed.usage == (0, 0)
-
-
-def test_child_end_is_a_plain_pipe() -> None:
-    """The protocol the reviewed work is written against."""
-    ours, theirs = socket.socketpair()
-    with ours, theirs:
-        pipe: Pipe = theirs
-        pipe.sendall(b"x")
-        assert ours.recv(1) == b"x"
