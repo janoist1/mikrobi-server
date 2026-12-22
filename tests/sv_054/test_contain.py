@@ -9,7 +9,7 @@ import pytest
 from mikrobi.providers.cancel.contain import ContainmentError, contained
 from mikrobi.runtime_workers import pool
 from mikrobi.sessions.core.ports import Effect, Fence
-from mikrobi.sessions.core.session import WorkerTimeout
+from mikrobi.sessions.core.session import JOIN_MARGIN_US, WorkerFailed, WorkerTimeout
 from tests.sv_054.bench import LATE_US, PASS_US, Loop, run
 from tests.sv_054.scenario import Case, World, judge
 from tests.sv_054.stages import Phantom, blocking
@@ -46,11 +46,21 @@ def test_child_that_the_kernel_keeps_fails() -> None:
 
 
 class Finishing(Phantom):
+    """It does its work and exits by itself. `ending` runs right before the pool sees that."""
+
+    ending: Callable[[], object] = staticmethod(lambda: None)
+    killed = False
+
     def start(self) -> None:
-        self.kill()
+        self._loop.arrive(self._exit_us, self._gone.set)
+
+    def kill(self) -> None:
+        self.killed = True
+        super().kill()
 
     async def wait(self) -> int:
         await super().wait()
+        self.ending()
         return 0
 
 
@@ -59,6 +69,7 @@ def in_turn(
     child: type[Phantom] = Phantom,
     *,
     loaded: bool = True,
+    slots: int = 1,
 ) -> tuple[World, BaseException | None, bool]:
     """Run work as the only member of a live turn. Return its error and if the turn lived on."""
     worlds: list[World] = []
@@ -83,7 +94,7 @@ def in_turn(
 
         patch.setattr(pool, "prewarm", warm)
         async with (
-            pool.Workers(world.clock, blocking=blocking) as workers,
+            pool.Workers(world.clock, blocking=blocking, child_slots=slots) as workers,
             world.session.open(),
         ):
             fence = world.session.start(1, turn, "cancel")
@@ -144,26 +155,94 @@ def markers(world: World) -> set[str]:
     return {name for name in world.session.trace.markers if "_cancel_" in name}
 
 
-def test_abort_before_the_child_starts_marks_nothing() -> None:
-    started: list[Phantom] = []
+def noted(started: list[Phantom], child: type[Phantom] = Phantom) -> type[Phantom]:
+    """The same child, listed once it starts."""
 
-    class Noted(Phantom):
+    class Noted(child):  # type: ignore[misc, valid-type]
         def start(self) -> None:
             started.append(self)
             super().start()
+
+    return Noted
+
+
+def test_abort_before_the_child_starts_marks_nothing() -> None:
+    started: list[Phantom] = []
 
     async def withdrawn(world: World, workers: pool.Workers, fence: Fence) -> None:
         world.loop.call_soon(world.session.peer_cancel, fence, "ack")
         await call(world, workers, fence)
 
-    world, error, live = in_turn(withdrawn, Noted)
+    world, error, live = in_turn(withdrawn, noted(started))
     assert isinstance(error, asyncio.CancelledError) and not live
     assert not started and not markers(world)
 
 
+def unsent(world: World) -> bool:
+    """The class and the aggregate say that the abort sent no cancel."""
+    marks = world.session.trace.markers
+    names = ("server_asr_cancel_dispatched", "server_cancel_dispatch_complete")
+    return all(marks[name] is None for name in names)
+
+
+@pytest.mark.parametrize("loaded", [False, True])
+def test_abort_after_the_exit_sends_no_cancel(loaded: bool) -> None:
+    """The pool has seen the exit, but the caller has not resumed yet."""
+    children: list[Finishing] = []
+
+    async def crossed(world: World, workers: pool.Workers, fence: Fence) -> None:
+        [child] = workers._idle
+        assert isinstance(child, Finishing)
+        children.append(child)
+        abort = world.session.peer_cancel
+        child.ending = lambda: world.loop.call_soon(abort, fence, "ack")
+        await call(world, workers, fence)
+
+    world, error, live = in_turn(crossed, Finishing, loaded=loaded)
+    assert isinstance(error, asyncio.CancelledError) and not live
+    assert not children[0].killed and unsent(world)
+
+
+def test_deadline_that_passes_before_the_start_sends_no_cancel() -> None:
+    started: list[Phantom] = []
+
+    async def expired(world: World, workers: pool.Workers, fence: Fence) -> None:
+        limit = world.clock.now + JOIN_MARGIN_US + 1
+        await contained(world.session, workers.bind(world.session), fence, "asr", limit, blocking)
+
+    world, error, live = in_turn(expired, noted(started))
+    assert isinstance(error, WorkerTimeout) and not live
+    assert not started and unsent(world)
+
+
+def test_child_that_cannot_start_sends_no_cancel() -> None:
+    class Broken(Phantom):
+        def start(self) -> None:
+            raise OSError
+
+    world, error, live = in_turn(call, Broken)
+    assert isinstance(error, WorkerFailed) and not live
+    assert unsent(world)
+
+
+@pytest.mark.parametrize("loaded", [False, True])
+def test_two_calls_of_one_class_start_one_child(loaded: bool) -> None:
+    started: list[Phantom] = []
+
+    async def both(world: World, workers: pool.Workers, fence: Fence) -> None:
+        calls = (call(world, workers, fence) for _ in range(2))
+        first, second = await asyncio.gather(*calls, return_exceptions=True)
+        assert first is None and len(started) == 1
+        assert isinstance(second, ContainmentError) and "provider" in str(second)
+        assert workers.usage == (0, 0)
+
+    _, error, live = in_turn(both, noted(started, Finishing), loaded=loaded, slots=2)
+    assert error is None and live
+
+
 def test_cancelled_caller_leaves_after_the_exit() -> None:
     """The pool gives a native call 5 ms before it kills. Under full load the exit is then
-    too late for the pool, which fails the turn as in the test of the child that stays."""
+    too late for the pool, see the next test."""
 
     async def limited(world: World, workers: pool.Workers, fence: Fence) -> None:
         with pytest.raises(TimeoutError):
@@ -176,6 +255,15 @@ def test_cancelled_caller_leaves_after_the_exit() -> None:
     world, error, live = in_turn(limited, loaded=False)
     assert error is None and live
     assert not markers(world)
+
+
+def test_cancelled_caller_under_full_load_ends_the_turn() -> None:
+    async def limited(world: World, workers: pool.Workers, fence: Fence) -> None:
+        async with asyncio.timeout(0.05):
+            await call(world, workers, fence)
+
+    world, _, live = in_turn(limited)
+    assert not live and world.session.trace.markers["server_asr_cancel_dispatched"] is not None
 
 
 def test_repeated_cancellation_does_not_leave_the_child() -> None:
@@ -221,6 +309,8 @@ def test_caller_leaves_a_child_that_stays_to_the_turn() -> None:
 
 
 def test_provider_class_taken_during_the_start_is_refused() -> None:
+    started: list[Phantom] = []
+
     async def second(world: World, workers: pool.Workers, fence: Fence) -> None:
         admission = workers.bind(world.session)
         acquire = admission.try_acquire
@@ -234,5 +324,5 @@ def test_provider_class_taken_during_the_start_is_refused() -> None:
             await contained(world.session, admission, fence, "asr", 1_000_000, blocking)
         assert workers.usage == (0, 0)
 
-    _, error, live = in_turn(second, loaded=False)
-    assert error is None and live
+    _, error, live = in_turn(second, noted(started), loaded=False)
+    assert error is None and live and not started

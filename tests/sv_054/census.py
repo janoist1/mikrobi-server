@@ -6,20 +6,17 @@ import subprocess
 import sys
 import threading
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from concurrent.futures.thread import _worker
 from types import FrameType
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 import pytest
 
 from mikrobi.providers.cancel.qualify import Census
-from mikrobi.providers.gateway.resolver import Resolver as GatewayResolver
-from mikrobi.providers.tts.resolver import Resolver as SpeechResolver
 from tests.sv_054.bench import Job, Loop
 
 type Stack = tuple[tuple[object, int], ...]
-RESOLVERS = {GatewayResolver._lookup.__code__, SpeechResolver._lookup.__code__}
 POOL_CHILD = "mikrobi.runtime_workers.child"
 
 
@@ -51,16 +48,16 @@ def suspended(task: asyncio.Task[Any]) -> Stack:
 
 class Counting:
     """Pre: made on the loop before the turn starts. `children` lists the ones of the pool,
-    `endpoints` the hosts that the shared resolvers of the service are configured for."""
+    `resolvers` maps each shared resolver of the service to its configured host."""
 
     def __init__(
         self,
         loop: Loop,
         patch: pytest.MonkeyPatch,
         children: list[Any],
-        endpoints: frozenset[str],
+        resolvers: Mapping[Any, str],
     ) -> None:
-        self._loop, self._children, self._endpoints = loop, children, endpoints
+        self._loop, self._children, self._resolvers = loop, children, resolvers
         self._tasks = {task: suspended(task) for task in asyncio.all_tasks()}
         frames = sys._current_frames()
         self._parked = {ident: stack(frame) for ident, frame in frames.items()}
@@ -98,9 +95,11 @@ class Counting:
         return Census(work, len(lookups))
 
     def _shared(self, job: Job) -> bool:
-        """The lookup of a configured endpoint, asked for by a resolver of the service."""
-        code = getattr(job.owner and job.owner.get_coro(), "cr_code", None)
-        return code in RESOLVERS and job.host in self._endpoints
+        """The one job of a shared resolver, for the endpoint that it is configured for."""
+        if job.host is None or self._resolvers.get(job.asker) != job.host:
+            return False
+        lookup = cast(Any, job.asker)._lookup
+        return getattr(job.owner and job.owner.get_coro(), "cr_code", None) is lookup.__code__
 
     def _busy_threads(self, resolving: set[int | None]) -> int:
         """A thread is idle if it waits for the next job, or exactly where it did before."""

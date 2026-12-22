@@ -7,7 +7,7 @@ from mikrobi.sessions.core.session import CancelHook, Session, WorkerError
 
 
 class ContainmentError(Exception):
-    """The call did not run, and its child is gone. The turn stays usable."""
+    """No child was started for this call. The turn stays usable if it was live."""
 
 
 async def contained(
@@ -25,24 +25,26 @@ async def contained(
     turn and raises the pool's WorkerTimeout. The fence kills the child and the
     turn joins its exit, so no result and no thread can outlive it. If only the
     caller is cancelled, it stops the child and leaves after the verified exit.
-    A child that never started leaves no cancel marker. The call is over once its caller
-    resumes, so an abort in the one pass between exit and resumption still marks it.
+
+    An abort marks a cancel dispatch only for a child that was started and whose exit
+    the pool has not seen. If there is nothing to cancel, the marker is null, and an
+    abort before the provider class was taken leaves none. An exit that the pool has
+    still to observe counts as running, because the pool sends its kill then too.
     """
-    probe = session.on_cancel(fence, provider, lambda _: None)
-    if probe is None:
-        raise ContainmentError("provider unavailable")
-    # Until the child starts there is no request that an abort could cancel.
-    probe.release()
-    lease = workers.try_acquire(fence, deadline_us, work)
-    if lease is None:
+    loop = get_running_loop()
+    call = _Call(session, fence, provider, deadline_us)
+    # The pool queues the start of the child during the admission. The class is taken
+    # right before it and the start noted right behind it, all in one pass.
+    reserving = loop.call_soon(call.reserve)
+    call.lease = workers.try_acquire(fence, deadline_us, work)
+    if call.lease is None:
+        reserving.cancel()
         raise ContainmentError("worker refused")
-    call = _Call(session, fence, provider, lease, deadline_us)
-    # The pool has queued the start of the child already, so this runs right behind it.
-    get_running_loop().call_soon(call.started)
+    loop.call_soon(call.start_passed)
     try:
-        await lease.join()
+        await call.lease.join()
     except CancelledError:
-        await call.stop()
+        await call.stop(call.lease)
         raise
     finally:
         if call.hook is not None:
@@ -52,33 +54,41 @@ async def contained(
 
 
 class _Call:
-    """Inv: a started child of a live turn has a hook until its exit was seen."""
+    """Inv: a child starts only while its call holds the provider class, and the call
+    keeps it until the exit was seen. So one class never has two children."""
 
-    def __init__(
-        self, session: Session, fence: Fence, provider: str, lease: WorkerLease, deadline_us: int
-    ) -> None:
+    def __init__(self, session: Session, fence: Fence, provider: str, deadline_us: int) -> None:
         self._session, self._fence, self._provider = session, fence, provider
-        self._lease, self._deadline_us = lease, deadline_us
-        self._fenced = False
+        self._deadline_us = deadline_us
+        self._started = self._fenced = False
+        self.lease: WorkerLease | None = None
         self.hook: CancelHook | None = None
 
-    def started(self) -> None:
-        # A turn that ended first has withdrawn the lease, and it refuses the hook.
+    def reserve(self) -> None:
+        assert self.lease is not None
         self.hook = self._session.on_cancel(self._fence, self._provider, self._killed)
         if self.hook is None:
-            self._lease.cancel(self._deadline_us)
+            # The class is taken or the turn is over. The pool withdraws a lease that is
+            # cancelled before its start.
+            self.lease.cancel(self._deadline_us)
+
+    def start_passed(self) -> None:
+        # The pool itself fences the turn if it cannot start the child, before this runs.
+        self._started = True
 
     def _killed(self, _: int) -> None:
-        # The fence kills the workers of the turn before it runs any hook, so nothing is
-        # left to do. The marker that follows records that the kill has been sent.
+        # The fence cancels the workers of the turn before it runs any hook, so nothing is
+        # left to do. The session drops a worker in the step that sees its exit.
         self._fenced = True
+        if not self._started or self.lease not in self._session._workers:
+            raise RuntimeError("nothing to cancel")
 
-    async def stop(self) -> None:
+    async def stop(self, lease: WorkerLease) -> None:
         """Hold on to the child until it has exited or the turn has taken it over."""
-        self._lease.cancel(self._deadline_us)
+        lease.cancel(self._deadline_us)
         while not self._fenced:
             try:
-                await self._lease.join()
+                await lease.join()
             except CancelledError:
                 continue
             except WorkerError:

@@ -21,7 +21,8 @@ returns, 1 s after the abort.
 census counts the local work that no session turn joins: tasks, executor jobs,
 busy threads and child processes. A task, thread or child that was there before
 the turn is left out only on evidence that it is idle now. A replacement of a
-killed child has the 1 s target and is left out too. Three things escape it.
+killed child has the 1 s target and is left out too. Four things escape it.
+An old task that was woken and awaits again at the same line looks idle.
 A pending timer has no public list, so it shows only once it runs. A child is
 seen only if the SV-052 pool or subprocess.Popen started it during the turn, so
 multiprocessing, posix_spawn, fork and older children outside the pool are not.
@@ -61,7 +62,10 @@ Outside that scheduling envelope a report can fail without a provider fault.
 contained runs a blocking provider call that cannot be interrupted in the
 terminable SV-052 child. Killing the child also drops its provider connection,
 so the kill is the remote dispatch. This process cannot see whether the call had
-connected by then, so the marker says that it can send nothing any more. A child
-that never started leaves no marker. If only the caller is cancelled, contained
-stops the child and holds the hook until its exit was seen.
+connected by then, so the marker says that it can send nothing any more. It is a
+number only if a child was started and the pool has not seen its exit. With
+nothing to cancel it is null, and an abort before the call took its provider
+class leaves none. ContainmentError means that no child was started, also for two
+calls of one class at once. If only the caller is cancelled, contained stops the
+child and holds the hook until its exit was seen.
 """

@@ -22,11 +22,12 @@ PASS_US = 10_000
 
 @dataclass(eq=False)
 class Job:
-    """One native call in the default executor. `host` is set for a name lookup and
-    `owner` is the task that asked for the call."""
+    """One native call in the default executor. `host` is set for a name lookup, `owner`
+    is the task that asked for the call and `asker` the object whose method it runs."""
 
     host: str | None
     owner: asyncio.Task[Any] | None
+    asker: object = None
     done: Event = field(default_factory=Event)
     thread: int | None = None
 
@@ -116,7 +117,9 @@ class Loop(asyncio.SelectorEventLoop):
         """Remember native jobs, which survive the cancellation of their waiter."""
         host = args[0] if func is socket.getaddrinfo else None
         # A hook can run outside every task.
-        job = Job(host, asyncio.current_task(self) if self.is_running() else None)
+        owner = asyncio.current_task(self) if self.is_running() else None
+        frame = getattr(owner and owner.get_coro(), "cr_frame", None)
+        job = Job(host, owner, frame.f_locals.get("self") if frame else None)
 
         def call() -> Any:
             job.thread = get_ident()

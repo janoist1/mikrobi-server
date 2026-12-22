@@ -15,6 +15,7 @@ from typing import Any, cast
 from urllib.parse import urlsplit
 
 import pytest
+from aiohttp import ThreadedResolver
 
 from mikrobi.identity.principals import DemoPrincipal
 from mikrobi.providers.asr.azure import serve
@@ -56,7 +57,9 @@ class Fault(Enum):
     WOKEN = "the hook gives a task from before the turn work that does not end"
     CHILD = "the hook leaves a child process behind"
     LOOKUP = "the hook looks up an endpoint of the service past its resolver"
-    RESOLVER = "the hook has a resolver look up a host that is no endpoint"
+    BYPASS = "the hook runs a lookup on the shared resolver past its one job"
+    RESOLVER = "the hook looks up an endpoint with a resolver of its own"
+    ASTRAY = "the hook has the shared resolver look up a host that is no endpoint"
     CLEANUP = "the work needs three nested cleanup awaits"
     LATE_RESULT = "a callback publishes a result after the fence"
     LATE_FRAME = "a callback writes to the socket after the fence"
@@ -225,12 +228,19 @@ class World:
             self.woken.set()
         elif fault is Fault.LOOKUP:
             self.hang_lookups()
-            [host, *_] = self.endpoints
+            host = next(iter(self.resolvers.values()))
             loop.run_in_executor(None, socket.getaddrinfo, host, 443)
-        elif fault is Fault.RESOLVER:
+        elif fault in (Fault.BYPASS, Fault.RESOLVER, Fault.ASTRAY):
             self.hang_lookups()
-            resolver = Resolver(cast(asyncio.TaskGroup, loop))
-            self._asked = loop.create_task(resolver.resolve("other.invalid", 443))
+            resolver, host = next(iter(self.resolvers.items()))
+            look_up = resolver.resolve
+            if fault is Fault.BYPASS:
+                look_up = partial(ThreadedResolver.resolve, resolver)
+            elif fault is Fault.RESOLVER:
+                look_up = Resolver(cast(asyncio.TaskGroup, loop)).resolve
+            else:
+                host = "other.invalid"
+            self._asked = loop.create_task(look_up(host, 443))
             loop.call_soon(self._asked.cancel)  # Only the lookup stays, as after a cancelled turn.
         elif fault is Fault.CHILD and loop.wall:
             code = "import time; time.sleep(3)"
@@ -313,10 +323,15 @@ class World:
         ):
             yield Services(gateway, speech, workers)
 
-    @property
-    def endpoints(self) -> frozenset[str]:
-        hosts = (urlsplit(url).hostname for url in (self.endpoint.endpoint, SPEECH.url))
-        return frozenset(host for host in hosts if host)
+    def shared(self, services: Services) -> dict[ThreadedResolver, str]:
+        """The resolvers that the open services really use, each with its configured host."""
+        return {
+            cast(Any, http.connector)._resolver: urlsplit(url).hostname or ""
+            for http, url in (
+                (services.gateway._pool, self.endpoint.endpoint),
+                (services.speech._http, SPEECH.url),
+            )
+        }
 
     def hang_lookups(self) -> None:
         def hang(*args: object, **kwargs: object) -> list[object]:
@@ -363,7 +378,8 @@ class World:
             self.workers = services.workers
             reader, parked = asyncio.create_task(self.read()), asyncio.create_task(self.parked())
             await asyncio.sleep(0)  # Both wait for work now, as the census has to find them.
-            self.counting = Counting(self.loop, self.patch, self.children, self.endpoints)
+            self.resolvers = self.shared(services)
+            self.counting = Counting(self.loop, self.patch, self.children, self.resolvers)
             works = {
                 name: stages.held(self.trails[name], self.work(name, stage, services))
                 for name, stage in self.case.stages
