@@ -42,6 +42,7 @@ NARROW = 4_096  # Receive buffer of the relay, so that a side it does not read i
 WIDE = 65_536 if sys.platform == "linux" else NARROW
 SEGMENT = 536  # Linux sizes the send buffer of the robot by it. From 64 KiB it makes megabytes.
 CONNECTIONS = Path("/proc/net/tcp")
+STUCK = 2_048  # Bytes. A way that was cut with less in it was never full.
 FULL_S = 5
 FILL = 20
 LEAVE_S = 2
@@ -97,7 +98,9 @@ class SenderRules:
         elif kind == "playout":
             self.live = False  # A reply follows the close of the upload, so the robot has read it.
         elif kind.startswith("speech_"):  # CLO-2: withdrawn with the upload.
-            assert self.live and m["stream"] == self.stream, f"{kind} without its stream"
+            assert self.live and (turn, m["stream"]) == (self.turn, self.stream), (
+                f"{kind} without its stream"
+            )
         elif kind == "silence":
             assert self.live, "silence without its stream"
             self.position += m["samples"]
@@ -364,7 +367,7 @@ async def block(call: Call, side: str) -> float:
             still = still + 1 if 0 < waiting <= most else 0
             if waiting > most:
                 most, grew = waiting, start
-    assert most > 0, "the connection ended before anything was stuck"
+    assert most >= STUCK, "the connection ended before the way was full"
     return grew
 
 

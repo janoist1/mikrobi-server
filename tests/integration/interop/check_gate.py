@@ -257,7 +257,7 @@ def test_a_crossing_ends_when_the_sender_knows(known: list[tuple[str, Message | 
         tell(who, m)
     tell("D", packet(2, 640))  # Still does.
     tell(*known[-1])
-    for late in (packet(3, 960), SPEECH):
+    for late in (packet(3, 960), SPEECH, SPEECH | {"turn": 2}):
         with pytest.raises(AssertionError, match="stale|without its stream"):
             tell("D", late)
 
@@ -308,22 +308,31 @@ async def test_a_fault_found_after_the_cancel_survives(monkeypatch: pytest.Monke
     assert relay.faults == ["AssertionError: D", "AssertionError: S"]
 
 
-class Stuck:
-    """A connection that ends at once, or that nobody could fill."""
+class Short:
+    """A connection that ends after some rounds."""
 
     _ssl_protocol = SimpleNamespace(_transport=SimpleNamespace(pause_reading=lambda: None))
 
+    def __init__(self, rounds: int) -> None:
+        self.looks = rounds * 12  # Of one round of pings.
+
     def is_closing(self) -> bool:
-        return True
+        self.looks -= 1
+        return self.looks < 0
 
 
 @pytest.mark.asyncio
-async def test_a_line_that_ends_early_was_not_blocked() -> None:
+@pytest.mark.parametrize(("rounds", "stuck"), [(0, 0), (3, 153)])
+async def test_a_line_that_ends_early_was_not_blocked(rounds: int, stuck: int) -> None:
     with socket.socket() as cable, socket.create_server(("127.0.0.1", 0)) as door:
         cable.connect(door.getsockname())
-        writer = SimpleNamespace(transport=Stuck(), get_extra_info=lambda name: cable)
-        with pytest.raises(AssertionError, match="before anything was stuck"):
-            await block(Call(ends={"S": cast(Any, writer)}), "D")
+        writer = SimpleNamespace(
+            transport=Short(rounds), get_extra_info=lambda name: cable, write=lambda data: None
+        )
+        with door.accept()[0] as other:
+            other.send(bytes(stuck))
+            with pytest.raises(AssertionError, match="before the way was full"):
+                await block(Call(ends={"S": cast(Any, writer)}), "D")
 
 
 @pytest.mark.asyncio
