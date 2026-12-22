@@ -1,14 +1,15 @@
 """Races at ownership boundaries, including equality with deadlines."""
 
 import asyncio
+from collections.abc import Callable
 
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from mikrobi.sessions.core.ports import Fence, Priority
+from mikrobi.sessions.core.ports import Fence, Frame, Priority
 from tests.harness.clock import Clock, settle
-from tests.sv_006.test_session import Peer, done, make, waiting
+from tests.sv_006.test_session import PACKET, Peer, done, make, waiting
 
 pytestmark = pytest.mark.asyncio
 
@@ -214,3 +215,158 @@ async def test_stale_callback_after_reuse() -> None:
         assert session.send(second, "current")
         await settle()
         assert peer.sent == ["ack", "current"]
+
+
+@pytest.mark.parametrize("terminal", ["stop", "end", "ack"])
+async def test_commit_precedes_drain(terminal: str) -> None:
+    clock, peer = Clock(), Peer()
+    session = make(peer, clock)
+    peer.drained.clear()
+    async with session.open():
+        first = session.start(1, done if terminal == "end" else waiting, "stop")
+        if terminal == "stop":
+            assert session.cancel(first, "stop")
+        elif terminal == "ack":
+            assert session.peer_cancel(first, "ack")
+        await settle()
+        assert peer.sent == [terminal] and peer.busy
+        old = session.trace
+        if terminal == "stop":
+            assert session.acknowledge(first)
+        if terminal == "end":
+            assert old.markers["server_output_drained"] is None
+        second = session.start(2, waiting, "stop")
+        assert session.send(second, "next")
+        await clock.advance(120_000)
+        assert not peer.closed and peer.sent == [terminal]
+        peer.drained.set()
+        await clock.advance(1_000_000)
+        assert not peer.closed and peer.sent == [terminal, "next"]
+        assert session.live(second)
+        if terminal == "end":
+            assert old.markers["server_output_drained"] == 120_001
+            assert session.trace.markers["server_output_drained"] is None
+
+
+async def test_nested_cleanup_at_local_deadline() -> None:
+    clock, peer = Clock(), Peer()
+    session = make(peer, clock)
+    stopped: list[int] = []
+
+    async def child(f: Fence) -> None:
+        try:
+            try:
+                await waiting(f)
+            finally:
+                await clock.delay(200_000)
+        finally:
+            try:
+                await clock.delay(200_000)
+            finally:
+                stopped.append(clock.now)
+
+    async def run(f: Fence) -> str:
+        assert session.spawn(f, child)
+        return "end"
+
+    async with session.open():
+        f = session.start(1, run, "stop")
+        await settle()
+        assert session.peer_cancel(f, "ack")
+        await clock.advance(99_999)
+        assert peer.sent == ["ack"] and not stopped
+        await clock.advance(1)
+        mark = session.trace.markers["server_abort_local_work_stopped"]
+        await clock.advance(200_000)
+        assert stopped == [100_000] and mark == 100_001
+        assert peer.closed == [1011]
+        assert clock.pending == 0
+
+
+async def test_commit_starts_ack_timeout() -> None:
+    clock, peer = Clock(), Peer()
+    session = make(peer, clock)
+    peer.drained.clear()
+    async with session.open():
+        first = session.start(1, waiting, "stop")
+        assert session.cancel(first, "stop")
+        await clock.advance(40_000)
+        peer.drained.set()
+        await clock.advance(959_999)
+        assert not peer.closed and peer.sent == ["stop"]
+        await clock.advance(1)
+        assert peer.closed == [1011]
+
+
+async def test_crossed_cancel_deadline_during_drain() -> None:
+    clock, peer = Clock(), Peer()
+    session = make(peer, clock)
+    peer.drained.clear()
+    async with session.open():
+        f = session.start(1, done, "stop")
+        await settle()
+        assert peer.sent == ["end"]
+        assert session.peer_cancel(f, "ack")
+        await clock.advance(99_999)
+        assert not peer.closed
+        await clock.advance(1)
+        assert peer.closed == [1011] and peer.sent == ["end"]
+
+
+@pytest.mark.parametrize("notifications", [0, 2])
+async def test_commit_notification_required_once(notifications: int) -> None:
+    class Faulty(Peer):
+        async def send(
+            self, frame: Frame, allowed: Callable[[], bool], committed: Callable[[], None]
+        ) -> None:
+            assert allowed()
+            self.sent.append(frame)
+            if len(self.sent) > 1:
+                raise ConnectionError
+            for _ in range(notifications):
+                committed()
+
+    clock, peer = Clock(), Faulty()
+    session = make(peer, clock)
+    async with session.open():
+        session.start(1, done, "stop")
+        await settle()
+        assert peer.closed == [1011]
+        assert peer.sent == ["end"]
+        assert not clock.pending
+
+
+async def test_media_mark_waits_for_drain() -> None:
+    clock, peer = Clock(), Peer()
+    session = make(peer, clock)
+    peer.drained.clear()
+    async with session.open():
+        first = session.start(1, waiting, "stop")
+        stream = session.stream(first, 2)
+        assert session.send(stream, PACKET)
+        await clock.advance(40_000)
+        assert peer.sent == [PACKET] and peer.busy
+        assert session.trace.markers["server_socket_write"] is None
+        peer.drained.set()
+        await settle()
+        assert session.trace.markers["server_socket_write"] == 40_001
+
+
+async def test_opener_in_commit_step() -> None:
+    opened: list[Fence] = []
+
+    class Immediate(Peer):
+        async def send(
+            self, frame: Frame, allowed: Callable[[], bool], committed: Callable[[], None]
+        ) -> None:
+            await super().send(frame, allowed, committed)
+            if not opened:
+                opened.append(session.start(2, done, "stop"))
+
+    clock, peer = Clock(), Immediate()
+    session = make(peer, clock)
+    async with session.open():
+        session.start(1, done, "stop")
+        await settle()
+        assert peer.sent == ["end", "end"] and len(opened) == 1
+        assert not peer.closed

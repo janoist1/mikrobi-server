@@ -19,7 +19,7 @@ class Clock(Protocol):
         ...
 
     async def delay(self, us: int) -> None:
-        """Suspend for at least us microseconds unless cancelled."""
+        """Suspend for at least us microseconds. Zero yields one scheduling turn."""
         ...
 
 
@@ -27,15 +27,17 @@ class Socket(Protocol):
     """One reader and writer. EOF raises EOFError. Abort synchronously stops both.
 
     After any suspension check allowed immediately before irrevocable commit.
-    Return on success only. Never commit after abort or a failed check.
+    Notify committed exactly once, synchronously when the socket takes the
+    frame, before yielding to drain. Return after successful drain. Never
+    commit after abort or a failed check.
     """
 
     async def receive(self) -> Frame:
         """Read one complete message or raise EOFError."""
         ...
 
-    async def send(self, frame: Frame, allowed: Callable[[], bool]) -> None:
-        """Check allowed at the commit point, then return on success."""
+    async def send(self, frame: Frame, allowed: Callable[[], bool], committed: Effect) -> None:
+        """Check allowed, write and notify in one loop step, then drain."""
         ...
 
     def abort(self, code: int) -> None:
@@ -67,7 +69,11 @@ class Outbound(Protocol):
 
 
 class TurnWork(Protocol):
-    """Return a terminal control only after output is ready to end."""
+    """Return a terminal control only after output is ready to end.
+
+    Local work and each cleanup await must yield to cancellation. Route any
+    work without this guarantee through killable SV-052 containment.
+    """
 
     async def __call__(self, fence: Fence, /) -> str:
         """Return the encoded terminal control on success."""

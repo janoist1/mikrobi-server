@@ -25,7 +25,7 @@ class Writer:
     """Pre: one loop, one run. Only the owner queues or invalidates writes.
 
     Post: on commit notify owner exactly once. On ambiguity abort without retry.
-    Inv: head remains charged through send. At most 20 packets / 400 ms and
+    Inv: head stays charged until commit. Drain is serialized. At most 20 packets / 400 ms and
     28 ordinary entries. Health may pass ordinary output. Cancellation always
     has room after purge, including a crossed acknowledgement.
     """
@@ -88,8 +88,8 @@ class Writer:
     def purge(self) -> bool:
         """Withdraw normal writes. False means an old send needs transport abort."""
         self._fifo.clear()
-        self._fast = deque(w for w in self._fast if w.priority == Priority.CANCEL)
-        return self._sending is None or self._sending.priority == Priority.CANCEL
+        self._fast.clear()
+        return self._sending is None
 
     def clear(self) -> None:
         self._fifo.clear()
@@ -103,9 +103,11 @@ class Writer:
             while self._check() and self.depth:
                 lane = self._fast or self._fifo
                 item = lane[0]
+                # A new turn may submit output while the previous terminal drains.
+                trace = self._trace
                 self._sending = item
                 try:
-                    if not await self._write(item, group) or not self._check():
+                    if not await self._write(lane, group, trace) or not self._check():
                         return
                 except (Exception, CancelledError):
                     if self._check():
@@ -113,34 +115,48 @@ class Writer:
                     return
                 finally:
                     self._sending = None
-                lane.popleft()
                 if isinstance(item.frame, bytes) and item.priority == Priority.NORMAL:
-                    self._trace.mark("server_socket_write")
-                self._committed(item)
+                    trace.mark("server_socket_write")
+                if item.priority == Priority.CLOSE and "server_output_drained" in trace.markers:
+                    trace.mark("server_output_drained")
 
-    async def _write(self, item: Write, group: TaskGroup) -> bool:
+    def _within_budget(self, deadline: int, trace: Trace) -> bool:
+        if not self._check():
+            return False
+        if self._clock.now >= deadline:
+            trace.increment("timeouts")
+            self._close(1011)
+            return False
+        return True
+
+    async def _write(self, lane: deque[Write], group: TaskGroup, trace: Trace) -> bool:
+        item = lane[0]
         now = self._clock.now
-        self._trace.queue(self.depth, now - item.queued)
-        deadline = item.queued + ABORT_US if item.priority == Priority.CANCEL else now + WRITE_US
+        trace.queue(self.depth, now - item.queued)
+        deadline = now + WRITE_US
+        commit_by = item.queued + ABORT_US if item.priority == Priority.CANCEL else deadline
 
         def allowed() -> bool:
-            if not self._check():
-                return False
-            if self._clock.now >= deadline:
-                self._trace.increment("timeouts")
-                self._close(1011)
-                return False
-            return True
+            return self._sending is item and self._within_budget(commit_by, trace)
+
+        def committed() -> None:
+            if self._sending is not item or not self._check():
+                raise ConnectionError
+            lane.popleft()
+            self._sending = None
+            self._committed(item)
 
         async def expire() -> None:
             await self._clock.delay(max(0, deadline - self._clock.now))
-            allowed()
+            self._within_budget(deadline, trace)
 
         if not allowed():
             return False
         timer = group.create_task(expire())
         try:
-            await self._socket.send(item.frame, allowed)
-            return allowed()
+            await self._socket.send(item.frame, allowed, committed)
+            if self._sending is item:
+                raise ConnectionError
+            return self._within_budget(deadline, trace)
         finally:
             timer.cancel()

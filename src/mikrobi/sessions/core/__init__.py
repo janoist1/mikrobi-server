@@ -1,18 +1,23 @@
-"""SV-006 W1 interface 1. Import Session from .session, ports and Fence from .ports.
+"""SV-006 W1 interface 2. Import Session from .session, ports and Fence from .ports.
 
 The adapter owns upgrade, frozen-v1 validation, framing and admission release.
 Give Session a committed admission, its AccessControl.is_current, a Socket
 and a monotonic Clock (integer us from run origin). Use async with session.open()
 once and one reader calling receive(). Call check() on admission changes even
 when idle. Replacement fences synchronously and aborts with 1008.
+Socket.send checks allowed, writes and calls committed() without yielding.
+Commit settles controls and starts the acknowledgement clock. Drain may
+suspend afterwards. Only successful return records a media socket write.
 
 Only the owning loop transitions state. start(number, work, failure_cancel)
 requires the next turn and a settled predecessor. It returns a turn Fence.
 TurnWork runs ASR, dialogue, TTS and output, returns an encoded turn_end,
 and uses spawn(fence, child) for all concurrent local work. No detached tasks.
 WorkerAdmission.try_acquire reserves before submission. SV-052 owns blocking
-work, hard containment and slot recovery. Local coroutines must cooperate
-with cancellation. on_cancel registers one synchronous dispatch per provider
+work, hard containment and slot recovery. Local cleanup must be cancellable
+at every await. At the 100 ms cutoff the socket closes and the owner keeps
+interrupting cleanup until joined. Work that can block or suppress these
+interruptions requires containment. on_cancel registers one dispatch per provider
 class. The adapter owns remote completion with the absolute 1 s target.
 
 Carry the original Fence across every await. Check live(fence) immediately

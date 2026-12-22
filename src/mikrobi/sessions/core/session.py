@@ -51,6 +51,7 @@ class Session:
         self._running: set[Task[None]] = set()
         self._cutoff: Task[None] | None = None
         self._ack_timer: Task[None] | None = None
+        self._controls: dict[Write, Task[None]] = {}
         self._dispatch: dict[str, Callable[[int], None]] = {}
         self._writer = Writer(
             socket, clock, frame_ms, max_payload, self.check, self.close, self._committed
@@ -95,6 +96,9 @@ class Session:
         if self._active:
             self._fence()
         self._writer.clear()
+        for timer in self._controls.values():
+            timer.cancel()
+        self._controls.clear()
         if self._ack_timer:
             self._ack_timer.cancel()
         self._socket.abort(code)
@@ -135,6 +139,9 @@ class Session:
         applicable: Iterable[str] = SPEECH,
     ) -> Fence:
         """Open exactly the next turn. Refusal neither consumes IDs nor starts work."""
+        # A committed terminal can be observed before the task's done callback.
+        if self._task is not None and self._task.done():
+            self._joined(self._task)
         expected = 1 if self._latest is None else self._latest.turn + 1
         if (
             not self.check()
@@ -255,6 +262,8 @@ class Session:
             self.cancel(fence, self._failure)
 
     def _joined(self, task: Task[None]) -> None:
+        if task is not self._task:
+            return
         if self._cutoff:
             self._cutoff.cancel()
             self._cutoff = None
@@ -304,10 +313,14 @@ class Session:
         await self._clock.delay(max(0, deadline - self._clock.now))
         if self._task is task and not task.done():
             self.trace.increment("timeouts")
-            # A group already awaiting its children won't propagate a second cancel.
-            for child in self._running:
-                child.cancel()
-            task.cancel()
+            self.close(1011)
+            # Each cancellation can enter another asynchronous finally. A group
+            # already joining children won't propagate these further interrupts.
+            while not task.done():
+                for child in self._running:
+                    child.cancel()
+                task.cancel()
+                await self._clock.delay(0)
 
     def cancel(self, fence: Fence, frame: str) -> bool:
         """Local detection. Allow the owner to interrupt a queued turn_end too."""
@@ -334,16 +347,27 @@ class Session:
         item = Write(self._latest, frame, Priority.CANCEL, self._clock.now, request)
         if self._active:
             self._fence()
-        if self.check() and not self._writer.put(item, self.trace):
+        if not self.check():
+            return
+        if not self._writer.put(item, self.trace):
+            self.close(1011)
+            return
+        self._controls[item] = self._group.create_task(self._expire_control(item))
+
+    async def _expire_control(self, item: Write) -> None:
+        """Charge time waiting behind another frame's drain to this control."""
+        await self._clock.delay(max(0, item.queued + ABORT_US - self._clock.now))
+        if self.check() and item in self._controls:
+            self.trace.increment("timeouts")
             self.close(1011)
 
     def _committed(self, item: Write) -> None:
         if item.priority == Priority.CLOSE:
             self._retire()
             self._dispatch.clear()
-            if "server_output_drained" in self.trace.markers:
-                self.trace.mark("server_output_drained")
-        elif item.request:
+        elif item.priority == Priority.CANCEL:
+            self._controls.pop(item).cancel()
+        if item.request:
             self._due = self._clock.now + REMOTE_US
             self._ack_timer = self._group.create_task(self._expire_ack(item.fence))
 

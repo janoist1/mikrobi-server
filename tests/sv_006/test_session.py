@@ -21,6 +21,8 @@ class Peer:
         self.incoming: asyncio.Queue[Frame | None] = asyncio.Queue()
         self.sent: list[Frame] = []
         self.closed: list[int] = []
+        self.drained = asyncio.Event()
+        self.drained.set()
         self.ready = asyncio.Event()
         self.ready.set()
         self.busy = False
@@ -32,7 +34,9 @@ class Peer:
             raise EOFError
         return frame
 
-    async def send(self, frame: Frame, allowed: Callable[[], bool]) -> None:
+    async def send(
+        self, frame: Frame, allowed: Callable[[], bool], committed: Callable[[], None]
+    ) -> None:
         assert not self.busy
         self.busy = True
         try:
@@ -40,11 +44,14 @@ class Peer:
             if not allowed():
                 raise ConnectionError
             self.sent.append(frame)
+            committed()
+            await self.drained.wait()
         finally:
             self.busy = False
 
     def abort(self, code: int) -> None:
         self.closed.append(code)
+        self.drained.set()
         self.ready.set()
         self.incoming.put_nowait(None)
 
@@ -492,7 +499,9 @@ async def test_expired_before_pump_and_invalid_limits() -> None:
 
 async def test_socket_failure_is_terminal() -> None:
     class Broken(Peer):
-        async def send(self, frame: Frame, allowed: Callable[[], bool]) -> None:
+        async def send(
+            self, frame: Frame, allowed: Callable[[], bool], committed: Callable[[], None]
+        ) -> None:
             raise ConnectionError
 
     clock, peer = Clock(), Broken()
