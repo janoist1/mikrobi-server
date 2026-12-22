@@ -14,6 +14,7 @@ from mikrobi.identity.principals import Board
 from mikrobi.identity.quotas import Quota
 from mikrobi.sessions.core.ports import Fence, Frame
 from mikrobi.sessions.core.session import Session
+from mikrobi.sessions.core.writer import CUTOFF_US
 from tests.harness.clock import settle
 from tests.sv_006.test_session import Peer, waiting
 from tests.sv_019.test_admission import SIM, Rig
@@ -367,7 +368,7 @@ async def test_cancel_cutoff_does_not_wait_for_handoff() -> None:
             turn = session.start(1, waiting, "cancel")
             await settle()
             assert session.cancel(turn, "cancel")
-            await rig.clock.advance(79_999)
+            await rig.clock.advance(CUTOFF_US - 1)
             assert not socket.closed and not session.live(turn)
             await rig.clock.advance(1)
             assert socket.closed == [1011] and len(socket.sent) == 1
@@ -386,7 +387,7 @@ async def test_cancel_purges_queued_greeting_before_drain() -> None:
         async with session.open():
             turn = await queue_greeting(session, "s1")
             assert session.cancel(turn, "cancel")
-            await rig.clock.advance(79_999)
+            await rig.clock.advance(CUTOFF_US - 1)
             assert not socket.closed and len(socket.sent) == 1
             socket.drained.set()
             assert await sending
