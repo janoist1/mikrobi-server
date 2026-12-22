@@ -22,7 +22,7 @@ WorkerAdmission.try_acquire reserves before submission. SV-052 owns blocking
 work, deeper teardown and slot recovery. Never block the loop. Allow at most
 two nested cancellable cleanup awaits. At 30 ms force cleanup, reserving
 20 ms wake lag and five 10 ms passes for unwind and join. Count timeout,
-close 1011, retain the fence and mark actual join. Abort writes expire at 80 ms.
+close 1011, retain the fence and mark actual join. Abort writes expire at 60 ms.
 Owner cancellation propagates after join. on_cancel returns a hook or None.
 Release it on completion. Dispatch receives the remote 1 s target. Pass
 local_deadline_us to WorkerLease.cancel. It is None until this turn aborts.

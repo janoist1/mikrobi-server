@@ -77,7 +77,7 @@ async def test_abort_with_late_wakes(blocked: bool) -> None:
         stop = marks["server_abort_local_work_stopped"]
         assert start == 43 and stop is not None
         assert aborted[0] - 42 <= 100_000 and stop - start <= 100_000
-        assert aborted[0] - 42 == (85_000 if blocked else 35_000)
+        assert aborted[0] - 42 == (65_000 if blocked else 35_000)
         assert peer.sent == ([] if blocked else ["ack"])
 
 
@@ -509,7 +509,7 @@ async def test_control_timer_rearms_after_early_wake() -> None:
     async with session.open():
         f = session.start(1, waiting, "stop")
         assert session.peer_cancel(f, "ack")
-        await clock.advance(79_999)
+        await clock.advance(59_999)
         assert peer.busy and not peer.closed
         await clock.advance(1)
         assert peer.closed == [1011] and session.trace.counters["timeouts"] == 1
@@ -588,6 +588,6 @@ async def test_blocked_socket_at_lag_limit(clock_type: type[Clock], control: boo
             assert session.send(f, "data")
             loop.call_soon(charge_pass)
         await clock.advance(500_000)
-        assert aborted == [start + (100_000 if control else 270_000)]
+        assert aborted == [start + (80_000 if control else 270_000)]
         assert peer.closed == [1011] and not peer.sent
         assert session.trace.counters["timeouts"] == 1

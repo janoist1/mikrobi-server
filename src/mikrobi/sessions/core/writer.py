@@ -10,9 +10,11 @@ from mikrobi.sessions.core.ports import Clock, Fence, Frame, Priority, Socket, w
 
 WRITE_US = 250_000
 ABORT_US = 100_000
-# Reserve wake time only for the local abort limit.
+# Reserve time only for the local abort limit. After a late wake the timer's task
+# needs one ready pass to abort the transport and the blocked write one to end.
 WAKE_MARGIN_US = 20_000
-CUTOFF_US = ABORT_US - WAKE_MARGIN_US
+PASS_US = 10_000
+CUTOFF_US = ABORT_US - WAKE_MARGIN_US - 2 * PASS_US
 
 
 @dataclass(eq=False, slots=True, repr=False)

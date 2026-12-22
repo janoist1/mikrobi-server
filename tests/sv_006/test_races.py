@@ -311,7 +311,7 @@ async def test_crossed_cancel_deadline_during_drain() -> None:
         await settle()
         assert peer.sent == ["end"]
         assert session.peer_cancel(f, "ack")
-        await clock.advance(79_999)
+        await clock.advance(59_999)
         assert not peer.closed
         await clock.advance(1)
         assert peer.closed == [1011] and peer.sent == ["end"]

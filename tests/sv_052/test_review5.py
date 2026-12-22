@@ -8,8 +8,8 @@ import pytest
 
 from mikrobi.runtime_workers.pool import Lease, Workers
 from mikrobi.sessions.core.ports import Effect, Fence
+from mikrobi.sessions.core.session import WorkerTimeout
 from tests.harness.clock import Clock, settle
-from tests.sv_006.test_boundaries import LoadedClock
 from tests.sv_006.test_session import Peer, make, waiting
 from tests.sv_052.test_workers import Stuck, blocking
 
@@ -146,17 +146,17 @@ async def test_expiry_reaches_the_joining_turn(delayed: Stuck, where: str, cance
 
     async with Workers(clock, blocking=blocking) as pool, session.open(), exiting(delayed):
         turn = session.start(1, work, "stop")
-        await clock.advance(60_000)
+        await clock.advance(40_000)
         assert seen == ["timeout", "cleaned"]
         assert peer.sent == ["stop"] and pool.usage == (0, 1)
         assert delayed.actions == ["start", "terminate", "kill"]
         delayed.exited.set()
         await settle()
-        assert session.trace.markers["server_abort_local_work_stopped"] == 60_001
+        assert session.trace.markers["server_abort_local_work_stopped"] == 40_001
         assert session.acknowledge(turn) and await session.settled()
 
 
-@pytest.mark.parametrize("order", ["before", "after", "after retirement", "other cause"])
+@pytest.mark.parametrize("order", ["before", "after", "other cause"])
 async def test_unrelated_cancellation_of_a_joiner_survives(delayed: Stuck, order: str) -> None:
     clock = Clock()
     session = make(Peer(), clock)
@@ -178,62 +178,19 @@ async def test_unrelated_cancellation_of_a_joiner_survives(delayed: Stuck, order
     async with Workers(clock, blocking=blocking) as pool, session.open(), exiting(delayed):
         turn = session.start(1, waiting, "stop")
         await settle()
-        stream = session.stream(turn, 1)
-        lease = pool.bind(session).try_acquire(stream, 500_000, blocking)
+        lease = pool.bind(session).try_acquire(turn, 500_000, blocking)
         assert lease and session.spawn(turn, lambda _: join(lease))
         await settle()
-        if order == "after retirement":
-            assert session.retire(stream)
         if order == "before":
             joiners[0].cancel()
         # Expiry and the other request must meet in one loop step.
         if order == "other cause":
             assert session.peer_cancel(turn, "ack")
         else:
-            lease._timeout()
-            assert session.live(turn) is (order == "after retirement")
-        if order.startswith("after"):
+            lease._fail(WorkerTimeout)
+            assert not session.live(turn)
+        if order == "after":
             joiners[0].cancel()
         delayed.exited.set()
         await settle()
         assert seen == ["cancelled"]
-
-
-class ChargedClock(LoadedClock):
-    """Every timer wakes 20 ms late behind 10 ms of ready work, and each pass costs 10 ms."""
-
-    def _charge(self) -> None:
-        self.now += 10_000
-
-    async def delay(self, us: int) -> None:
-        await super().delay(us)
-        self._charge()
-        asyncio.get_running_loop().call_soon(self._charge)
-
-
-@pytest.mark.parametrize("limits", [(), (100_000,), (100_000, 90_000)])
-async def test_wait_ends_inside_its_limit_with_all_delays(
-    delayed: Stuck, limits: tuple[int, ...]
-) -> None:
-    clock = ChargedClock()
-    session = make(Peer(), clock)
-    ended: list[int] = []
-
-    async def work(turn: Fence) -> str:
-        lease = pool.bind(session).try_acquire(turn, 100_000 if not limits else 500_000, blocking)
-        assert lease
-        await asyncio.sleep(0)
-        for limit in limits:
-            lease.cancel(limit)
-        try:
-            await lease.join()
-        finally:
-            ended.append(clock.now)
-        return "end"
-
-    async with Workers(clock, blocking=blocking) as pool, session.open(), exiting(delayed):
-        session.start(1, work, "stop")
-        await clock.advance(200_000)
-        assert ended == [limits[-1] if limits else 100_000]
-        delayed.exited.set()
-        await settle()

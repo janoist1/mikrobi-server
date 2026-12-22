@@ -195,6 +195,7 @@ critical_patterns = [
     "asyncio.current_task",
     "asyncio.get_running_loop",
     "asyncio.timeout",
+    "concurrent.futures.ThreadPoolExecutor",
     "mikrobi.__init__",
     "mikrobi.identity",
     "mikrobi.metrics",

@@ -15,16 +15,22 @@ The session fence dispatches cancellation synchronously. A dispatch still
 queued then can never enter user code. Its executor credit lasts until drain.
 Successful join means local exit or withdrawal and delivery of accepted live
 callbacks. Expiry raises WorkerTimeout, a TimeoutError, even when exit remains
-unverified. Its fence is already in place then, and the joining task gets that
-one request as the timeout. Any other cancellation of it stays CancelledError.
+unverified. Work that raised or a lost process raises WorkerFailed, without
+detail. The turn is already fenced then, and the joining task gets that one
+request as the failure. Any other cancellation of it stays CancelledError. A
+lease cancelled or retired first reports only its exit, not its outcome.
 The pool retains ownership through exit and the session retains its stop
 barrier. Failed replacement leaves reclamation unavailable.
 Retirement seals the stream before replacement. Old work can neither enter
-from the executor queue nor fail a successor. Only a live original fence
-can propagate a worker fault or timeout. Both work and cancellation limits
-reserve wake, dispatch and join time, so 100 ms fires at 60 ms. Forcing cleanup
-does not shorten the peer's acknowledgement window when local teardown completes
-within budget.
+from the executor queue nor fail a successor by raising or crashing. If its
+exit cannot be verified within the 100 ms limit, the whole turn fails.
+Posted callbacks follow the session's rule for effects instead: one that
+starts live and raises fails the turn, even if it retired its own stream.
+Work and cancellation limits act 60 ms early (JOIN_MARGIN_US), which covers a
+late wake and a join inside gather or a TaskGroup. A 100 ms limit acts at 40 ms,
+and admission refuses a deadline 60 ms away or less. If local work has not ended
+60 ms after an abort, the socket closes with 1011. Only work that ended in time
+leaves the peer its acknowledgement window.
 
 Invariants: each reservation counts against its lane through exit, even if a
 joiner is cancelled. Only the session child starts work. The session cannot

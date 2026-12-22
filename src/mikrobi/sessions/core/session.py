@@ -21,19 +21,33 @@ from mikrobi.sessions.core.ports import (
     wait_until,
 )
 from mikrobi.sessions.core.writer import ABORT_US, CUTOFF_US, WAKE_MARGIN_US, Write, Writer
+from mikrobi.sessions.core.writer import PASS_US as PASS_US
 
 REMOTE_US = 1_000_000
 # Two cleanup awaits, member completion, group exit and the owner's done callback.
 JOIN_PASSES = 2 + 3
-PASS_US = 10_000
 # Preserve the tested 32-level immediate unwind, then rate-limit a child
 # that keeps suppressing cancellation. The cutoff counts the timeout once.
 INTERRUPT_BURST = 32
 CLEANUP_CUTOFF_US = ABORT_US - WAKE_MARGIN_US - JOIN_PASSES * PASS_US
+# Closing the socket takes two passes, as for a blocked write, so both share
+# CUTOFF_US. A lease must wake its joiner too, so it acts two passes earlier, at
+# 40 ms of 100. The deepest supported path is turn code around gather or a
+# TaskGroup with a join inside. After one late wake it takes the pass of the
+# timer's task, of the join, of the group's callback and of the turn code.
+JOIN_MARGIN_US = ABORT_US - CUTOFF_US + 2 * PASS_US
 
 
-class WorkerTimeout(TimeoutError):
-    """A lease already dispatched failure against its original fence."""
+class WorkerError(Exception):
+    """Raised by a join after the lease fenced its own turn. No detail crosses over."""
+
+
+class WorkerTimeout(WorkerError, TimeoutError):
+    """The lease expired. The worker may still run and the pool still owns it."""
+
+
+class WorkerFailed(WorkerError):
+    """The work raised, or its process was lost."""
 
 
 class Reclamation:
@@ -272,7 +286,7 @@ class Session:
         self._stopped = Event()
         self._failure = failure_cancel
         self._active = True
-        self._finishing = self._answered = False
+        self._finishing = self._answered = self._overran = False
         self._children: TaskGroup | None = None
         self._mail.bind(self.trace, token)
         self._task = self._group.create_task(self._run(token, work))
@@ -379,9 +393,7 @@ class Session:
             if not self.spawn(token, main):
                 return
         if self.live(token):
-            if end is None:  # Main work must still supply a terminal after a retired wait.
-                self._fail(token)
-                return
+            assert end is not None
             self._finishing = True
             self._mail.bind(self.trace)
             terminal = Write(token, end, Priority.CLOSE, self._clock.now, self.trace)
@@ -408,9 +420,6 @@ class Session:
             owner = self._latest
             try:
                 await child(fence)
-            except WorkerTimeout:
-                # The lease owns failure dispatch. A joiner may have a broader fence.
-                return
             except (Exception, CancelledError):
                 self._fail(owner)
 
@@ -428,14 +437,15 @@ class Session:
         self._children = None
         if self.trace.markers.get("server_abort_received") is not None:
             self.trace.mark("server_abort_local_work_stopped")
-            self._check_cleanup_limit()
+            if self.local_deadline_us is not None and self._clock.now > self.local_deadline_us:
+                self._overrun()
         self._reclamation.join()
         self._stopped.set()
 
-    def _check_cleanup_limit(self) -> None:
-        # Either join or the next interrupt can observe the overrun first.
-        limit = self.local_deadline_us
-        if not self._closed and limit is not None and self._clock.now > limit:
+    def _overrun(self) -> None:
+        """Local work outlived its abort. Count it once per turn, even on a closed socket."""
+        if not self._overran:
+            self._overran = True
             self.trace.increment("timeouts")
             self.close(1011)
 
@@ -468,7 +478,7 @@ class Session:
             self.close(1011)
         elif announcement is not None:
             self._queue_control(announcement)
-        preserve_window = self._waiting or bool(self._workers)
+        contained = bool(self._workers)
         for worker in tuple(self._workers):
             worker.cancel(self.local_deadline_us)
         if self._task is None:
@@ -478,7 +488,7 @@ class Session:
         else:
             self._cancel_members()
             self._cutoff = self._group.create_task(
-                self._interrupt(self._task, start, preserve_window)
+                self._interrupt(self._task, self.local_deadline_us, contained)
             )
         pending = tuple(self._dispatch.values())
         self._dispatch.clear()
@@ -490,25 +500,30 @@ class Session:
         for member in tuple(self._running):
             member.cancel()
 
-    async def _interrupt(self, task: Task[None], start: int, preserve_window: bool) -> None:
-        """Force unwind early. Worker exit and the peer's ack have independent limits."""
-        await wait_until(self._clock, start + CLEANUP_CUTOFF_US)
-        if self._task is task and not task.done():
-            if not preserve_window:
-                self.trace.increment("timeouts")
-                self.close(1011)
-            # Each cancellation can enter another finally. Yield directly to
-            # ready tasks without scheduling a new timer per nesting level.
-            passes = 0
-            while not task.done():
-                self._check_cleanup_limit()
-                self._cancel_members()
-                passes += 1
-                if passes < INTERRUPT_BURST:
-                    await sleep(0)
-                else:
-                    # An out-of-contract child must not monopolize the loop.
-                    await self._clock.delay(PASS_US)
+    async def _interrupt(self, task: Task[None], limit: int, contained: bool) -> None:
+        """Force the unwind early and end the socket before the abort's one absolute limit.
+
+        The peer's acknowledgement window is granted only once local work has
+        ended. Observing a worker's exit may take until the cutoff, plain turn
+        work has no such excuse.
+        """
+        await wait_until(self._clock, limit - ABORT_US + CLEANUP_CUTOFF_US)
+        cutoff = limit - ABORT_US + CUTOFF_US if contained else self._clock.now
+        # Each cancellation can enter another finally. Yield directly to
+        # ready tasks without scheduling a new timer per nesting level.
+        passes = 0
+        while self._task is task and not task.done():
+            now = self._clock.now
+            if now >= cutoff:
+                self._overrun()
+            self._cancel_members()
+            passes += 1
+            if passes < INTERRUPT_BURST:
+                await sleep(0)
+            else:
+                # An out-of-contract child must not monopolize the loop.
+                step = now + PASS_US
+                await wait_until(self._clock, step if self._overran else min(step, cutoff))
 
     def cancel(self, fence: Fence, frame: str) -> bool:
         """Local detection. Allow the owner to interrupt a queued turn_end too."""

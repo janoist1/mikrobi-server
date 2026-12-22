@@ -89,9 +89,12 @@ class TurnWork(Protocol):
     After cancellation allow at most two nested cancellable cleanup awaits.
     With up to 20 ms wake lag and 10 ms per ready pass, the 30 ms cutoff
     leaves five passes for unwind and join. Use SV-052 containment for
-    blocking or deeper teardown. At cutoff, detect unfinished work before
-    100 ms, count a timeout, close 1011 and keep all effects fenced.
-    Record actual join time even if it exceeds 100 ms.
+    blocking or deeper teardown. Work that is still unfinished at the 30 ms
+    cutoff is counted as one timeout and closes the socket with 1011. A turn
+    that held a worker lease at the abort gets until 60 ms, because its exit
+    must be observed. Both end the socket before 100 ms. The peer keeps its
+    acknowledgement window only if local work ended first. All effects stay
+    fenced. Record actual join time even if it exceeds 100 ms.
     """
 
     async def __call__(self, fence: Fence, /) -> str:
@@ -110,7 +113,12 @@ class WorkerLease(Protocol):
         ...
 
     async def join(self) -> None:
-        """Wait for actual worker exit."""
+        """Return after the worker's exit was observed or its dispatch withdrawn.
+
+        Raise TimeoutError once the caller's wait reached the lease's limit.
+        That says nothing about the worker, which may still run and still owns
+        its resources and its slot. Any failure has already fenced the turn.
+        """
         ...
 
 

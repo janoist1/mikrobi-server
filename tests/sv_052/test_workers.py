@@ -9,7 +9,7 @@ from mikrobi.identity.admission import Admission
 from mikrobi.identity.principals import Scope, SimPrincipal
 from mikrobi.runtime_workers.pool import Lease, Workers
 from mikrobi.sessions.core.ports import Effect, Fence, WorkerAdmission
-from mikrobi.sessions.core.session import Session
+from mikrobi.sessions.core.session import Session, WorkerFailed
 from tests.harness.clock import Clock, settle
 from tests.sv_006.test_session import Peer, make, waiting
 
@@ -69,20 +69,20 @@ async def test_identity_deadline_and_demo(children: list[Stuck]) -> None:
         other = demo.start(1, waiting, "stop")
         await settle()
         port: WorkerAdmission = pool.bind(device)
-        assert not pool.bind(demo).try_acquire(other, 50, blocking)
-        assert not port.try_acquire(other, 50, blocking)
-        assert not port.try_acquire(Fence(turn.epoch, 1), 50, blocking)
+        assert not pool.bind(demo).try_acquire(other, 70_000, blocking)
+        assert not port.try_acquire(other, 70_000, blocking)
+        assert not port.try_acquire(Fence(turn.epoch, 1), 70_000, blocking)
         assert not port.try_acquire(turn, 0, blocking)
         assert not device.trace.counters.get("drops")
-        assert not port.try_acquire(turn, 50, lambda: None)
+        assert not port.try_acquire(turn, 70_000, lambda: None)
         assert not children[0].actions
         stream = device.stream(turn, 1)
-        lease = port.try_acquire(stream, 50, blocking)
+        lease = port.try_acquire(stream, 70_000, blocking)
         assert lease and device.retire(stream)
         await settle()
         await lease.join()
         assert not children[0].actions and pool.usage == (0, 0)
-        assert not port.try_acquire(stream, 50, blocking)
+        assert not port.try_acquire(stream, 70_000, blocking)
 
 
 async def test_no_handoff_until_wait(children: list[Stuck]) -> None:
@@ -116,7 +116,7 @@ async def test_no_handoff_until_wait(children: list[Stuck]) -> None:
         assert child.actions == ["start", "terminate", "kill"] and observed.is_set()
         assert pool.usage == (0, 1) and len(children) == 1
         assert not second.try_acquire(g, 500_000, blocking)
-        # The caller's 60 ms cutoff has passed, but exit still owns the slot.
+        # The caller's 40 ms cutoff has passed, but exit still owns the slot.
         with pytest.raises(TimeoutError):
             await lease.join()
         original_wait.set()
@@ -161,7 +161,7 @@ async def test_absolute_work_expiry(children: list[Stuck]) -> None:
         await settle()
         lease = pool.bind(session).try_acquire(turn, 77_000, blocking)
         assert lease
-        await clock.advance(36_999)
+        await clock.advance(16_999)
         assert children[0].actions == ["start"]
         await clock.advance(1)
         assert children[0].actions == ["start", "terminate", "kill", "wait"]
@@ -177,11 +177,11 @@ async def test_cancel_before_dispatch(children: list[Stuck]) -> None:
         f = session.start(1, waiting, "stop")
         await settle()
         port = pool.bind(session)
-        lease = port.try_acquire(f, 1, blocking)
+        lease = port.try_acquire(f, 70_000, blocking)
         assert lease
         lease.cancel(100_000)
         await lease.join()
-        lease = port.try_acquire(f, 1, blocking)
+        lease = port.try_acquire(f, 70_000, blocking)
         assert lease and session.peer_cancel(f, "ack")
         await settle()
         await lease.join()
@@ -329,9 +329,10 @@ async def test_short_failure_redacted() -> None:
         await settle()
         lease = pool.bind(session, short=(fail,)).try_acquire(f, 80_000, fail)
         assert lease
-        await lease.join()
+        with pytest.raises(WorkerFailed, match="^$"):
+            await lease.join()
         await settle()
-        assert peer.sent == ["stop"]
+        assert peer.sent == ["stop"] and not session.trace.counters.get("timeouts")
         assert "synthetic" not in repr(session.trace.snapshot())
         assert not session.live(f) and pool.usage == (0, 0)
 
@@ -382,10 +383,10 @@ async def test_cancel_storm_holds_dispatch_credit(children: list[Stuck]) -> None
         turn = session.start(1, waiting, "stop")
         await settle()
         port = pool.bind(session)
-        lease = port.try_acquire(turn, 99, blocking)
+        lease = port.try_acquire(turn, 70_000, blocking)
         assert lease
         lease.cancel(100_000)
-        assert not port.try_acquire(turn, 99, blocking)
+        assert not port.try_acquire(turn, 70_000, blocking)
         await lease.join()
         assert not children[0].actions and not pool.usage[1]
 

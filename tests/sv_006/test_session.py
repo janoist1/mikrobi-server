@@ -143,7 +143,7 @@ async def test_cancel_deadline_from_receipt() -> None:
     async with session.open():
         f = session.start(1, waiting, "cancel")
         assert session.peer_cancel(f, "ack")
-        clock.now += 60_000  # Loop stalls before the writer starts.
+        clock.now += 40_000  # Loop stalls before the writer starts.
         await clock.advance(19_999)
         assert not peer.closed
         await clock.advance(1)
@@ -184,7 +184,7 @@ async def test_ack_timeout_from_commit() -> None:
     async with session.open():
         f = session.start(1, waiting, "stop")
         assert session.cancel(f, "stop")
-        await clock.advance(70_000)
+        await clock.advance(50_000)
         peer.ready.set()
         await clock.advance(999_999)
         assert peer.sent == ["stop"] and not peer.closed

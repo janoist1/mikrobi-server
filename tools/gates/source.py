@@ -15,7 +15,7 @@ COMPONENT_STDLIB = """
     __future__.annotations asyncio.AbstractEventLoop asyncio.CancelledError asyncio.Event
     asyncio.Lock asyncio.Queue asyncio.Task asyncio.TaskGroup asyncio.current_task asyncio.get_running_loop
     asyncio.run asyncio.sleep asyncio.timeout collections.deque collections.abc.AsyncIterator
-    collections.abc.Callable collections.abc.Coroutine collections.abc.Iterable
+    concurrent.futures.ThreadPoolExecutor collections.abc.Callable collections.abc.Coroutine collections.abc.Iterable
     collections.abc.Mapping contextlib.asynccontextmanager dataclasses.dataclass enum.Enum
     enum.StrEnum faulthandler.dump_traceback_later hashlib.sha256 hmac.compare_digest json.dumps
     json.loads math.isfinite signal.SIGINT signal.SIGTERM signal.signal sys.argv time.monotonic
