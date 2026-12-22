@@ -94,3 +94,21 @@ def test_worker_command(monkeypatch: pytest.MonkeyPatch, command: bytes) -> None
         with pytest.raises(SystemExit):
             main()
         assert events == [b"redirect", b"R", b"close"]
+
+
+@pytest.mark.asyncio
+async def test_lost_status_pipe_still_reaps(monkeypatch: pytest.MonkeyPatch) -> None:
+    proc = Mock()
+    proc.stdout.readexactly = AsyncMock(return_value=b"R")
+    proc.stdout.read = AsyncMock(side_effect=BrokenPipeError)
+    proc.wait = AsyncMock(return_value=-9)
+    monkeypatch.setattr(
+        "mikrobi.runtime_workers.process.create_subprocess_exec", AsyncMock(return_value=proc)
+    )
+    child = await prewarm(signal.pause)
+    child.start()
+    assert not await child.entered()
+    child.terminate()
+    child.kill()
+    assert await child.wait() == -9
+    proc.wait.assert_awaited_once()

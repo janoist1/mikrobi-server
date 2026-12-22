@@ -7,11 +7,14 @@ from mikrobi.identity.principals import DemoPrincipal
 from mikrobi.metrics.trace import Trace
 from mikrobi.runtime_workers.process import Child, prewarm
 from mikrobi.sessions.core.ports import Clock, Effect, Fence, wait_until
-from mikrobi.sessions.core.session import Session
-from mikrobi.sessions.core.writer import ABORT_US
+from mikrobi.sessions.core.session import PASS_US, Session
+from mikrobi.sessions.core.writer import ABORT_US, WAKE_MARGIN_US
 
-# Leave room for 20 ms of wake lag, exit notification and session join passes.
-KILL_MARGIN_US = 70_000
+# Waking the expiry alarm and resuming its joiners are both local actions.
+WORK_MARGIN_US = WAKE_MARGIN_US + PASS_US
+# Three notification passes, worker and lease. At a turn fence three more
+# passes belong to the session join, leaving no grace for another timer.
+KILL_MARGIN_US = WAKE_MARGIN_US + 5 * PASS_US
 TERM_GRACE_US = 5_000
 
 
@@ -40,6 +43,7 @@ class Workers:
         self._idle: list[Child] = []
         self._warming: set[Task[None]] = set()
         self._active: set[Lease] = set()
+        self._recovering: dict[Trace, int] = {}
         self._opened = self._closed = False
 
     async def __aenter__(self) -> "Workers":
@@ -79,7 +83,7 @@ class Workers:
         for lease in leases:
             lease.cancel(self.clock.now + ABORT_US)
         for lease in leases:
-            await lease.join()
+            await lease._released.wait()
         for task in tuple(self._warming):
             await task
         for child in self._idle:
@@ -88,13 +92,18 @@ class Workers:
             await child.wait()
         self._idle.clear()
 
-    async def _replace(self) -> None:
+    async def _replace(self, trace: Trace) -> None:
         assert self._blocking is not None
         try:
             self._idle.append(await prewarm(self._blocking))
         except Exception:
-            # Stay degraded until the next pool lifetime.
+            # A lost slot leaves this observation unavailable. At most one
+            # outstanding count per configured slot, even on permanent failure.
             return
+        self._recovering[trace] -= 1
+        if not self._recovering[trace]:
+            del self._recovering[trace]
+            self._reclaimed(trace)
 
     @property
     def usage(self) -> tuple[int, int]:
@@ -124,15 +133,27 @@ class Workers:
 
     def _release(self, lease: "Lease") -> None:
         self._active.remove(lease)
+        trace = lease._trace
+        self._sample(trace)
         if lease._child is not None:
             if not lease._started:
                 self._idle.append(lease._child)
             elif not self._closed:
-                task = get_running_loop().create_task(self._replace())
+                self._recovering[trace] = self._recovering.get(trace, 0) + 1
+                task = get_running_loop().create_task(self._replace(trace))
                 self._warming.add(task)
                 task.add_done_callback(self._warming.discard)
-        if not self._sample(lease._trace) and lease._trace.markers.get("server_abort_received"):
-            lease._trace.mark("server_workers_reclaimed")
+        lease._released.set()
+        self._reclaimed(trace)
+
+    def _reclaimed(self, trace: Trace) -> None:
+        if (
+            not self._closed
+            and trace not in self._recovering
+            and not any(job._trace is trace for job in self._active)
+            and trace.markers.get("server_abort_received")
+        ):
+            trace.mark("server_workers_reclaimed")
 
 
 class Admission:
@@ -159,6 +180,7 @@ class Admission:
         if not session.spawn(fence, lease._run):
             lease._withdraw()
             return None
+        session._workers[lease] = (fence, lease._purged)
         lease._trace.queue(self._pool._sample(lease._trace), 0)
         # Session.spawn may skip the body on retirement or cancellation before
         # first entry. Its first step is already ahead of us on the ready queue.
@@ -167,11 +189,13 @@ class Admission:
 
 
 class Lease:
-    """Reserved -> started -> exited, or withdrawn before first dispatch.
+    """Pre: reserved on the session loop. Only post and thread entry cross it.
 
-    Cancellation is orthogonal: it closes the callback gate immediately,
-    but a started reservation belongs to its worker until observed exit.
-    Only post and the short worker entry cross the loop boundary.
+    A successful wait includes delivery of accepted callbacks. Cancellation
+    and thread entry compete under one lock. If cancellation wins, the stub
+    cannot start work and only the pool waits for the executor to drain.
+    Expiry fails the caller, but only verified local stop releases the session
+    barrier. Capacity belongs to the pool until the actual exit callback.
     """
 
     def __init__(
@@ -180,55 +204,74 @@ class Lease:
         self._pool = pool
         self._clock = pool.clock
         self._session = session
+        self._turn = session._latest
         self._fence = fence
         self._trace = session.trace
         self._deadline = deadline
+        self._cutoff = deadline - WORK_MARGIN_US
         self._queued = self._clock.now
         self._work = work
         self._child: Child | None = None
-        self._started = self._failed = self._sealed = False
+        self._started = self._entered = self._exited = False
+        self._failed = self._sealed = self._expired = False
+        self._pending = 0
         self._lock = Lock()
-        self._done = Event()
+        self._result = Event()
+        self._stopped = Event()
+        self._released = Event()
         self._limit: int | None = None
-        self._timer: Task[None] | None = None
+        self._alarm: Task[None] | None = None
+        self._kill_timer: Task[None] | None = None
         self._observer: Task[None] | None = None
 
     def post(self, effect: Effect) -> bool:
-        """Use the bounded ingress before a loop wake and recheck at delivery."""
-        if not self._allowed():
-            self._fence.discarded()
-            return False
+        """Reserve delivery before the mailbox can wake the loop."""
+        with self._lock:
+            if not self._started or self._sealed or self._clock.now >= self._deadline:
+                self._fence.discarded()
+                return False
+            if not self._session.post(self._fence, lambda: self._deliver(effect)):
+                return False
+            self._pending += 1
+            return True
 
-        def deliver() -> None:
-            if self._allowed():
+    def _deliver(self, effect: Effect) -> None:
+        with self._lock:
+            self._pending -= 1
+        try:
+            if self._limit is None and not self._failed and self._clock.now < self._deadline:
                 effect()
             else:
                 self._fence.discarded()
+        finally:
+            self._settle()
 
-        return self._session.post(self._fence, deliver)
-
-    def _allowed(self) -> bool:
+    def _purged(self) -> None:
+        # The session has removed every pending entry for the retired stream.
         with self._lock:
-            return self._started and not self._sealed and self._clock.now < self._deadline
+            self._pending = 0
+        self._settle()
 
     def _withdraw(self) -> None:
-        if not self._started and not self._done.is_set():
+        if not self._started and not self._exited:
             self._finish()
 
     async def join(self) -> None:
-        await self._done.wait()
+        await self._result.wait()
+        if self._expired:
+            raise TimeoutError
 
     async def _run(self, fence: Fence) -> None:
         if self._sealed:
             self._withdraw()
             return
-        if self._clock.now >= self._deadline:
-            self._trace.increment("timeouts")
+        if self._clock.now >= self._cutoff:
+            self._timeout()
             self._withdraw()
-            raise TimeoutError
+            return
         self._started = True
         loop = get_running_loop()
-        self._timer = loop.create_task(self._expire())
+        self._alarm = loop.create_task(self._expire(self._cutoff))
         if self._child is not None:
             self._observer = loop.create_task(self._reap(self._child))
             try:
@@ -238,14 +281,13 @@ class Lease:
                 self.cancel(self._clock.now)
         else:
             self._submit_short()
-        while not self._done.is_set():
+        # The session owns this stop barrier independently of the caller's wait.
+        while not self._stopped.is_set():
             try:
-                await self.join()
+                await self._stopped.wait()
             except CancelledError:
-                # The session may interrupt cleanup repeatedly. Keep its join
-                # open through actual exit, even if the cutoff already fired.
-                limit = self._session.local_deadline_us
-                self.cancel(limit if limit is not None else self._clock.now + ABORT_US)
+                if self._limit is None:
+                    self.cancel(self._clock.now + ABORT_US)
         if self._failed:
             raise RuntimeError("worker failed")
 
@@ -253,13 +295,19 @@ class Lease:
         loop = get_running_loop()
 
         def invoke() -> None:
+            with self._lock:
+                if self._sealed or self._clock.now >= self._cutoff:
+                    return
+                self._entered = True
             try:
-                if self._allowed():
-                    loop.call_soon_threadsafe(self._trace.queue, 1, self._clock.now - self._queued)
-                    self._work()
+                loop.call_soon_threadsafe(self._trace.queue, 1, self._clock.now - self._queued)
+                self._work()
             except BaseException:
                 # Never transfer an exception or its arguments out of the thread.
                 self._failed = True
+            finally:
+                with self._lock:
+                    self._sealed = True
 
         try:
             completion = loop.run_in_executor(None, invoke)
@@ -284,55 +332,100 @@ class Lease:
     def _finish(self) -> None:
         with self._lock:
             self._sealed = True
-        if self._timer:
-            self._timer.cancel()
-        now = self._clock.now
-        if self._limit is not None and now > self._limit:
-            self._trace.increment("timeouts")
-        elif self._started and self._limit is None and now >= self._deadline:
-            self._failed = True
-            self._trace.increment("timeouts")
-        self._pool._release(self)
-        self._done.set()
+        self._exited = True
+        if self._kill_timer:
+            self._kill_timer.cancel()
+        self._settle()
 
-    async def _expire(self) -> None:
-        await wait_until(self._clock, self._deadline)
+    def _settle(self) -> None:
+        if not self._exited or self._released.is_set():
+            return
+        if not self._stopped.is_set():
+            now = self._clock.now
+            if self._limit is None:
+                missed = (
+                    self._started and not self._child and not self._entered and not self._failed
+                )
+                late = self._started and (missed or now >= self._deadline)
+                if self._pending and not late and not self._failed:
+                    return
+            else:
+                late = now > self._limit or now >= self._deadline
+            # Remove the exited lease before a synchronous timeout fence.
+            self._stop()
+            if late and not self._expired:
+                self._timeout()
+        self._pool._release(self)
+
+    def _stop(self) -> None:
+        self._session._workers.pop(self, None)
+        if self._alarm:
+            self._alarm.cancel()
+        self._stopped.set()
+        self._result.set()
+
+    async def _expire(self, at: int) -> None:
+        await wait_until(self._clock, at)
+        self._timeout()
+
+    def _timeout(self) -> None:
         self._trace.increment("timeouts")
-        self._failed = True
-        self.cancel(self._deadline + ABORT_US)
+        self._expired = True
+        self._result.set()
+        self._session._fail(self._turn)
 
     def cancel(self, deadline_us: int) -> None:
-        if self._done.is_set():
+        if self._stopped.is_set():
             return
+        if self._trace.markers.get("server_abort_received"):
+            self._trace.expect(("server_workers_reclaimed",))
         if self._limit is not None:
-            # A crossed local abort may shorten an existing cleanup budget.
-            if deadline_us < self._limit:
+            tighter = deadline_us < self._limit
+            if tighter:
                 self._limit = deadline_us
-                if self._child and self._timer:
-                    self._timer.cancel()
-                    self._timer = None
-                    self._child.kill()
+                self._bound_wait()
+            if (
+                self._kill_timer
+                and self._child
+                and (tighter or self._session.local_deadline_us is not None)
+            ):
+                self._kill_timer.cancel()
+                self._kill_timer = None
+                self._child.kill()
             return
         with self._lock:
             self._sealed = True
         self._limit = min(deadline_us, self._clock.now + ABORT_US)
-        if self._trace.markers.get("server_abort_received"):
-            self._trace.expect(("server_workers_reclaimed",))
         if not self._started:
-            # The queued session child still consumes its dispatch credit.
-            return
-        assert self._timer is not None
-        self._timer.cancel()
+            return  # The queued session child still owns its dispatch credit.
+        if self._exited:
+            self._settle()
+        elif self._child is None and not self._entered:
+            self._stop()
+        else:
+            self._cancel_running()
+
+    def _bound_wait(self) -> None:
+        assert self._limit is not None
+        if self._alarm and not self._expired:
+            self._alarm.cancel()
+            at = min(self._limit, self._cutoff)
+            self._alarm = get_running_loop().create_task(self._expire(at))
+
+    def _cancel_running(self) -> None:
+        assert self._limit is not None
+        self._bound_wait()
         if self._child is not None:
             self._child.terminate()
             kill_at = min(self._limit - KILL_MARGIN_US, self._clock.now + TERM_GRACE_US)
-            if self._clock.now >= kill_at:
-                self._timer = None
+            if self._session.local_deadline_us is not None or self._clock.now >= kill_at:
                 self._child.kill()
             else:
-                self._timer = get_running_loop().create_task(self._kill_at(self._child, kill_at))
+                self._kill_timer = get_running_loop().create_task(
+                    self._kill_at(self._child, kill_at)
+                )
 
     async def _kill_at(self, child: Child, deadline: int) -> None:
         await wait_until(self._clock, deadline)
-        self._timer = None
+        self._kill_timer = None
         child.kill()

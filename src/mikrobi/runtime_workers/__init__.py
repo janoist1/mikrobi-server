@@ -1,4 +1,4 @@
-"""SV-052 W1 interface 1. Import Workers from .pool.
+"""SV-052 W1 interface 2. Import Workers from .pool.
 
 Pre: one pool per service and clock, entered before sessions and closed after
 them. Bind a device session on its own loop. Supply only reviewed short
@@ -11,13 +11,18 @@ Neither registration nor code selection comes from a client.
 Post: try_acquire during turn work returns a single-use lease or refuses
 without submission. No overflow queue. The deadline covers scheduling too.
 Unknown callables, demo sessions, stale tokens and surplus work are refused.
-Cancel synchronously fences delivery. Join observes actual local completion.
+The session fence dispatches cancellation synchronously. A dispatch still
+queued then can never enter user code. Its executor credit lasts until drain.
+Successful join means local exit or withdrawal and delivery of accepted live
+callbacks. Expiry raises TimeoutError even when exit remains unverified.
+The pool retains ownership through exit and the session retains its stop
+barrier. Failed replacement leaves reclamation unavailable.
 A worker fault or work deadline fails its live turn without exporting details.
 
 Invariants: each reservation counts against its lane through exit, even if a
 joiner is cancelled. Only the session child starts work. The session cannot
 settle while any started job is live. A child process runs once and is replaced
 only after wait. Replacement is pool maintenance and cannot authorize work.
-Server trace samples are per attempt. Only the last exit after an abort
-publishes reclamation. The session owns the final local-stop marker.
+Server trace samples are per attempt. Only restoration of the last
+reserved slot after an abort publishes reclamation. The session owns the final local-stop marker.
 """

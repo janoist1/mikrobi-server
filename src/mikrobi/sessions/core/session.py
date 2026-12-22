@@ -17,6 +17,7 @@ from mikrobi.sessions.core.ports import (
     Priority,
     Socket,
     TurnWork,
+    WorkerLease,
     wait_until,
 )
 from mikrobi.sessions.core.writer import ABORT_US, CUTOFF_US, WAKE_MARGIN_US, Write, Writer
@@ -25,6 +26,9 @@ REMOTE_US = 1_000_000
 # Two cleanup awaits, member completion, group exit and the owner's done callback.
 JOIN_PASSES = 2 + 3
 PASS_US = 10_000
+# Preserve the tested 32-level immediate unwind, then rate-limit a child
+# that keeps suppressing cancellation. The cutoff counts the timeout once.
+INTERRUPT_BURST = 32
 CLEANUP_CUTOFF_US = ABORT_US - WAKE_MARGIN_US - JOIN_PASSES * PASS_US
 
 
@@ -98,6 +102,9 @@ class Session:
         self._stream: Fence | None = None
         self._task: Task[None] | None = None
         self._running: dict[Task[None], None] = {}
+        # A lease registers through local completion. Notify it in the same
+        # loop step when its callbacks are purged or the turn is fenced.
+        self._workers: dict[WorkerLease, tuple[Fence, Effect]] = {}
         self._cutoff: Task[None] | None = None
         self._ack_timer: Task[None] | None = None
         self._controls: dict[Write, Task[None]] = {}
@@ -260,6 +267,9 @@ class Session:
         self._stream = None
         assert self._latest is not None
         self._mail.bind(self.trace, self._latest)
+        for token, purged in tuple(self._workers.values()):
+            if token is stream:
+                purged()
         return True
 
     def post(self, fence: Fence, effect: Effect, priority: Priority = Priority.NORMAL) -> bool:
@@ -402,6 +412,8 @@ class Session:
             self.close(1011)
         elif announcement is not None:
             self._queue_control(announcement)
+        for worker in tuple(self._workers):
+            worker.cancel(self.local_deadline_us)
         if self._task is None:
             self.trace.mark("server_abort_local_work_stopped")
         elif self._task.done():
@@ -427,9 +439,15 @@ class Session:
             self.close(1011)
             # Each cancellation can enter another finally. Yield directly to
             # ready tasks without scheduling a new timer per nesting level.
+            passes = 0
             while not task.done():
                 self._cancel_members()
-                await sleep(0)
+                passes += 1
+                if passes < INTERRUPT_BURST:
+                    await sleep(0)
+                else:
+                    # An out-of-contract child must not monopolize the loop.
+                    await self._clock.delay(PASS_US)
 
     def cancel(self, fence: Fence, frame: str) -> bool:
         """Local detection. Allow the owner to interrupt a queued turn_end too."""

@@ -139,7 +139,7 @@ async def test_failure_and_reuse(children: list[Stuck]) -> None:
             turn = session.start(i + 1, waiting, "stop")
             await settle()
             children[i].fail_start = not i
-            lease = port.try_acquire(turn, 20_000, blocking)
+            lease = port.try_acquire(turn, 200_000, blocking)
             assert lease
             await settle()
             if i:
@@ -157,14 +157,14 @@ async def test_absolute_work_expiry(children: list[Stuck]) -> None:
     async with Workers(clock, blocking=blocking) as pool, session.open():
         turn = session.start(1, waiting, "stop")
         await settle()
-        lease = pool.bind(session).try_acquire(turn, 77, blocking)
+        lease = pool.bind(session).try_acquire(turn, 77_000, blocking)
         assert lease
-        await clock.advance(76)
+        await clock.advance(46_999)
         assert children[0].actions == ["start"]
         await clock.advance(1)
-        assert children[0].actions[-1] == "terminate"
-        await clock.advance(10_000)
-        assert children[0].actions[-2:] == ["kill", "wait"]
+        assert children[0].actions == ["start", "terminate", "kill", "wait"]
+        with pytest.raises(TimeoutError):
+            await lease.join()
         assert session.trace.counters["timeouts"] == 1 and not session.live(turn)
 
 
@@ -215,6 +215,7 @@ async def full_ingress(
         assert session.post(turn, lambda: delivered.append(2))
         assert session.peer_cancel(turn, "ack")
 
+    assert session.trace.counters["active_workers"] == 2
     assert short.post(receive)
     for _ in range(27):
         assert short.post(lambda: delivered.append(1))
@@ -222,7 +223,7 @@ async def full_ingress(
     clock.now += 13
     await settle()
     assert session.trace.counters["server_queue_age_us"] == 13
-    assert session.trace.counters["active_workers"] == 2
+    assert session.trace.counters["active_workers"] == 1
     assert not session.live(turn)
 
 
@@ -340,16 +341,16 @@ async def test_expired_before_entry_and_at_exit(children: list[Stuck]) -> None:
         async with Workers(clock, blocking=blocking) as pool, session.open():
             turn = session.start(1, waiting, "stop")
             port = pool.bind(session)
-            assert not port.try_acquire(turn, 7, blocking)  # No turn group yet.
+            assert not port.try_acquire(turn, 77_000, blocking)  # No turn group yet.
             await settle()
             child = children[-1]
-            lease = port.try_acquire(turn, 7, blocking)
+            lease = port.try_acquire(turn, 77_000, blocking)
             assert lease
             if not at_entry:
                 await settle()
                 child.status = 0
                 child.exited.set()
-            clock.now = 7
+            clock.now = 77_000
             await clock.advance(10_000)
             assert not session.live(turn) and pool.usage == (0, 0)
             assert session.trace.counters["timeouts"] == 1
@@ -447,14 +448,14 @@ async def test_replacement_failure_closes_lane(
         port = pool.bind(session)
         turn = session.start(1, waiting, "stop")
         await settle()
-        assert port.try_acquire(turn, 500, blocking)
+        assert port.try_acquire(turn, 500_000, blocking)
         await settle()
         children[0].status = 0
         children[0].exited.set()
         await settle()
-        assert not port.try_acquire(turn, 500, blocking)
+        assert not port.try_acquire(turn, 500_000, blocking)
         assert pool.usage == (0, 0)
-    assert not pool.bind(session).try_acquire(turn, 500, blocking)
+    assert not pool.bind(session).try_acquire(turn, 500_000, blocking)
 
 
 async def test_queued_short_never_executes_after_cancel(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -484,10 +485,12 @@ async def test_queued_short_never_executes_after_cancel(monkeypatch: pytest.Monk
         assert not port.try_acquire(turn, 700_000, work)
         callbacks.pop()()
         clock.now = 100_001
+        assert pool.usage == (1, 0)
         completion.set_result(None)
         await lease.join()
+        await settle()
         assert not executed and pool.usage == (0, 0)
-        assert session.trace.counters["timeouts"] == 1
+        assert not session.trace.counters.get("timeouts")
 
 
 async def test_executor_rejection(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -503,7 +506,7 @@ async def test_executor_rejection(monkeypatch: pytest.MonkeyPatch) -> None:
         turn = session.start(1, waiting, "stop")
         await settle()
         monkeypatch.setattr(asyncio.get_running_loop(), "run_in_executor", reject)
-        lease = pool.bind(session, short=(work,)).try_acquire(turn, 100, work)
+        lease = pool.bind(session, short=(work,)).try_acquire(turn, 100_000, work)
         assert lease
         await settle()
         assert not session.live(turn) and pool.usage == (0, 0)
