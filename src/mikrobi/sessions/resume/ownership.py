@@ -59,7 +59,7 @@ class Owner:
     def __init__(self, owners: "Owners", connection: Connection, scope: Scope, number: int) -> None:
         self.scope = scope
         self.connection = connection
-        self.ended = False
+        self._code: int | None = None
         self._owners = owners
         self._session: Session | None = None
         self._guard: _Guard | None = None
@@ -67,8 +67,9 @@ class Owner:
         self._settled = 0
         self._offer: Offer | None = None
         self._inherited: Context | None = None
+        self._carried: Context = ()
         self._confirmed = False
-        self._turns: dict[int, Exchange] = {}
+        self._turns: dict[int, Exchange | None] = {}
         self._telemetry = Telemetry(number)
 
     def __enter__(self) -> "Owner":
@@ -81,6 +82,10 @@ class Owner:
             self._owners._leave(self)
 
     @property
+    def ended(self) -> bool:
+        return self._code is not None
+
+    @property
     def current(self) -> bool:
         """Also false between a newer admission and the claim that ends this owner."""
         return not self.ended and self._owners._is_current(self.connection.admission)
@@ -90,10 +95,12 @@ class Owner:
         return self._sid is not None and self.current
 
     def guard(self, transport: Socket) -> Socket:
-        """Wrap the transport once. Only what passes here can reach the device."""
+        """Wrap the transport once. An owner that has already ended aborts it here."""
         if self._guard is not None:
             raise RuntimeError("the transport is already guarded")
         self._guard = _Guard(self, transport)
+        if self._code is not None:
+            self._guard.shut(self._code)
         return self._guard
 
     def bind(self, session: Session) -> None:
@@ -119,15 +126,21 @@ class Owner:
         return True
 
     def remember(self, turn: int, exchange: Exchange) -> bool:
-        """Keep or correct the latest turn. False for a stale turn, too much text or the end."""
+        """Keep or correct the latest turn. False for a stale turn, too much text or the end.
+
+        Too much text leaves a gap, and nothing from before a gap is restored after it.
+        """
         latest = max(self._turns, default=0)
-        if not self.open or turn < max(1, latest) or exchange.size > MAX_BYTES:
+        if not self.open or turn < max(1, latest):
             return False
+        kept = exchange if exchange.size <= MAX_BYTES else None
         # The unfinished turn must not push acknowledged text out, so it is not counted yet.
         older = {number: text for number, text in self._turns.items() if number < turn}
         fitting = len(newest(older.values()))
-        self._turns = dict(tuple(older.items())[len(older) - fitting :]) | {turn: exchange}
-        return True
+        if fitting < len(older):
+            self._carried = ()
+        self._turns = dict(tuple(older.items())[len(older) - fitting :]) | {turn: kept}
+        return kept is not None
 
     def jobs(self, store: DurableJobs) -> JobPlan:
         """Compare with the offer only if it was accepted, otherwise rediscover everything."""
@@ -154,6 +167,7 @@ class Owner:
             return False
         self._offer = offer
         self._inherited = self._owners._find(self.scope, offer)
+        self._carried = self._inherited or ()
         return self._inherited is not None
 
     def _may_send(self, message: dict[str, object]) -> bool:
@@ -177,17 +191,17 @@ class Owner:
         if self._sid is None:
             return None
         turns = tuple((n, text) for n, text in self._turns.items() if n <= self._settled)
-        return self._sid, Record(self.scope, self._settled, now, self._inherited or (), turns)
+        return self._sid, Record(self.scope, self._settled, now, self._carried, turns)
 
     def _end(self, code: int) -> None:
         """SES-3 in one step. Each part runs even if the one before it raises."""
         if self.ended:
             return
-        self.ended = True
+        self._code = code
         self._owners._keep(self)
         try:
             if code == REPLACED:
-                self.connection.check()  # Sends the policy error if the socket still takes it.
+                self.connection.check()  # Its `finish` may still write the policy error.
         finally:
             try:
                 if self._session is not None:

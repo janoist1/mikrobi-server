@@ -1,4 +1,4 @@
-"""SV-022 interface 1. One Owners registry per device listener process, on its loop.
+"""SV-022 interface 2. One Owners registry per device listener process, on its loop.
 
 Rules ADM-5, ADM-6, SES-1, SES-3, SES-4, RES-1 to RES-4 and J3 of the frozen v1.0
 contract. Import Owners from .ownership, Exchange and DurableJobs from .records and
@@ -10,7 +10,7 @@ Composition, in this order:
         owner = owners.claim(peer)                             # None: refuse with 401
         with owner:
             peer.upgraded()                                    # commits the 101
-            socket = owner.guard(transport)                    # the only way to the wire
+            socket = owner.guard(transport)                    # always, even if it has ended
             ... peer.receive(hello), await peer.send_ack(socket)
             owner.bind(peer.session)                           # at ack commitment
             async with peer.session.open(): ...
@@ -19,9 +19,14 @@ Claim. Pre: a device admission that is still current. Post: the older socket of 
 principal has ended before claim returns. Its gate is shut, its record is stored, its
 turn is fenced, its transport is aborted with 1008 and it says itself that it is over.
 Without that proof the claim raises and the older owner stays registered, so nobody
-else gets in either. Inv: at most one owner per principal can write, confirm, remember,
-report or look up. An ended owner never becomes live again. Join of its cancelled local
-work follows inside the FEN-7 budget and cannot emit anything.
+else gets in either. If the older one has not wrapped its transport yet, its guard()
+aborts it. Inv: at most one owner per principal can write, confirm, remember, report or
+look up. An ended owner never becomes live again. Join of its cancelled local work
+follows inside the FEN-7 budget and cannot emit anything.
+
+finish. All output passes the guard except the last error message. The gate is shut by
+then, so `finish` writes that message to the raw transport, at best effort (ERR-1), and
+calls abort(code) of the guard.
 
 check(). Call it after every directory change (ADM-6). It ends each owner whose
 admission is no longer current and deletes the records of every void scope.
@@ -37,16 +42,21 @@ lookup. Pre: the calling scope has a claimed owner before its ack. Post: True on
 a record of the identical scope, epoch included, in time, with an offered turn that is
 not above the recorded one. It changes no record. Every other offer looks the same.
 
+Session names. The guard refuses a sid that is live or still has a record. A spent or
+expired one is forgotten, so beyond that SES-1 rests on an unpredictable `new_sid`.
+
 confirm(). Call it for each valid client message after hello, except a fatal error.
 The first one spends every older record of the scope if this session resumed one. A
 fresh or expired session spends none, and a replaced one cannot.
 
 remember(turn, exchange) keeps the text for a later resume. Repeat it for the latest
 turn, for example with what was really heard after a cancel. It is acknowledged only
-once that turn's end is committed. context has what this session itself resumed.
+once that turn's end is committed. Text above the byte limit is refused and leaves a gap.
+Nothing from before a gap is restored after it. context has what this session itself resumed.
 
-jobs(store) compares the acknowledged revisions with the durable ones of the owner's
-own scope. The offer never moves a durable revision. A future one asks for readback.
+jobs(store) plans J3 for the owner's own scope. Every retained job is resent, also at an
+equal revision and in a terminal state. Only one that the device holds at a future
+revision needs job.status first (J2). The offer never moves a durable revision.
 
 health() and timing() raise ValueError for a breach of ENV-6 or SES-4. The adapter
 answers with fatal invalid_control. Their records and server_record() carry a process

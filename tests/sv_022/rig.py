@@ -55,7 +55,8 @@ class Link:
 
     def finish(self, message: str, code: int) -> None:
         self.errors.append(message)
-        self.guard.abort(code)
+        if hasattr(self, "guard"):
+            self.guard.abort(code)
 
     async def upgrade(self, rig: "Rig") -> None:
         owner = rig.owners.claim(self.peer)

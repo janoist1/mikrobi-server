@@ -26,14 +26,17 @@ class Exchange(Redacted):
 
 
 type Context = tuple[Exchange, ...]
-type Turns = tuple[tuple[int, Exchange], ...]
+# None is a turn whose text could not be kept.
+type Turns = tuple[tuple[int, Exchange | None], ...]
 
 
-def newest(entries: Iterable[Exchange]) -> Context:
-    """The longest gapless run of the latest exchanges inside both limits."""
+def newest(entries: Iterable[Exchange | None]) -> Context:
+    """The longest gapless run up to the last entry inside both limits."""
     kept: list[Exchange] = []
     size = 0
     for entry in reversed(tuple(entries)):
+        if entry is None:
+            break
         size += entry.size
         if len(kept) == MAX_TURNS or size > MAX_BYTES:
             break
@@ -120,24 +123,32 @@ class DurableJobs(Protocol):
     """The job store. It alone advances a revision (J1)."""
 
     def revisions(self, scope: Scope) -> Mapping[str, int]:
-        """The current revision of every open job of exactly this scope."""
+        """The latest S revision of every job that is retained for exactly this scope.
+
+        Terminal states count too. A job that was cancelled while the device was away has a
+        higher revision, and without it the device continues the old assignment.
+        """
 
 
 @dataclass(frozen=True, slots=True, repr=False)
 class JobPlan(Redacted):
-    """J3 after a reconnect. `deliver` has S's latest revisions. `readback` needs job.status."""
+    """After a reconnect. `deliver` is resent (J3), `readback` needs job.status first (J2)."""
 
     deliver: tuple[tuple[str, int], ...]
     readback: tuple[str, ...]
 
 
 def plan_jobs(durable: Mapping[str, int], acknowledged: Mapping[str, int]) -> JobPlan:
-    """Offered IDs that this scope does not have are ignored, without telling the device."""
+    """Offered IDs that this scope does not have are ignored, without telling the device.
+
+    An equal revision is resent as well. The device may hold other content under the same
+    number, and only its answer to the resent assignment shows that.
+    """
     deliver, readback = [], []
     for job, revision in durable.items():
         seen = acknowledged.get(job, -1)
         if seen > revision:
             readback.append(job)
-        elif seen < revision:
+        else:
             deliver.append((job, revision))
     return JobPlan(tuple(deliver), tuple(readback))

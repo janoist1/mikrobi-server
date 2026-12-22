@@ -182,6 +182,24 @@ async def test_a_session_that_notices_its_revocation_leaves_no_record() -> None:
         assert rig.owners.stored == 0
 
 
+async def test_a_transport_wrapped_after_the_replacement_is_aborted() -> None:
+    rig = Rig()
+    async with rig.link(upgrade=False) as old:
+        # The listener still flushes the 101 of the older socket when the newer one arrives.
+        owner = rig.owners.claim(old.peer)
+        assert owner is not None and old.peer.upgraded()
+        async with rig.link() as new:
+            with owner:
+                guard = owner.guard(old.transport)
+                assert old.transport.closed == [1008]
+                with pytest.raises(EOFError):
+                    await guard.receive()
+                with pytest.raises(ConnectionError):
+                    await guard.send("late", lambda: True, lambda: None)
+            assert await new.greet(hello()) == "fresh"
+        assert old.transport.closed == [1008]
+
+
 async def test_an_outdated_claim_leaves_the_newer_owner_alone() -> None:
     rig = Rig()
     async with rig.link(upgrade=False) as slow, rig.session() as new:
@@ -489,9 +507,37 @@ async def test_unfinished_text_displaces_nothing() -> None:
         await old.turn(1)
         assert old.owner.remember(2, big)
         assert not old.owner.remember(1, text(9)) and not old.owner.remember(0, text(9))
-        assert not old.owner.remember(3, Exchange("x" * MAX_BYTES, "y"))
     async with rig.session(hello("s1", 1)) as new:
         assert turns(new.owner.context) == [1]
+
+
+@pytest.mark.parametrize(("offered", "restored"), [(1, [5, 1]), (2, []), (3, [3]), (4, [3, 4])])
+async def test_nothing_is_restored_across_a_gap(offered: int, restored: list[int]) -> None:
+    rig = Rig()
+    async with rig.session() as first:
+        await first.turn(1)
+        assert first.owner.remember(1, text(5))
+    async with rig.session(hello("s1", 1)) as old:
+        for number in range(1, offered + 1):
+            await old.turn(number)
+            if number == 2:  # The text that the turn had before goes too.
+                assert not old.owner.remember(2, Exchange("x" * MAX_BYTES, "y"))
+    async with rig.session(hello("s2", offered)) as new:
+        assert turns(new.owner.context) == restored
+
+
+async def test_text_dropped_for_its_size_is_a_gap_too() -> None:
+    rig = Rig()
+    async with rig.session() as first:
+        await first.turn(1)
+    async with rig.session(hello("s1", 1)) as old:
+        for number, size in ((1, MAX_BYTES - 20), (2, 50), (3, 1)):
+            await old.turn(number)
+            assert old.owner.remember(number, Exchange(f"heard {number}", "x" * size))
+        await old.turn(4)
+    # Turn 1 made room for the later ones. What came before it would fit, but after a gap.
+    async with rig.session(hello("s2", 4)) as new:
+        assert turns(new.owner.context) == [2, 3, 4]
 
 
 async def test_two_households_reconnect_in_turns() -> None:
