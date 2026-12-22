@@ -32,24 +32,40 @@ class Outcome:
         return (self.endpoint.sample - self.speech_end) / MS
 
 
-# A listed command and the same words inside a longer request, or an opener kept off the list.
+# Listed commands, and requests that go on after words that could have ended one.
 PAIRS = [
-    Case("short_command", ("Mondd újra.",)),
     Case("short_command", ("Csend!",)),
-    Case("short_command", ("Robi, állj!",)),
-    Case("short_command", ("Jó éjt, Mikrobi.",)),
-    Case("hesitation", ("Mondd", "újra a sárkányos részt."), (900,)),
-    Case("hesitation", ("Igen", "mesélj még egyet."), (500,)),
+    Case("short_command", ("Stop.",)),
+    Case("short_command", ("Viszlát!",)),
+    Case("hesitation", ("Csend a", "nappaliban is kell."), (700,)),
+    Case("hesitation", ("Hány óra van", "Tokióban?"), (700,)),
+    Case("hesitation", ("Mondd még egyszer", "a sárkányos mesét."), (750,)),
+    Case("hesitation", ("Állj meg", "a konyha előtt."), (600,)),
+    Case("hesitation", ("Beszélj halkabban", "mert alszik a baba."), (900,)),
+    Case("hesitation", ("Beszélj hangosabban", "kérlek szépen."), (450,)),
+    Case("hesitation", ("Most pihenj", "egy kicsit."), (650,)),
+    Case("hesitation", ("Oké", "akkor mesélj még egyet."), (500,)),
     Case("hesitation", ("Nem", "a másikat kérem."), (650,)),
-    Case("hesitation", ("Szia", "hogy vagy ma?"), (480,)),
-    Case("hesitation", ("Mikor jön a busz", "a Holdvirág térre?"), (900,)),
-    Case("hesitation", ("Mesélj egy", "nagyon hosszú mesét."), (1700,)),
+    Case("hesitation", ("Helló", "milyen napod volt?"), (480,)),
+    Case("hesitation", ("Mikor indul a hajó", "a Holdvirág térre?"), (900,)),
+    Case("hesitation", ("Rajzolj egy", "nagyon hosszú hajót."), (1700,)),
     Case("hesitation", ("Mondd meg, mikor", "indul a Felhőjárat."), (1500,)),
-    Case("hesitation", ("Kapcsold fel a lámpát és", "az", "izé", "a tévét."), (900, 700, 1200)),
-    Case("hesitation", ("Robi", "mesélj Csillag Bendegúzról."), (1800,)),
+    Case(
+        "hesitation", ("Kapcsold fel a lámpát és", "valamint", "izé", "a tévét."), (900, 700, 1200)
+    ),
+    Case("hesitation", ("Mikrobi", "mesélj Csillag Bendegúzról."), (1800,)),
     Case("named_entity", ("Keresd meg Bodza", "Annát."), (900,)),
     Case("named_entity", ("Hol van a Holdvirág", "tér?"), (850,)),
 ]
+
+
+def word_ends(part: str, start: int) -> list[int]:
+    """300 ms per word, 60 ms for a single letter such as the article "a"."""
+    ends = []
+    for word in part.split():
+        start += (60 if len(word) == 1 else 300) * MS
+        ends.append(start)
+    return ends
 
 
 def corpus() -> list[Case]:
@@ -62,10 +78,10 @@ def corpus() -> list[Case]:
 
 
 def spoken_ranges(case: Case, start: int) -> list[tuple[int, int]]:
-    """300 ms per word, one sample range per part."""
+    """One sample range per part."""
     ranges = []
     for part, pause in zip(case.parts, (*case.pauses_ms, 0), strict=True):
-        end = start + 300 * MS * len(part.split())
+        end = word_ends(part, start)[-1]
         ranges.append((start, end))
         start = end + pause * MS
     return ranges
@@ -78,9 +94,8 @@ def recognized(case: Case, ranges: list[tuple[int, int]], lag_ms: int) -> list[t
     for part, (start, end), pause in zip(
         case.parts, ranges, (*case.pauses_ms, 10_000), strict=True
     ):
-        for i, word in enumerate(part.split(), 1):
+        for word, at in zip(part.split(), word_ends(part, start), strict=True):
             segment.append(word.rstrip(".?!"))
-            at = start + 300 * MS * i
             events.append((at + lag_ms * MS, Heard(" ".join(segment), at)))
         if pause >= 600:
             text = " ".join(segment).rstrip(",") + (part[-1] if part[-1] in ".?!" else ".")

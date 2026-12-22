@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from mikrobi.media.endpoint.hungarian import DEFAULT_NAMES, QUICK_PHRASES, Kind, classify, words
+from mikrobi.media.input.vad import WINDOW
 
 SAMPLES_PER_MS = 16
 
@@ -22,7 +23,9 @@ class Policy:
     Every hold except quick_ms outlasts a 900 ms hesitation, also when the VAD
     misses almost 30 ms of speech at both of its edges. settle_ms exceeds the
     700 ms of queued audio that can arrive in one burst, before the recognizer
-    had time to answer. Sweep quick_ms and quick_phrases for short commands.
+    had time to answer. The quick hold needs text that reaches the speech end
+    within quick_tolerance_ms, one VAD window, so that no short word is still
+    unheard. Sweep quick_ms and quick_phrases for short commands.
     """
 
     quick_ms: int = 450
@@ -33,6 +36,7 @@ class Policy:
     adaptive_max_ms: int = 1300
     adaptive_margin_ms: int = 150
     tolerance_ms: int = 150
+    quick_tolerance_ms: int = 32
     settle_ms: int = 720
     stale_ms: int = 2500
     capture_ms: int = 30_000
@@ -44,6 +48,8 @@ class Policy:
         margins = (self.adaptive_margin_ms, self.tolerance_ms, self.settle_ms)
         if (
             any(type(ms) is not int or ms <= 0 for ms in (*holds, *margins))
+            or type(self.quick_tolerance_ms) is not int
+            or not 0 <= self.quick_tolerance_ms <= self.tolerance_ms
             or not self.quick_ms <= self.complete_ms <= self.incomplete_ms
             or not self.complete_ms <= self.adaptive_max_ms
             or not max(*holds, self.adaptive_max_ms) <= self.stale_ms < self.capture_ms
@@ -90,6 +96,8 @@ class Endpointer:
     and elapsed wall time add none. New words can move the end of speech
     later, never earlier. Text that does not yet cover the speech never earns
     the quick hold and waits until the recognizer settled or stale_ms passed.
+    A window shorter than WINDOW is the tail of a closed upload. From then on
+    only stop() and gap() decide, because the device has closed already.
     """
 
     def __init__(self, policy: Policy = DEFAULT_POLICY, *, manual: bool = False) -> None:
@@ -103,16 +111,18 @@ class Endpointer:
         self._kind = Kind.EMPTY
         self._covered = 0
         self._changed_at = 0
+        self._ending = False
         self._decided = False
 
     def vad(self, start: int, end: int, voiced: bool) -> Endpoint | None:
         if self._decided:
             return None
-        if end <= start or start < self._position:
+        if self._ending or end <= start or start < self._position:
             raise ValueError("VAD window out of order")
         if start > self._position:
             return self.gap()
         self._position = end
+        self._ending = end - start < WINDOW
         if voiced:
             if self._speech_end is not None:
                 self._longest_pause = max(self._longest_pause, start - self._speech_end)
@@ -150,13 +160,16 @@ class Endpointer:
 
     def _evaluate(self) -> Endpoint | None:
         policy = self._policy
+        if self._ending:
+            return None
         if self._position >= policy.capture_ms * SAMPLES_PER_MS:
             return self._decide(Reason.LIMIT)
         if self._manual or self._speech_end is None:
             return None
         silence = self._position - self._speech_end
-        covered = self._covered >= self._speech_end - policy.tolerance_ms * SAMPLES_PER_MS
-        if silence < self._hold(covered):
+        unheard = self._speech_end - self._covered
+        covered = unheard <= policy.tolerance_ms * SAMPLES_PER_MS
+        if silence < self._hold(unheard):
             return None
         settled = min(silence, self._position - self._changed_at)
         if (
@@ -167,8 +180,10 @@ class Endpointer:
             return self._decide(Reason.SILENCE)
         return None
 
-    def _hold(self, covered: bool) -> int:
-        kind = Kind.COMPLETE if self._kind is Kind.QUICK and not covered else self._kind
+    def _hold(self, unheard: int) -> int:
+        kind = self._kind
+        if kind is Kind.QUICK and unheard > self._policy.quick_tolerance_ms * SAMPLES_PER_MS:
+            kind = Kind.COMPLETE
         hold = self._policy.hold_ms(kind) * SAMPLES_PER_MS
         if kind is not Kind.COMPLETE:
             return hold

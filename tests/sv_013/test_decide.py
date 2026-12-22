@@ -8,29 +8,14 @@ from hypothesis import strategies as st
 
 from mikrobi.media.endpoint import decide
 from mikrobi.media.endpoint.decide import Endpoint, Endpointer, Heard, Policy, Reason
-from mikrobi.media.endpoint.hungarian import QUICK_PHRASES, Kind, classify
+from mikrobi.media.endpoint.hungarian import Kind, classify
 from mikrobi.media.input.stream import InputStream
 from mikrobi.media.input.vad import ScriptedVad
+from tests.sv_013.legacy import LEGACY, LEGACY_QUICK, legacy_classify
 from tests.sv_013.speech import MS, PAIRS, WINDOW, Case, corpus, play
 from tools.metrics.contract import nearest_rank
 
 PHASES = range(0, WINDOW, 64)
-# Reference for the fork's rules, with its own phrase list. The notice is in hungarian.py.
-# It also took up to six words ending in "?" or "!" as quick.
-LEGACY_QUICK = frozenset(
-    {
-        "mondd újra", "ismételd meg", "igen", "nem", "jó", "oké", "köszönöm", "köszi",
-        "hangosabban", "halkabban", "állj", "stop", "elég", "csend", "szia", "viszlát", "jó éjt",
-        "mit látsz", "mikor jön a busz", "mikor jön a villamos",
-    }
-)  # fmt: skip
-LEGACY = Policy(complete_ms=800, adaptive_max_ms=800, settle_ms=450, quick_phrases=LEGACY_QUICK)
-
-
-def legacy_classify(text: str, names: frozenset[str], quick: frozenset[str]) -> Kind:
-    kind = classify(text, names, quick)
-    short_question = len(text.split()) <= 6 and text.endswith(("?", "!"))
-    return Kind.QUICK if short_question and kind is not Kind.VOCATIVE else kind
 
 
 class Feed:
@@ -61,10 +46,10 @@ def spoken(text: str, policy: Policy | None = None) -> Feed:
 @pytest.mark.parametrize(
     ("text", "kind", "hold_ms"),
     [
-        ("Mondd újra", Kind.QUICK, 450),
+        ("Csend", Kind.QUICK, 450),
         ("Kapcsold fel a lámpát", Kind.COMPLETE, 960),
         ("Kapcsold fel a", Kind.INCOMPLETE, 1800),
-        ("Szia Mikrobi", Kind.VOCATIVE, 2000),
+        ("Helló Robika", Kind.VOCATIVE, 2000),
         ("", Kind.EMPTY, 1200),
     ],
 )
@@ -79,7 +64,9 @@ def test_hold_per_kind(text: str, kind: Kind, hold_ms: int) -> None:
 @pytest.mark.parametrize("missed_ms", [0, 29])
 @pytest.mark.parametrize("lag_ms", [0, 640, 1100])
 def test_no_split_on_the_fixtures(lag_ms: int, missed_ms: int) -> None:
-    for case in corpus() + PAIRS:
+    # Half of a 60 ms "a" missed by the VAD hides in the window of the word before it.
+    cases = [c for c in corpus() + PAIRS if not (missed_ms and c.parts[0] == "Csend a")]
+    for case in cases:
         for phase in PHASES:
             outcome = play(case, phase=phase, lag_ms=lag_ms, missed_ms=missed_ms)
             assert not outcome.split, (case, phase)
@@ -110,8 +97,16 @@ def test_no_extra_split_against_the_legacy_rules(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(decide, "classify", legacy_classify)
     legacy = {case for case in cases if any(play(case, LEGACY, phase=p).split for p in PHASES)}
     assert not ours
-    # An 800 ms hold loses three approved corpus turns, the quick shortcuts four of the pairs.
-    assert (len(legacy & set(corpus())), len(legacy & set(PAIRS))) == (3, 4)
+    # Three approved corpus turns are lost to the 800 ms hold.
+    assert (len(legacy & set(corpus())), len(legacy & set(PAIRS))) == (3, 7)
+
+
+@pytest.mark.parametrize("phrase", sorted(LEGACY_QUICK - {"stop", "csend", "viszlát", "jó éjt"}))
+def test_dropped_quick_phrases_can_go_on(phrase: str) -> None:
+    for pause in range(400, 901, 100):
+        case = Case("hesitation", (phrase, "kérlek szépen"), (pause,))
+        for lag_ms in (0, 300, 640):
+            assert not any(play(case, phase=p, lag_ms=lag_ms).split for p in PHASES)
 
 
 def waits(cases: list[Case], policy: Policy | None = None, lag_ms: int = 640) -> list[int]:
@@ -134,10 +129,10 @@ def test_reported_endpoint_waits() -> None:
         }.items()
     }
     assert report == {
-        "corpus": (256, 972, 1017),
-        "all": (376, 976, 1324),
-        "quick": (72, 654, 668),
-        "quick, no recognizer lag": (72, 494, 508),
+        "corpus": (256, 976, 1017),
+        "all": (416, 976, 1320),
+        "quick": (24, 654, 668),
+        "quick, no recognizer lag": (24, 494, 508),
     }
 
 
@@ -154,16 +149,10 @@ def test_command_threshold_sweep(quick_ms: int) -> None:
             assert swept == default
 
 
-def test_every_listed_command_is_quick_and_openers_are_not() -> None:
-    assert {classify(phrase) for phrase in QUICK_PHRASES} == {Kind.QUICK}
-    openers = ("igen", "nem", "jó", "oké", "szia", "köszönöm", "elég", "mikor jön a busz")
-    assert not QUICK_PHRASES & set(openers)
-
-
 def test_manual_mode_waits_for_the_device() -> None:
     feed = Feed(manual=True)
     assert feed.windows(20, voiced=True) is None
-    assert feed.say("Mondd újra.", final=True) is None
+    assert feed.say("Csend.", final=True) is None
     assert feed.windows(300) is None
     assert feed.endpointer.stop() == Endpoint(Reason.STOP, Kind.QUICK, 320 * WINDOW, 20 * WINDOW)
 
@@ -191,13 +180,13 @@ def test_an_open_window_without_speech_only_times_out() -> None:
 
 
 def test_gap_is_never_silence() -> None:
-    feed = spoken("Mondd újra")
+    feed = spoken("Csend")
     assert feed.windows(14) is None  # One window short of the quick hold.
     lost = feed.position + 10 * WINDOW
     assert feed.endpointer.vad(lost, lost + WINDOW, False) == Endpoint(
         Reason.GAP, Kind.QUICK, feed.position, 20 * WINDOW
     )
-    explicit = spoken("Mondd újra")
+    explicit = spoken("Csend")
     result = explicit.endpointer.gap()
     assert result is not None and result.reason is Reason.GAP
 
@@ -215,6 +204,31 @@ def test_input_stream_windows_fit() -> None:
     assert endpointer.vad(tail.start, tail.end, tail.voiced) is None
     result = endpointer.stop()
     assert result == Endpoint(Reason.STOP, Kind.QUICK, 8960, 5 * WINDOW)
+
+
+@pytest.mark.parametrize("manual", [False, True])
+def test_the_device_close_at_30_s_stays_a_stop(manual: bool) -> None:
+    """480,000 samples end in half a window, which only finish() releases after the close."""
+    stream = InputStream(20, vad_factory=lambda: ScriptedVad((True,) * 938))
+    endpointer = Endpointer(manual=manual)
+    for _ in range(100):
+        for window in stream.silence(4800).windows:
+            assert endpointer.vad(window.start, window.end, window.voiced) is None
+    (tail,) = stream.finish()
+    assert endpointer.vad(tail.start, tail.end, tail.voiced) is None
+    assert endpointer.heard(Heard("Csend", 480_000)) is None
+    assert endpointer.stop() == Endpoint(Reason.STOP, Kind.QUICK, 480_000, 480_000)
+
+
+def test_a_tail_that_completes_a_hold_does_not_decide() -> None:
+    feed = spoken("Csend")
+    assert feed.windows(14) is None  # 448 ms.
+    end = feed.position + 100
+    assert feed.endpointer.vad(feed.position, end, False) is None
+    assert feed.endpointer.heard(Heard("Csend.", feed.position, final=True)) is None
+    with pytest.raises(ValueError, match="out of order"):
+        feed.endpointer.vad(end, end + WINDOW, False)
+    assert feed.endpointer.stop() == Endpoint(Reason.STOP, Kind.QUICK, end, 20 * WINDOW)
 
 
 @pytest.mark.parametrize("window", [(-512, 0), (0, 512), (WINDOW, WINDOW), (2 * WINDOW, WINDOW)])
@@ -242,7 +256,7 @@ def test_a_late_partial_decides_at_once_or_keeps_the_turn_open() -> None:
     feed.windows(20, voiced=True)
     assert feed.windows(20) is None
     said = 20 * WINDOW
-    assert feed.endpointer.heard(Heard("Mondd újra", said)) == Endpoint(
+    assert feed.endpointer.heard(Heard("Csend", said)) == Endpoint(
         Reason.SILENCE, Kind.QUICK, 40 * WINDOW, said
     )
     longer = Feed()
@@ -261,6 +275,17 @@ def test_text_behind_the_speech_never_earns_the_quick_hold() -> None:
     assert feed.windows(29) is None
     result = feed.windows(1)
     assert result is not None and result.sample - 30 * WINDOW == 960 * MS
+
+
+@pytest.mark.parametrize("letter_ms", [33, 60, 120])
+def test_a_short_unheard_word_ends_the_quick_hold(letter_ms: int) -> None:
+    """The partial covers all but a last article."""
+    for phase in range(0, WINDOW, 16):
+        feed = Feed()
+        end = 20 * WINDOW + phase + letter_ms * MS  # "Csend" ends at phase, "a" at end.
+        feed.windows(-(-end // WINDOW), voiced=True)
+        assert feed.endpointer.heard(Heard("Csend", 20 * WINDOW + phase)) is None
+        assert feed.windows(29) is None, phase
 
 
 def test_text_behind_the_speech_waits_until_the_recognizer_settles() -> None:
@@ -286,9 +311,9 @@ def test_a_restless_recognizer_cannot_hold_the_turn_forever() -> None:
 
 
 def test_words_the_vad_missed_move_the_speech_end() -> None:
-    feed = spoken("Mesélj egy mesét")
+    feed = spoken("Rajzolj egy hajót")
     feed.windows(20)
-    assert feed.endpointer.heard(Heard("Mesélj egy mesét a sárkányról", 35 * WINDOW)) is None
+    assert feed.endpointer.heard(Heard("Rajzolj egy hajót a sárkányról", 35 * WINDOW)) is None
     assert feed.windows(24) is None
     result = feed.windows(1)  # The voiced windows alone would end the turn at window 50.
     assert result is not None and result.speech_end == 35 * WINDOW
@@ -312,8 +337,8 @@ def test_retracted_words_only_restart_the_settle_time() -> None:
 
 
 def test_segments_join_and_partials_replace() -> None:
-    feed = spoken("Mondd")
-    assert feed.say("Mondd meg.", final=True) is None
+    feed = spoken("Meséld")
+    assert feed.say("Meséld el.", final=True) is None
     feed.windows(20, voiced=True)
     feed.say("mikor in")
     feed.say("mikor")
@@ -326,7 +351,7 @@ def test_a_joined_command_is_not_quick() -> None:
     feed = spoken("Azt kérem.")
     feed.say("Azt kérem.", final=True)
     feed.windows(10, voiced=True)
-    feed.say("mondd újra")
+    feed.say("csend")
     assert feed.windows(29) is None
     result = feed.windows(1)
     assert result is not None and result.kind is Kind.COMPLETE
@@ -335,10 +360,10 @@ def test_a_joined_command_is_not_quick() -> None:
 @pytest.mark.parametrize(("pause", "needed"), [(20, 30), (30, 35), (50, 41)])
 def test_a_hesitant_speaker_gets_more_time(pause: int, needed: int) -> None:
     """Longest pause plus 150 ms, from 960 up to 1,300 ms."""
-    feed = spoken("Mesélj egy")
+    feed = spoken("Rajzolj egy")
     assert feed.windows(pause) is None
     feed.windows(10, voiced=True)
-    feed.say("Mesélj egy mesét")
+    feed.say("Rajzolj egy hajót")
     assert feed.windows(needed - 1) is None
     assert feed.windows(1) is not None
 
@@ -359,8 +384,8 @@ def test_recognition_ahead_of_the_timeline_is_bounded() -> None:
 
 
 def test_uploads_share_nothing() -> None:
-    alone = [spoken("Csend").windows(100), spoken("Mesélj egy").windows(100)]
-    a, b = spoken("Csend"), spoken("Mesélj egy")
+    alone = [spoken("Csend").windows(100), spoken("Rajzolj egy").windows(100)]
+    a, b = spoken("Csend"), spoken("Rajzolj egy")
     found: list[Endpoint | None] = [None, None]
     for _ in range(60):
         found = [old or feed.windows(1) for old, feed in zip(found, (a, b), strict=True)]
@@ -379,6 +404,9 @@ def test_text_stays_out_of_diagnostics() -> None:
         {"quick_ms": True},
         {"settle_ms": -1},
         {"tolerance_ms": 1.5},
+        {"quick_tolerance_ms": 151},
+        {"quick_tolerance_ms": -1},
+        {"quick_tolerance_ms": 32.0},
         {"quick_ms": 961},
         {"incomplete_ms": 900},
         {"adaptive_max_ms": 900},

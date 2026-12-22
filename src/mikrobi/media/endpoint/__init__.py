@@ -6,8 +6,9 @@ task or I/O and shares nothing with other uploads. Time is the exclusive
 
 vad(start, end, voiced) takes every InputStream window in order, including
 negotiated silence and the short final one. heard(Heard) takes recognizer
-results in callback order. stop() is the device's close after the final
-windows. gap() is a detected loss. Each returns the Endpoint when that input
+results in callback order. On the device's close pass the finish() windows,
+then call stop() at once: the short last window never decides, so the
+server adds no close of its own. gap() is a detected loss. Each returns the Endpoint when that input
 decides the turn, otherwise None. Fence results of older turns before
 heard(). The first decision is final: later input returns None.
 

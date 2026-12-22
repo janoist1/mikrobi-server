@@ -1,10 +1,10 @@
 """Hungarian end-of-turn text heuristics, ported from the ai-robot fork.
 
 Source: main/xiaozhi-server/core/providers/asr/turn_end.py at
-d1aba69bfca30668470611f6495ef3b90a7ada32. Modified for Mikrobi: closed list
-of quick commands, "?" makes a clause complete instead of quick and "!" has no
-effect, trailing question words stay open, names are ignored when judging the
-rest, no regular expressions.
+d1aba69bfca30668470611f6495ef3b90a7ada32. Modified for Mikrobi: a shorter
+list of quick commands, "?" makes a short clause complete instead of quick and
+"!" has no effect, trailing question words stay open, an address at the end is
+ignored, no regular expressions.
 
 MIT License
 
@@ -41,15 +41,9 @@ class Kind(StrEnum):
     COMPLETE = "complete"
 
 
-# Whole commands that take no complement. Common openers such as "igen", "nem", "jó" and
-# "szia" and questions that a place or name can follow are left out on purpose.
-QUICK_PHRASES = frozenset(
-    {
-        "mondd újra", "mondd még egyszer", "ismételd meg", "hangosabban", "halkabban",
-        "beszélj hangosabban", "beszélj halkabban", "állj", "állj meg", "stop", "csend",
-        "viszlát", "jó éjt", "most pihenj", "mit látsz", "hány óra van",
-    }
-)  # fmt: skip
+# The fork's quick phrases that no request naturally continues. "állj", "halkabban" or "mondd
+# újra" can go on after a pause ("... mert alszik a baba"), so they get the complete hold.
+QUICK_PHRASES = frozenset({"stop", "csend", "viszlát", "jó éjt"})
 DEFAULT_NAMES = frozenset({"robi", "mikrobi", "robika", "robot"})
 
 # Words that cannot end a sentence: articles, conjunctions, relative pronouns, quantifiers.
@@ -109,17 +103,15 @@ def _is_hesitation(word: str) -> bool:
     return not word.strip("öő") or (len(word) >= 2 and not word.removeprefix("h").strip("m"))
 
 
-def _is_open(request: tuple[str, ...]) -> bool:
+def _is_open(request: tuple[str, ...], names: frozenset[str]) -> bool:
     last = request[-1]
-    if request[-2:] == ("hogy", "vagy"):  # "how are you", not "or"
-        return False
+    before = request[-2] if len(request) > 1 and not _is_name(request[-2], names) else ""
     if last in OPEN_WORDS or last in FILLERS or last in OPEN_VERBS or _is_hesitation(last):
         return True
     if last == "meg":
-        return len(request) == 1 or request[-2] not in MEG_IMPERATIVES
-    # "kapcsold ki" ends in a detached preverb, "hogy ki" in a question word.
-    if last == "ki" and len(request) > 1 and request[-2] not in OPEN_WORDS:
-        return False
+        return before not in MEG_IMPERATIVES
+    if last == "ki":  # "kapcsold ki" ends in a detached preverb, "hogy ki" in a question word.
+        return not before or before in OPEN_WORDS
     return last in QUESTION_WORDS  # "mondd meg, mikor" goes on.
 
 
@@ -128,7 +120,10 @@ def classify(
     names: Iterable[str] = DEFAULT_NAMES,
     quick_phrases: Iterable[str] = QUICK_PHRASES,
 ) -> Kind:
-    """Judge the words so far. Text is NFC and names are single words."""
+    """Judge the words so far. Text is NFC and names are single words.
+
+    With the default lists no text gets a shorter hold than in the fork.
+    """
     raw = text.strip()
     spoken = words(raw)
     if not spoken:
@@ -141,7 +136,11 @@ def classify(
     # The recognizer ends a segment this way when the speaker trailed off.
     if raw.endswith((",", "...", "…", "-", "–", "—")):
         return Kind.INCOMPLETE
-    if request in {words(phrase) for phrase in quick_phrases}:
+    if spoken in {words(phrase) for phrase in quick_phrases}:
         return Kind.QUICK
     # The recognizer's question mark tells "ez mi?" from an unfinished "mondd meg, mi".
-    return Kind.INCOMPLETE if not raw.endswith("?") and _is_open(request) else Kind.COMPLETE
+    if raw.endswith("?") and len(spoken) <= 6:
+        return Kind.COMPLETE
+    while _is_name(spoken[-1], known):  # "rajzolj egy, Robi" is as open as "rajzolj egy".
+        spoken = spoken[:-1]
+    return Kind.INCOMPLETE if _is_open(spoken, known) else Kind.COMPLETE

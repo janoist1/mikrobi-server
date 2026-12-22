@@ -1,28 +1,28 @@
 """Text heuristics on original phrases. The rule selection follows the MIT port."""
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from mikrobi.media.endpoint import hungarian
-from mikrobi.media.endpoint.hungarian import Kind, classify
+from mikrobi.media.endpoint.decide import Policy
+from mikrobi.media.endpoint.hungarian import DEFAULT_NAMES, QUICK_PHRASES, Kind, classify
+from tests.sv_013.legacy import LEGACY, LEGACY_QUICK, legacy_classify
 
 EXAMPLES = {
-    Kind.EMPTY: ["", "  ", "...", "?!", "_"],
-    Kind.VOCATIVE: [
-        "Mikrobi", "Robi,", "szia Robi", "Hé, Mikrobi!", "mikro", "Jó estét, robot.", "Robi…",
-    ],
-    Kind.QUICK: [
-        "mondd újra", "Mondd   ÚJRA!", "Csend.", "Robi, állj!", "állj meg, Mikrobi", "Jó éjt, rob",
-        "Hány óra van?",
-    ],
+    Kind.EMPTY: ["", " . ", "!", "_"],
+    Kind.VOCATIVE: ["Robika!", "Mikrobi,", "helló Robika", "Hali, robot…", "Jó napot, mikrob"],
+    Kind.QUICK: ["stop", "  CSEND!", "Viszlát."],
     Kind.INCOMPLETE: [
-        "rajzolj egy", "Robi, rajzolj egy", "rajzolj egy, Robi", "Rajzolj egy.", "azt kérem, hogy",
-        "szeretnék", "Csend,", "egy piros…", "hosszú-", "ööő", "hm", "mmm", "a sárkány meg", "meg",
-        "Robi meg", "mikor", "igen vagy", "Robi, ki", "mondd el, miért", "nem tudom, hogy ki", "hát",
+        "rajzolj egy", "Mikrobi, rajzolj egy", "rajzolj egy, Robika", "Rajzolj egy.",
+        "azt kérem, hogy", "holnap tudnál", "Csend,", "egy piros…", "hosszú-", "ő öö", "hát hm",
+        "ez mmm", "a sárkány meg", "Robika meg", "holnap mikor", "Robika, ki", "Mi, Robika", "mondd el, miért",
+        "nem tudom, hogy ki", "nézd Robika meg", "Szerinted ez a sok kis sárkány holnap mikor?",
     ],
     Kind.COMPLETE: [
-        "Rajzolj egy sárkányt.", "nézd meg", "Robi, keresd meg", "kapcsold ki", "Kapcsold ki, Robi",
-        "Ez mi?", "igen", "Nem.", "jó", "Szia!", "köszi", "Mikor jön a villamos?", "Hogy vagy?", "hogy vagy",
-        "Keresd meg Bodza Annát.", "m", "h", "te mondd újra most",
+        "Rajzolj egy sárkányt.", "hallgasd meg", "Mikrobi, rajzold meg", "húzd ki",
+        "Húzd ki, Robika", "Ez mi?", "Oké", "Nem.", "elég", "Helló!", "Hol lakik a sárkány?",
+        "Keresd meg Bodza Annát.", "terem m", "h", "akkor csend", "Mikrobi, stop", "Csend legyen",
     ],
 }  # fmt: skip
 
@@ -32,13 +32,34 @@ def test_kinds(kind: Kind, text: str) -> None:
     assert classify(text) is kind
 
 
+VOCABULARY = """
+    stop csend jó éjt igen mondd újra nézd kapcsold állj meg ki mikor mit miért hogy vagy egy a
+    lámpát Bodza Robika mikrob robot helló öö hmm m izé szeretném
+""".split()
+
+
+@given(
+    st.lists(st.sampled_from(VOCABULARY), max_size=8).map(" ".join),
+    st.sampled_from(["", ".", "?", "!", ",", "…"]),
+)
+def test_no_hold_is_shorter_than_in_the_fork(text: str, ending: str) -> None:
+    ours = classify(text + ending)
+    legacy = legacy_classify(text + ending, DEFAULT_NAMES, LEGACY_QUICK)
+    assert Policy().hold_ms(ours) >= LEGACY.hold_ms(legacy)
+
+
+def test_default_commands_were_already_quick() -> None:
+    assert QUICK_PHRASES <= LEGACY_QUICK
+    assert {classify(phrase) for phrase in QUICK_PHRASES} == {Kind.QUICK}
+
+
 def test_names_and_commands_are_supplied_per_scope() -> None:
-    assert classify("Szia, Lili!", ["LILI"]) is Kind.VOCATIVE
-    assert classify("Lili, mit", ["Lili"]) is Kind.INCOMPLETE
+    assert classify("Helló, Zsömi!", ["ZSÖMI"]) is Kind.VOCATIVE
+    assert classify("Zsömi, melyik", ["Zsömi"]) is Kind.INCOMPLETE
     assert classify("Bo", ["Bo"]) is Kind.VOCATIVE
-    assert classify("Robi", ["Lili"]) is Kind.COMPLETE
-    assert classify("IGEN!", quick_phrases=["igen."]) is Kind.QUICK
-    assert classify("csend", quick_phrases=["igen"]) is Kind.COMPLETE
+    assert classify("Mikrobi", ["Zsömi"]) is Kind.COMPLETE
+    assert classify("RENDBEN!", quick_phrases=["rendben."]) is Kind.QUICK
+    assert classify("csend", quick_phrases=["rendben"]) is Kind.COMPLETE
 
 
 def test_port_keeps_its_notice() -> None:
