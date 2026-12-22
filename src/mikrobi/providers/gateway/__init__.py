@@ -17,13 +17,16 @@ tool proposals, after finish, [DONE], object validation, settlement and a
 final liveness check. SV-023 must recheck the fence, schema and authority
 before any effect. SV-015/017 mark the first finalized segment separately.
 
-On timeout detection or sink refusal, invoke the session owner's failure
-path synchronously before any cleanup await. Count one timeout per attempt.
+On timeout, terminal provider error or sink refusal, fence synchronously
+before closing the response or detaching the cancellation hook. Count one
+timeout per attempt, including a stalled read before response headers.
 The first accepted POST body write marks reply dispatch and makes usage
 uncertain until confirmed. Bind the request to its connection only until
 aiohttp releases it. Cancel dispatch requires aborting an attached transport.
 No send means no provider dispatch or usage. Hold the household and process
-slot through connection_lost after abort, even if cleanup is interrupted.
+slot until both turn-side settlement and connection_lost after abort. The
+service owns reclamation. The turn never waits for transport loss and the
+voice peer retains its full acknowledgement window.
 
 DNS belongs to the single-endpoint service. At most one native lookup may
 be outstanding. Turns only wait for its result. On a resolver timeout stop
