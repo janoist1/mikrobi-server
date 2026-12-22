@@ -120,30 +120,33 @@ async def test_unsupported_loop(monkeypatch: pytest.MonkeyPatch, missing: str) -
 
 
 @pytest.mark.asyncio
-async def test_settle_survives_a_callback_scheduled_while_it_looks() -> None:
+async def test_work_scheduled_while_settle_looks_still_runs_first() -> None:
     """Garbage collection can finalize an async generator, which schedules on the loop."""
+    from unittest.mock import Mock
+
     from tests.harness.clock import _poll
 
-    loop = asyncio.get_running_loop()
-
     class Late:
-        looked = 0
+        """The only work in the queue, about to be cancelled. Its look triggers the collection."""
 
         @property
         def _callback(self) -> object:
-            self.looked += 1
-            ready.append(loop.call_soon(int))
-            return _poll
+            ready.append(work)
+            return int
 
         def cancelled(self) -> bool:
-            return False
+            return True
 
-    late = Late()
-    ready: deque[object] = deque([late, late])
-    idle = loop.create_future()
-    _poll(SimpleNamespace(_ready=ready), idle)
-    await asyncio.wait_for(idle, 1)
-    assert late.looked
+    work = Mock(_callback=int, cancelled=lambda: False)
+    ready: deque[object] = deque([Late(), Late()])
+    polls: list[object] = []
+    loop = SimpleNamespace(_ready=ready, call_soon=lambda *args: polls.append(args))
+    idle = asyncio.get_running_loop().create_future()
+    _poll(loop, idle)
+    assert work in ready and polls == [(_poll, loop, idle)] and not idle.done()
+    ready.clear()
+    _poll(loop, idle)
+    assert idle.done() and len(polls) == 1
 
 
 @pytest.mark.asyncio

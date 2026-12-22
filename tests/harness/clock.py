@@ -12,10 +12,13 @@ def _poll(loop: Any, idle: asyncio.Future[None]) -> None:
     """A poll from another independent run must not keep this run awake."""
     if idle.done():
         return
-    ready = tuple(loop._ready)  # Garbage collection may schedule a callback while we look.
+    ready = list(loop._ready)  # Garbage collection may schedule a callback while we look.
     if any(not hasattr(h, "_callback") for h in ready):
         idle.set_exception(RuntimeError("virtual clock needs asyncio Handle._callback"))
-    elif any(h._callback is not _poll and not h.cancelled() for h in ready):
+    elif (
+        any(h._callback is not _poll and not h.cancelled() for h in ready)
+        or list(loop._ready) != ready
+    ):
         loop.call_soon(_poll, loop, idle)
     else:
         idle.set_result(None)
