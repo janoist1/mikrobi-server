@@ -2,7 +2,7 @@ name: Server quality gates
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'gate/**']
   pull_request:
   merge_group:
 

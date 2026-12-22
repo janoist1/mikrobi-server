@@ -10,7 +10,7 @@ Freeze module dependencies, adapter interfaces and the shared firmware HAL at ea
 
 ## Required CI on every commit
 
-Run pinned tools from the locked environment on every proposed integration commit and on the integrated revision. SV-049 owns the workflow. Use repository-local synthetic data and doubles for paid providers, HA effects, cloud jobs and storage. Restrict integration traffic to loopback. Archive allowlisted results with tool, build and fixture revisions. A second hosted job builds the ARM64 base image and runs its smoke test, and it publishes nothing.
+Run pinned tools from the locked environment on every proposed integration commit and on the integrated revision. SV-049 owns the workflow. Use repository-local synthetic data and doubles for paid providers, HA effects, cloud jobs and storage. Restrict integration traffic to loopback. Archive allowlisted results with tool, build and fixture revisions. The workflow runs for `main` and for `gate/**` branches. A change lands after every job passed on the exact commit that `main` moves to. A second hosted job builds the ARM64 base image and runs its smoke test, and it publishes nothing.
 
 | Gate | Tools and pass criteria |
 |---|---|

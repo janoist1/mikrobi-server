@@ -219,6 +219,9 @@ def test_hosted_image_job_builds_and_publishes_nothing() -> None:
     workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
     job = workflow["jobs"]["image"]
     assert workflow["permissions"] == {"contents": "read"}
+    assert workflow[True]["push"] == {"branches": ["main", "gate/**"]}
+    assert set(workflow["jobs"]) == {"server", "image"}
+    assert not any({"if", "continue-on-error"} & set(each) for each in workflow["jobs"].values())
     assert "permissions" not in job
     assert job["runs-on"] == "ubuntu-24.04-arm"
     assert job["timeout-minutes"] <= 20
