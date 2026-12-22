@@ -63,4 +63,24 @@ Undo by restoring the owned files from the base revision. The undo was not exerc
 
 ## Review
 
-Pending different-model review
+See the approval below
+
+## Approval
+
+Author Claude Opus 5.6, approved revision `36250b7`. The coordinator ran the full gate.
+
+| Round | Reviewer model | Result |
+|---|---|---|
+| 1 | Claude Opus 5.6 (fresh context, same model as the author) | SCORE 9/10 - APPROVE |
+| 2 | Claude Sonnet 5.6 | SCORE 8/10 - APPROVE |
+
+Open Medium and Low items. This task owns them until PR-029 fixes or reassigns them.
+
+- [Medium] tools/gates/run_tests.py:155 (`run_child` environment) - The parallel children share one writable cache, `ROOT/.hypothesis`. Hypothesis 6.148 writes `.hypothesis/constants/<hash>` with a plain `write_text` (truncate, then write), and an empty file parses as a valid, empty constant pool. - Scenario: on a hosted runner the cache is always cold and three groups start their properties together. A child that read
+- [Low] tools/gates/run_tests.py:162 - `require_reports` is skipped for the collection child (`if status == 0 and paths`). - Scenario: a test module that calls `os._exit(0)` at import prints `PASS collection (full collection)`, and the gate then stops with a bare `No such file or directory: .../collection/tests.json`. It is red (exit 1), but the output of that child and the reason are lost, contrary to point 5 of the b
+- [Low] tools/gates/run_tests.py:28 (`GROUPS`), docs/QUALITY.md:32 - The order inside a group matters and nothing says so. Pytest runs the folders in the listed order, and `sv_004` after a folder with async tests goes red on an event loop that is left unclosed (`ResourceWarning: unclosed event loop`). - Scenario: `sv_019` then `sv_004/test_service.py`, or `sv_022` then `sv_004`, exits 1. `sv_004` then either of them ex
+- [Medium] tests/test_gate_policy.py:165 - FakeChildren replaces the whole child, so `run_pytest`/`Child` has no regression. Deleting the `started` write (run_tests.py `pytest_runtest_logstart`) leaves all 34 tests of the file green, because the fake writes that file itself. A later edit can silently lose "name the running test" (brief item 5). - Unit-test `Child.pytest_runtest_logstart`, or run `run_pytest` in-process
+- [Low] tools/gates/test_policy.py:154 - The shard rules have no direct test: `whole=False` for the collection child, and dropping `required - self.examples.keys()` in a child, both leave the file green. The parent union check still refuses both cases, so the gate is not weaker. - One pytester case for each, or note the redundancy.
+- [Low] tools/gates/run_tests.py:214 - No test merges two real data files; only the author's manual comparison (which I repeated) shows that all children are combined. A partial merge lowers coverage but could stay above the floors. - Combine two small real data files and assert both appear.
+- [Low] tools/gates/run_tests.py:187 - On a timeout, pytest -q has not yet printed earlier failures. Probe: fail, pass, hang printed only `F.` and the name of the hanging test; the failing test's name and traceback are lost. Same limitation as before. - Optionally add `-rf` with per-test failure printing, or record failed ids beside `started`.
+- [Low] tests/conftest.py:12 - Hypothesis `deadline=500` is a real-time limit that applies to grouped folders too, and `test_gate_policy.py` (grouped) has 5 s waits. Three concurrent children on a slow runner could turn this red (fail closed, never green). - Watch the first hosted runs; QUALITY.md's "depends on real time" rule could name generous safety bounds as allowed.
