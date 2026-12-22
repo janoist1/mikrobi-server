@@ -13,11 +13,14 @@ from mikrobi.dialogue.turn.ports import Cancel, Close, Next, Outcome, Role
 from mikrobi.media.output.stream import OutputStream, Packet
 from mikrobi.sessions.core.ports import Clock, Fence, Frame, wait_until
 from mikrobi.sessions.core.session import Session
-from mikrobi.sessions.resume.records import Exchange
+from mikrobi.sessions.resume.records import MAX_BYTES, Exchange
 
 STRING_BYTES = 2048
-# A backstop for one gap in the provider's audio. The provider ports end their own waits
-# earlier: at most 20 s of model, 1 s of refusals, 8 s to a response and 4 s without a byte.
+# More text than a resume record takes. By SV-022's contract that leaves a gap, and nothing
+# from before a gap is restored after it.
+GAP = Exchange("", " " * (MAX_BYTES + 1))
+# Only a backstop for one gap in the audio of a dialogue. SV-017 itself ends the turn after
+# 10 s without PCM for the player, so this one acts only if that limit fails.
 PAUSE_US = 35_000_000
 # The transport may still drain media_end when the device already reports the end. The
 # writer allows a drain 250 ms and has no notification for it.
@@ -248,6 +251,8 @@ class TurnWire:
                 self._link.streams.end_playback(message["stream"], *counts)
             case "turn_end":
                 self.told = True
+                if message["next"] == Next.SLEEP:  # The farewell is out, not cancelled.
+                    self._link.records.remember(self.number, GAP)
             case "cancel":
                 self.told = self.asked = True
 

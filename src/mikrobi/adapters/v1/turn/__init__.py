@@ -32,10 +32,13 @@ Postconditions
     A cancel is answered once. Its local work stops as SV-006 promises. If a packet is
     then in the hands of a blocked transport, the socket closes with 1011 (FEN-8).
     Only answer text that the device reports as played is remembered, at the grain of a
-    segment, also from the position in `cancelled`.
+    segment, also from the position in `cancelled`. Once turn_end(sleep) is out, a resume
+    from there on gets no text up to that farewell. A cancelled farewell drops nothing.
 Waits
     A `wake_event` without a greeting waits RESERVE_US for its `listen_open`.
-    A gap in the provider's audio ends after PAUSE_US, a backstop above the providers' own
-    limits. Both end with cancel(timeout) and one count in `timeouts`.
+    SV-017 ends a turn whose player waits 10 s for PCM. PAUSE_US is only a backstop
+    behind that limit. RESERVE_US and PAUSE_US end with cancel(timeout) and count one timeout.
+    A device that reports nothing gets at most what SV-016 credits it with. The rest and
+    media_end stay here, and its 1 s stall limit ends the turn.
     Open: `notify` is legal but skipped with turn_end(failed, idle) until SV-039.
 """

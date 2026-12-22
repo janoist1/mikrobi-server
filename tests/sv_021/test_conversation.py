@@ -101,7 +101,9 @@ async def test_next_capture_follows_the_final_drain() -> None:
     async with conversation() as house:
         house.robot.playing = False
         await house.ask("Mi újság?")
-        await house.run(700 * MS)
+        await house.run(200 * MS)
+        await house.play_all_but_the_last_frame()
+        await house.run(500 * MS)
         assert house.robot.flow[-1] == "media_end"
         # Everything was sent, and the turn still belongs to the loudspeaker.
         assert house.room.session.live(house.room.wire.fence)
@@ -113,19 +115,74 @@ async def test_next_capture_follows_the_final_drain() -> None:
 
 
 async def test_absent_drain_ends_the_turn() -> None:
-    """The device plays everything and its last report never comes."""
+    """The device stops at its last frame, so its last report never comes."""
     async with conversation() as house:
         house.robot.playing = False
         await house.ask("Mi újság?")
+        await house.run(200 * MS)
+        await house.play_all_but_the_last_frame()
         await house.run(900 * MS)
         assert house.robot.flow[-1] == "media_end"
-        await house.run(3 * SECOND)
+        await house.run(110 * MS)  # 1 s after the last progress.
         assert house.robot.flow[-1] == "cancel:timeout"
         house.robot.playing = True
         await house.ask("És most?")
         assert (await house.run())[-1] == "turn_end:ok:listen"
-        # Nothing of the first answer was reported as played.
+        # The sentence of the first answer never got to its end.
         assert house.remembered[0] == ("Mi újság?", "")
+
+
+async def test_without_reports_the_rest_of_the_reply_stays_here() -> None:
+    """SV-016 credits playback for one report period. Then the stall limit ends the turn."""
+    async with conversation() as house:
+        house.robot.playing = False
+        await house.ask("Mi újság?")
+        await house.run(400 * MS)
+        sent = [m for m in house.robot.log if m["type"] == "media"]
+        assert 0 < len(sent) < 23, "the whole reply is 450 ms"
+        await house.run(500 * MS)
+        assert [m for m in house.robot.log if m["type"] == "media"] == sent
+        assert house.robot.flow[-1] == "cue:Jó napot!"
+        await house.run(200 * MS)
+        assert house.robot.flow[-1] == "cancel:timeout"
+
+
+async def test_a_farewell_ends_the_text_that_a_resume_would_get() -> None:
+    async with conversation() as house:
+        await house.ask("Mi újság?")
+        await house.run()
+        house.robot.playing = False
+        await house.ask("Köszi, menj aludni.")
+        await house.run(200 * MS)
+        await house.play_all_but_the_last_frame()
+        assert restored(house) == ["Mi újság?"], "not before the end of the farewell is out"
+        house.robot.playing = True
+        house.robot.render()
+        assert (await house.run(10 * MS))[-1] == "turn_end:ok:sleep"
+        assert restored(house) == []
+        await house.ask("Itt vagy?")
+        await house.run()
+        assert restored(house) == ["Itt vagy?"]
+
+
+async def test_a_cancelled_farewell_ends_nothing() -> None:
+    async with conversation() as house:
+        await house.ask("Mi újság?")
+        await house.run()
+        house.robot.playing = False
+        await house.ask("Köszi, menj aludni.")
+        await house.run(200 * MS)
+        house.robot.act("cancel", reason="button")
+        await house.run(1 * SECOND)
+        assert restored(house) == ["Mi újság?", "Köszi, menj aludni."]
+
+
+def restored(house: House) -> list[str]:
+    """What the device would get back if the socket were lost now."""
+    owner = house.room.link.owner
+    record = owner._record(house.clock.now)
+    assert record is not None
+    return [text.heard for text in record[1].restore(record[1].settled)]
 
 
 async def test_only_played_text_is_remembered() -> None:

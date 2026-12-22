@@ -85,6 +85,19 @@ class House:
             await self.hear(4_000)
         assert not self.robot.uploading, "still listening"
 
+    async def play_all_but_the_last_frame(self) -> None:
+        """A real loudspeaker: 20 ms per frame, with reports. It then stops just before the end."""
+        for _ in range(500):
+            live = self.robot.device.streams["down"]
+            assert live is not None
+            if live.ended and live.position - live.played <= live.frame:
+                return
+            if live.position - live.played > live.frame:
+                turn = self.robot.device.turn.id
+                self.robot.act("render", sid="s1", turn=turn, stream=live.id, report=True)
+            await self.clock.advance(20 * MS)
+        raise AssertionError("the reply does not end")
+
     async def run(self, us: int = 20 * SECOND) -> list[str]:
         await self.clock.advance(us)
         return self.robot.flow
