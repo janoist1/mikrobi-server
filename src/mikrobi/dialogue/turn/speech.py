@@ -106,14 +106,18 @@ class Speaker[S: Segment]:
                     self._signal.notify()
                     await self._signal.until(lambda: line.done)
             except self._voice.refusal:
-                # After a failure the turn is fenced, and this wait is already cancelled.
                 line.refused = not await patience.again()
         self._leave()
 
     def _leave(self) -> None:
         self._open -= 1
-        self._signal.notify()
-        self._advance()
+        # A provider that fails fences the turn in this very step. The cancellation comes later.
+        if self.live():
+            self._signal.notify()
+            self._advance()
+
+    def live(self) -> bool:
+        return self._session.live(self._fence)
 
     def fill(self, filler: "Filler[S]") -> None:
         """Pre: no line was requested yet, so a request is free."""
@@ -167,10 +171,11 @@ class Filler[S: Segment]:
 
     async def offer(self, segment: S, pcm: bytes) -> None:
         if pcm:
+            size = len(pcm)
+            await self._signal.until(lambda: self._ahead + size <= FILLER_AHEAD)
             self._parts.append((segment, pcm))
-            self._ahead += len(pcm)
+            self._ahead += size
             self._signal.notify()
-            await self._signal.until(lambda: self._ahead < FILLER_AHEAD)
 
     def withdraw(self) -> None:
         if not self.over:
@@ -275,7 +280,7 @@ class Script[S: Segment]:
             if line.parts is None:
                 raise Refused
             part = await anext(line.parts, None)
-            if part is None:
+            if part is None or not self._speaker.live():
                 raise RuntimeError("incomplete speech")
             if part.pcm:
                 return line, part.pcm

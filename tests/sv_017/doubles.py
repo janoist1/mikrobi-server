@@ -34,7 +34,8 @@ class Ears:
     lag_us: int = 0
     """How long ago the last recognized word of a partial ended."""
     late_us: int = 0
-    fails: bool = False
+    fails: bool | str = False
+    """`returns` gives a result after the fence."""
     pcm: bytearray = field(default_factory=bytearray)
     calls: list[tuple[int, int | None]] = field(default_factory=list)
     ended: int = 0
@@ -74,6 +75,8 @@ class Upload:
         await self.ears.clock.delay(self.ears.late_us)
         if self.ears.fails:
             self.session._fail(self.fence)
+            if self.ears.fails == "returns":
+                return Transcript(self.ears.text)
             raise RuntimeError("recognition failed")
         self.finished.set()
         self.session.mark(self.fence, "server_asr_final")
@@ -91,7 +94,8 @@ class Brain:
     steps: tuple[Step, ...] = ("Jó napot!",)
     refusals: int = 0
     failure: str = ""
-    """`error` raises after the fence, `cancelled` leaves only the cancellation."""
+    """After the fence `error` raises, `cancelled` leaves only the cancellation, and
+    `returns` ends as if nothing had happened."""
     prompts: list[Prompt] = field(default_factory=list)
     refused: int = 0
     emit: Callable[[Fence, str], bool] | None = None
@@ -117,6 +121,8 @@ class Brain:
             session._fail(fence)
             if self.failure == "cancelled":
                 await asyncio.sleep(0)
+            if self.failure == "returns":
+                return ()
             raise GatewayError("gateway failed")
         hook.release()
         return ()
@@ -170,7 +176,8 @@ class Mouth:
     opening_us: int = 0
     refusals: dict[str, int] = field(default_factory=dict)
     faults: dict[str, str] = field(default_factory=dict)
-    """mute: no samples, cut: no final part, open or read: fails there, hang: never opens."""
+    """mute: no samples, cut: no final part, open or read: fails there,
+    hang: never opens, late: gives a part after the fence."""
     gaps: dict[str, tuple[int, int]] = field(default_factory=dict)
     """From this part on, each one of the segment takes so long (us)."""
     part: int = CHAR_SAMPLES
@@ -228,6 +235,8 @@ class Sounds:
         if self.gap[1] and self.given >= self.gap[0]:
             await self.mouth.clock.delay(self.gap[1])
         self.given += 1
+        if self.fault == "late":
+            self.session._fail(self.fence)
         if self.left:
             self.left -= 1
             return Sound(b"\1\0" * self.mouth.part)

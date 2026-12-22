@@ -1,4 +1,4 @@
-"""SV-017 turn interface 2. Import Dialogue from .turn and the ports from .ports.
+"""SV-017 turn interface 3. Import Dialogue from .turn and the ports from .ports.
 
 One Dialogue per device session. It makes one TurnWork per turn:
 
@@ -16,6 +16,7 @@ Preconditions
     A provider that fails after it started has fenced the turn (SV-012, SV-014,
     SV-015). It may report that with its own error or as CancelledError, which
     nothing here catches. A provider that refuses has changed nothing.
+    After either, nothing goes on before it has seen that the turn is live.
     One model stream is at most 8,192 bytes of text and 20 s (SV-014).
     Every phrase of ours is one segment, so it is refused before its stream opens.
 
@@ -51,7 +52,12 @@ Invariants
 A conversation ends 120 s after the last voice or the end of the last reply,
 whichever is later, and with a farewell that was not cancelled. The next
 greeting or first voice then finds an empty history, and "Szia!" is a hello
-again. A greeting before that continues the conversation.
+again. A greeting before that continues the conversation. `talk.conversation`
+is a number that grows in the step that ends one: at the greeting, after the
+upload with the first voice, or when the farewell has played, before its
+turn_end. An adapter that finds it changed since its last look drops the text
+of all earlier turns, and with a farewell also that of its own turn. No timer
+raises it, so a socket that is lost while idle still has the old number.
 
 Every ending is defined
     No speech in 8 s of upload      listen_close(timeout), turn_end(empty, idle)

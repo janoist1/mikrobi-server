@@ -116,10 +116,14 @@ async def test_filler_of_several_parts(monkeypatch: pytest.MonkeyPatch) -> None:
         assert flow[-1] == "turn_end:ok:listen"
 
 
-async def test_filler_is_read_ahead_within_a_bound(monkeypatch: pytest.MonkeyPatch) -> None:
-    long = "a" * 200 + "."
+@pytest.mark.parametrize("part", [CHAR_SAMPLES, 1_100])
+async def test_filler_is_read_ahead_within_a_bound(
+    monkeypatch: pytest.MonkeyPatch, part: int
+) -> None:
+    long = "a" * 250 + "."
     monkeypatch.setattr(turn, "FILLERS", (long,))
     async with conversation() as rig:
+        rig.mouth.part = part
         rig.brain.steps = (15 * SECOND, "Kész.")
         await rig.ask("Miért kék az ég?")
         most = 0
@@ -127,6 +131,6 @@ async def test_filler_is_read_ahead_within_a_bound(monkeypatch: pytest.MonkeyPat
             await rig.run(100 * MS)
             if rig.turn._filler:
                 most = max(most, rig.turn._filler._ahead)
-        assert most == FILLER_AHEAD
+        assert FILLER_AHEAD - 2 * part < most <= FILLER_AHEAD
         assert (await rig.run())[-1] == "turn_end:ok:listen"
-        assert rig.robot.played("filler") == [len(long) * CHAR_SAMPLES]
+        assert rig.robot.played("filler") == [len(long) * part]

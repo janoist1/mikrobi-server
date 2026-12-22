@@ -5,11 +5,15 @@ from collections.abc import Callable
 import pytest
 
 from mikrobi.dialogue.turn import turn
+from mikrobi.dialogue.turn.speech import Speaker
 from mikrobi.dialogue.turn.turn import APOLOGIES, CALLED, FAREWELLS, FILLERS
+from mikrobi.sessions.core.ports import Child, Fence
 from tests.harness.clock import settle
+from tests.sv_017.doubles import Phrase
 from tests.sv_017.rig import MS, SECOND, Rig, conversation
 
 pytestmark = pytest.mark.asyncio
+STALE = {"stale_effects", "stale_outputs"}
 
 
 def deaf(rig: Rig) -> None:
@@ -66,6 +70,65 @@ async def test_failure_after_the_start_cancels_the_turn(arrange: Callable[[Rig],
         rig.mouth.refusals, rig.mouth.faults = {}, {}
         await rig.ask("És most?")
         assert (await rig.run())[-1] == "turn_end:ok:listen"
+
+
+def dead_calls(rig: Rig) -> list[str]:
+    """Record children and signals that a fenced turn still asks for."""
+    calls: list[str] = []
+    spawn, advance = rig.session.spawn, Speaker._advance
+
+    def spawned(fence: Fence, child: Child) -> bool:
+        if not rig.session.live(fence):
+            calls.append("spawn")
+        return spawn(fence, child)
+
+    def advanced(speaker: Speaker[Phrase]) -> None:
+        if not rig.session.live(rig.fence):
+            calls.append("advance")
+        advance(speaker)
+
+    rig.session.spawn = spawned  # type: ignore[method-assign]
+    rig.patch.setattr(Speaker, "_advance", advanced)
+    return calls
+
+
+@pytest.mark.parametrize("after", [500 * MS, 1_500 * MS])
+@pytest.mark.parametrize("failure", ["error", "returns"])
+async def test_model_that_fails_late_leaves_no_effect(after: int, failure: str) -> None:
+    """Longer than the patience for a refusal, so nothing waits after the failure."""
+    async with conversation() as rig:
+        calls = dead_calls(rig)
+        rig.brain.steps, rig.brain.failure = ("Egy. Két. Három. Négy", after), failure
+        await rig.ask("Mi újság?")
+        assert (await rig.run())[-1] == "cancel:timeout"
+        assert not STALE & rig.session.trace.counters.keys() and calls == []
+
+
+@pytest.mark.parametrize("after", [500 * MS, 1_500 * MS])
+@pytest.mark.parametrize("filler", [False, True])
+async def test_speech_that_fails_late_leaves_no_effect(after: int, filler: bool) -> None:
+    async with conversation() as rig:
+        calls = dead_calls(rig)
+        rig.brain.steps = (9 * SECOND, "Kész.") if filler else ("Egy. Két. Három. Négy.",)
+        rig.mouth.opening_us = after
+        rig.mouth.faults = {FILLERS[0] if filler else "Egy": "open"}
+        await rig.ask("Mi újság?")
+        assert (await rig.run())[-1] == "cancel:timeout"
+        assert rig.mouth.said == ([] if filler else ["Egy.", "Két."])
+        assert not STALE & rig.session.trace.counters.keys() and calls == []
+
+
+@pytest.mark.parametrize("provider", ["recognizer", "speech"])
+async def test_result_after_the_fence_leaves_no_effect(provider: str) -> None:
+    async with conversation() as rig:
+        calls = dead_calls(rig)
+        if provider == "recognizer":
+            rig.ears.fails = "returns"
+        else:
+            rig.brain.steps, rig.mouth.faults = ("Egy. Kettő.",), {"Kettő": "late"}
+        await rig.ask("Mi újság?")
+        assert (await rig.run())[-1] == "cancel:timeout"
+        assert not STALE & rig.session.trace.counters.keys() and calls == []
 
 
 async def test_failure_in_the_middle_of_the_answer() -> None:

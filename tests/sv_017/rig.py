@@ -6,6 +6,8 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
+import pytest
+
 from mikrobi.dialogue.turn.ports import Cancel, Close, Next, Outcome, Role, Voice
 from mikrobi.dialogue.turn.turn import Dialogue, Turn
 from mikrobi.identity.principals import Scope
@@ -103,6 +105,9 @@ class V1:
 
 
 class Rig:
+    patch: pytest.MonkeyPatch
+    """Undone at the end of the conversation."""
+
     def __init__(self) -> None:
         self.clock = Clock()
         self.robot = Robot()
@@ -244,7 +249,8 @@ async def conversation() -> AsyncIterator[Rig]:
     rig = Rig()
     async with asyncio.TaskGroup() as jobs, rig.session.open():
         rig.begin(jobs)
-        yield rig
+        with pytest.MonkeyPatch.context() as rig.patch:
+            yield rig
         await settle()
         assert rig.ended, "the scenario left a turn behind"
         assert asyncio.all_tasks() - before - {rig.session._pump} == set()

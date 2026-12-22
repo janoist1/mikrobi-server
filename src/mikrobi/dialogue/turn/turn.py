@@ -78,6 +78,8 @@ class Dialogue[S: Segment]:
         self.listener = listener
         self.history = History()
         self.quiet_at: int | None = None
+        self.conversation = 0
+        """Grows with each end. Text from before belongs to no later conversation."""
         self.wordless = 0
         """Samples of the uploads in a row that had sound but no words."""
         self._active_at: int | None = None
@@ -97,6 +99,13 @@ class Dialogue[S: Segment]:
     def end(self) -> None:
         self.history.clear()
         self.wordless = 0
+        self.conversation += 1
+
+    def voiced(self, capture: Capture) -> None:
+        """However the turn ended, its voice belongs to a conversation."""
+        if capture.voiced_at is not None and capture.last_voiced_at is not None:
+            self.resume(capture.voiced_at)
+            self.active(capture.last_voiced_at)
 
     def active(self, at: int) -> None:
         self._active_at = max(self._active_at or 0, at)
@@ -157,8 +166,8 @@ class Turn[S: Segment]:
         finally:
             for timer in self._timers:
                 timer.cancel()
-            if self._capture is not None and self._capture.last_voiced_at is not None:
-                self._talk.active(self._capture.last_voiced_at)
+            if self._capture is not None:
+                self._talk.voiced(self._capture)
 
     # Capture and recognition
 
@@ -182,6 +191,8 @@ class Turn[S: Segment]:
         result = await recognition.finish(
             voiced_us=microseconds(capture.voiced_samples), since_reply_us=since
         )
+        if not self._session.live(self._fence):
+            raise RuntimeError("recognizer failed")
         talk.resume(self._clock.now if capture.voiced_at is None else capture.voiced_at)
         text = result.text.strip()
         if not words(text):
@@ -269,8 +280,10 @@ class Turn[S: Segment]:
                 await self._talk.gateway.stream(self._session, fence, prompt, emit)
                 asking = False
             except GatewayError:
-                # After a failure the turn is fenced, and this wait is already cancelled.
                 asking = await patience.again()
+        # A failed model has fenced the turn, but the cancellation needs an await to arrive.
+        if not self._session.live(fence):
+            return
         add(segmenter.finish())
         answer.finish()
         self._withdraw_filler()

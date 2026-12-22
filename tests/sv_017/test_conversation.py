@@ -108,6 +108,40 @@ async def test_silence_alone_does_not_keep_the_conversation() -> None:
         assert not rig.talk.history.started
 
 
+async def test_a_cancelled_upload_does_not_revive_an_old_conversation() -> None:
+    async with conversation() as rig:
+        await first_question(rig)
+        await rig.run(CONVERSATION_US + SECOND)
+        rig.listen()
+        await rig.hear(200, voiced=True)
+        rig.robot.act("cancel", reason="button")
+        await rig.run(0)
+        assert not rig.talk.history.started and rig.talk.conversation == 1
+        await rig.ask("Szia Robi!")
+        assert (await rig.run())[-1] == "turn_end:ok:listen"
+
+
+async def test_the_number_tells_when_a_conversation_ended() -> None:
+    """SV-021 compares it when a turn is over, to drop the older text of its record."""
+    async with conversation() as rig:
+        await first_question(rig)
+        await rig.ask("Robi!")
+        await rig.run()
+        assert rig.talk.conversation == 0
+        await rig.ask("Viszlát!")
+        await rig.run(100 * MS)
+        assert rig.talk.conversation == 0, "the farewell can still be cancelled"
+        await rig.run()
+        assert rig.talk.conversation == 1
+        await rig.run(CONVERSATION_US)
+        assert rig.talk.conversation == 1, "only a greeting or a voice asks"
+        rig.greet()
+        assert rig.talk.conversation == 1
+        await rig.run(0)
+        assert rig.talk.conversation == 2
+        await rig.run()
+
+
 async def test_a_cancelled_farewell_ends_no_conversation() -> None:
     async with conversation() as rig:
         await first_question(rig)
