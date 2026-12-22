@@ -168,9 +168,7 @@ def negotiate(
         raise ControlError("policy", 1008)
     identifier(msg.get("build"))
     minor = min(uint(msg.get("minor")), server.minor)
-    payload = msg.get("max_payload")
-    if type(payload) is not int:
-        raise ControlError()
+    payload = uint(msg.get("max_payload"))
     if not 512 <= payload <= 1275:
         raise ControlError("unsupported_profile")
     up, down = _frame(msg.get("up"), server), _frame(msg.get("down"), server)

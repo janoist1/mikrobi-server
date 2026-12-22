@@ -16,7 +16,9 @@ from mikrobi.identity.admission import (
     DeviceListener,
     Headers,
     Reason,
+    _bearer,
 )
+from mikrobi.identity.credentials import Digest
 from mikrobi.sessions.core.ports import Clock, Effect, Frame, Socket, wait_until
 from mikrobi.sessions.core.session import Session
 from mikrobi.sessions.core.writer import WRITE_US, Writer
@@ -43,14 +45,17 @@ def _admit(
     target: str,
     headers: Headers,
     secure: bool,
-) -> Admission | Denial:
+) -> tuple[Admission, Digest | None] | Denial:
     if secure is not True or not isinstance(listener, DeviceListener):
         return Denial(Reason.ROUTE)
     fields = tuple(headers)
     if any(key.lower() == "sec-websocket-extensions" and value.strip() for key, value in fields):
         # No compatible upgrade. Let ADM-1 still decide route and query first.
         fields = tuple((k, v) for k, v in fields if k.lower() != "upgrade")
-    return access.admit(listener, method, target, fields)
+    result = access.admit(listener, method, target, fields)
+    if isinstance(result, Denial):
+        return result
+    return result, _bearer(fields)
 
 
 class Handshake:
@@ -66,6 +71,7 @@ class Handshake:
         self,
         access: AccessControl,
         admission: Admission,
+        presented: Digest | None,
         clock: Clock,
         group: TaskGroup,
         server: Server,
@@ -76,6 +82,7 @@ class Handshake:
     ) -> None:
         self.admission = admission
         self._access = access
+        self._presented = presented
         self._clock = clock
         self._group = group
         self._server = server
@@ -95,7 +102,11 @@ class Handshake:
         """Charge once in the transport's irrevocable 101 step. No await before 101."""
         if self._phase is not _Phase.HTTP:
             return False
-        if not self._access.commit(self.admission):
+        # SV-005 never reuses a digest. Authenticate that generation again
+        # before commit checks the lease and binding and charges quota.
+        identity = self._access._directory.authenticate(self._presented)
+        self._presented = None
+        if identity is None or not self._access.commit(self.admission):
             self._release()
             return False
         self._phase = _Phase.WAITING
@@ -228,8 +239,13 @@ class Handshake:
 
     def _release(self) -> None:
         if self._phase is not _Phase.CLOSED:
+            # Mark closed first so Session.close cannot abort the transport
+            # recursively or preempt the owner's fatal error and close code.
             self._phase = _Phase.CLOSED
+            self._presented = None
             self._disarm()
+            if self._session is not None:
+                self._session.close()
             self._access.release(self.admission)
             if self._socket:
                 self._socket.ready.set()
@@ -321,7 +337,8 @@ async def native(
         return
     failure: Exception | CancelledError | None = None
     async with TaskGroup() as group:
-        peer = Handshake(access, result, clock, group, server, new_sid, utc_ms, finish, lookup)
+        peer = Handshake(access, *result, clock, group, server, new_sid, utc_ms, finish, lookup)
+        del result
         try:
             yield peer
         except (Exception, CancelledError) as error:

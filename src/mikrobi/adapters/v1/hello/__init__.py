@@ -7,7 +7,9 @@ owner must check all older sockets on admission or directory changes.
 
 Post: return a Denial with HTTP status and optional retry_after_s or reserve a
 slot and quota. Call upgraded() as the final check in the synchronous 101
-commit step, after all fallible preparation. Only True authorizes 101 with
+commit step, after all fallible preparation. Revalidate the exact presented
+generation at this step, including expiry during rotation. A later expiry
+does not end an upgraded session. Only True authorizes 101 with
 SUBPROTOCOL, charges quota and starts the five-second hello window. On loss
 of admission refuse with 401. Never repeat the commit. The context releases
 the slot and any unspent reservation on exit, including EOF or cancellation.
@@ -24,7 +26,9 @@ That one SV-006 session can process input at commit. Its bounded writer
 keeps frames queued until successful ack drain, then starts the ordinary
 write window at dispatch. Cancellation retains its own cutoff from local
 detection throughout the handoff. Failed drain permits no session output.
-Check on identity changes even while idle. Closed is terminal. The synchronous
+Check on identity changes even while idle, before the replacement reads hello.
+Closing synchronously fences the turn, purges output and dispatches provider
+cancellation exactly once before transport teardown. Closed is terminal. The synchronous
 finish callback sends a best-effort error only if the writer is available,
 aborts with the given code and wakes I/O. On transport loss leave the context.
 

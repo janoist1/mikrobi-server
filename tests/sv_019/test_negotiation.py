@@ -107,6 +107,8 @@ def test_hello_vectors(case: dict[str, Any]) -> None:
         {"caps": "cancel"},
         {"caps": [[]]},
         {"max_payload": 512.0},
+        {"max_payload": -1},
+        {"max_payload": 2**32},
         {"type": []},
         {"board": None},
     ],
@@ -203,7 +205,8 @@ def test_shared_limits(up: list[int], down: list[int], cap: int, offer: int, min
     [
         {"v": 0},
         {"max_payload": 1276},
-        {"max_payload": -1},
+        {"max_payload": 0},
+        {"max_payload": 2**32 - 1},
         {"down": [40]},
         {"caps": ["cancel", "playout", "overlap"]},
     ],

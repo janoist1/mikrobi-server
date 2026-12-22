@@ -7,6 +7,8 @@ from collections.abc import Callable
 import pytest
 
 from mikrobi.adapters.v1.hello.admission import Handshake
+from mikrobi.identity.admission import Denial
+from mikrobi.identity.credentials import Credential, Digest
 from mikrobi.sessions.core.ports import Fence, Frame
 from mikrobi.sessions.core.session import Session
 from tests.harness.clock import settle
@@ -14,6 +16,42 @@ from tests.sv_006.test_session import Peer, waiting
 from tests.sv_019.test_admission import SIM, Rig
 
 pytestmark = pytest.mark.asyncio
+
+
+async def test_expiry_at_101_returns_quota() -> None:
+    rig = Rig(slots=1, units=1)
+    rig.utc = 199
+    async with rig.connect() as pending:
+        assert isinstance(pending, Handshake)
+        rig.utc = 200
+        assert not pending.upgraded()
+        assert not pending.upgraded() and pending.receive(SIM) is None
+        assert rig.names == rig.clock.pending == len(rig.ends) == 0
+        assert rig.access.inspect_usage().device_slots.free == 1
+        assert rig.directory.inspect_device_usage("sim").free == 1
+        assert rig.directory.inspect_household_usage("sim").free == 1
+        rig.utc = 199
+        async with rig.connect() as retry:
+            assert isinstance(retry, Denial) and retry.status == 401
+
+
+@pytest.mark.parametrize("now", [149, 150])
+async def test_101_checks_presented_generation(now: int) -> None:
+    rig = Rig(slots=1, units=1)
+    async with rig.connect() as pending:
+        assert isinstance(pending, Handshake)
+        rig.directory.rotate("sim", Credential(Digest.of("fixture-next"), 2, 100, 300), 150)
+        rig.utc = now
+        if now == 149:
+            assert pending.upgraded()
+            rig.utc = 150
+            assert pending.receive(SIM)
+        else:
+            async with rig.connect() as fresh:
+                assert isinstance(fresh, Denial) and fresh.status == 401
+            assert not pending.upgraded()
+            async with rig.connected(claim="next") as replacement:
+                assert replacement.receive(SIM)
 
 
 async def test_eof_before_101_returns_last_unit() -> None:
@@ -104,6 +142,57 @@ async def queue_greeting(session: Session, sid: str) -> Fence:
     await settle()
     assert session.output_depth == 1
     return token
+
+
+async def test_replacement_fences_before_transport_close() -> None:
+    rig = Rig(slots=1)
+    rig.transport = socket = Peer()
+    dispatch: list[tuple[int, int, bool]] = []
+    async with rig.connected() as old:
+        assert old.receive(SIM) and await old.send_ack(socket)
+        socket.ready.clear()
+        session = old.session
+        async with session.open():
+            turn = await queue_greeting(session, "s1")
+
+            def cancel(deadline: int) -> None:
+                dispatch.append((deadline, session.output_depth, bool(socket.closed)))
+
+            assert session.on_cancel(turn, "asr", cancel)
+            await rig.clock.advance(5000)
+            async with rig.connected() as replacement:
+                assert not old.check()
+                assert dispatch == [(1_005_000, 0, False)]
+                assert session.local_deadline_us == 105_000
+                assert socket.closed == [1008]
+                rig.rejected("policy", 1008, "s1")
+                assert replacement.receive(SIM) and await replacement.send_ack(Peer())
+                assert not session.send(turn, "late") and not old.check()
+                await rig.clock.advance(120_000)
+                assert len(socket.sent) == len(dispatch) == len(socket.closed) == 1
+
+
+async def test_ack_timeout_fences_during_handoff() -> None:
+    rig = Rig()
+    rig.transport = socket = Peer()
+    socket.drained.clear()
+    dispatch: list[tuple[int, bool]] = []
+    async with rig.connected() as peer:
+        assert peer.receive(SIM)
+        sending = asyncio.create_task(peer.send_ack(socket))
+        await settle()
+        session = peer.session
+        async with session.open():
+            turn = await queue_greeting(session, "s1")
+
+            def cancel(deadline: int) -> None:
+                dispatch.append((deadline, bool(socket.closed)))
+
+            assert session.on_cancel(turn, "asr", cancel)
+            await rig.clock.advance(250_000)
+            assert dispatch == [(1_250_000, False)] and session.output_depth == 0
+            assert socket.closed == [1013] and len(socket.sent) == 1
+            assert not await sending
 
 
 @pytest.mark.parametrize("expire", [False, True])
