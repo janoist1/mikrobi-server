@@ -254,14 +254,13 @@ async def test_report_at_deadline_before_timer_runs() -> None:
         assert x.peer.sent[-1] == "timeout"
 
 
-@pytest.mark.parametrize("partial", [True, False])
-async def test_provider_stuck_with_pending_media(partial: bool) -> None:
+async def test_provider_stuck_with_pending_media() -> None:
     x = Exchange()
     exited = asyncio.Event()
 
     async def stuck() -> AsyncIterator[bytes]:
         try:
-            yield bytes(17 if partial else 960)
+            yield bytes(960 + 17)
             await asyncio.Event().wait()
         finally:
             exited.set()
@@ -273,6 +272,36 @@ async def test_provider_stuck_with_pending_media(partial: bool) -> None:
         await x.clock.advance(1)
         assert x.peer.sent[-1] == "timeout" and exited.is_set()
         assert x.end is None
+
+
+@pytest.mark.parametrize("ms", [20, 60])
+@pytest.mark.parametrize("rest", [0, 1, 2, 958])
+async def test_provider_pause_does_not_depend_on_alignment(ms: int, rest: int) -> None:
+    """The window is for media that the device has and does not play."""
+    x = Exchange(ms)
+    size = 48 * ms
+    resume = asyncio.Event()
+
+    async def paused() -> AsyncIterator[bytes]:
+        yield bytes(size + rest)
+        await resume.wait()
+        yield bytes(size - rest)
+        await asyncio.Event().wait()
+
+    async with x.session.open():
+        await x.start(paused())
+        await x.clock.advance(200_000)
+        assert x.report(1, 24 * ms)
+        await x.clock.advance(1_600_000)
+        assert x.session.live(x.token)
+        resume.set()
+        await settle()
+        assert len(x.packets) == 2
+        # From here the device has media again and gets its full second.
+        await x.clock.advance(999_999)
+        assert x.session.live(x.token)
+        await x.clock.advance(1)
+        assert x.peer.sent[-1] == "timeout"
 
 
 async def test_no_pending_during_provider_pause() -> None:
@@ -455,13 +484,13 @@ async def test_drain_just_inside_window() -> None:
         await x.drain()
 
 
-async def test_clock_starts_on_first_pending_byte() -> None:
+async def test_clock_starts_on_first_pending_frame() -> None:
     x = Exchange()
     begin = asyncio.Event()
 
     async def stream() -> AsyncIterator[bytes]:
         await begin.wait()
-        yield b"\x00"
+        yield bytes(960)
         await asyncio.Event().wait()
 
     async with x.session.open():
@@ -472,7 +501,7 @@ async def test_clock_starts_on_first_pending_byte() -> None:
         await x.clock.advance(999_999)
         assert x.session.live(x.token)
         await x.clock.advance(1)
-        assert x.peer.sent == ["timeout"]
+        assert len(x.packets) == 1 and x.peer.sent[1:] == ["timeout"]
 
 
 async def test_second_producer_is_refused_while_live() -> None:

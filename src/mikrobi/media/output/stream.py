@@ -60,6 +60,7 @@ class OutputStream:
         self._deadline: int | None = None
         self._unsent = self._ended = self._started = self._closed = False
         self._pending = Event()
+        self._reported = Event()
         self._drained = Event()
 
     async def play(self, chunks: AsyncIterator[bytes]) -> int:
@@ -93,7 +94,6 @@ class OutputStream:
                     raise ValueError("expected bounded PCM bytes")
                 offset = 0
                 while offset < len(chunk):
-                    self._arm()
                     count = min(size - len(tail), len(chunk) - offset)
                     tail.extend(chunk[offset : offset + count])
                     offset += count
@@ -114,6 +114,7 @@ class OutputStream:
             encoder.close()
 
     async def _emit(self, encoder: Encoder, pcm: bytes) -> None:
+        self._arm()
         await self._pace()
         valid = len(pcm) // 2
         if self._samples + valid >= 2**32:
@@ -153,16 +154,25 @@ class OutputStream:
             await self._settle()
             self._require_live()
             # Charge every queued frame, so that a full FIFO stops us before encode.
-            delay = self._device.wait(self._session.output_depth, self._clock.now)
-            if not delay:
+            queued = self._session.output_depth
+            delay = self._device.wait(queued, self._clock.now)
+            if delay == 0:
                 return
-            await self._wait(min(delay, RECHECK_US))
+            if queued:
+                await self._wait(RECHECK_US)
+            elif delay is not None:
+                await self._wait(delay)
+            else:
+                # No timer, so that its lag cannot starve the device. _watch owns the deadline.
+                self._reported.clear()
+                await self._reported.wait()
 
     async def _wait(self, us: int) -> None:
         assert self._deadline is not None
         await self._clock.delay(min(us, max(0, self._deadline - self._clock.now)))
 
     def _arm(self) -> None:
+        """Only for what we can send. A partial frame waits for the provider, not the device."""
         self._unsent = True
         if self._deadline is None:
             self._deadline = self._clock.now + STALL_US
@@ -182,7 +192,7 @@ class OutputStream:
             raise RuntimeError("playback stopped")
 
     async def _watch(self, token: Fence) -> None:
-        """The producer may be suspended in its next read, even with a partial frame."""
+        """The producer may be suspended in its next read while the device stalls."""
         while self._live() and not self._drained.is_set():
             self._observe()
             if self._deadline is None:
@@ -217,9 +227,10 @@ class OutputStream:
         now = self._clock.now
         if not self._unsent and played == self._samples:
             self._deadline = None
-        elif accepted > self._accepted or played > self._played:
+        elif played > self._played:
             self._deadline = now + STALL_US
         self._accepted, self._played = accepted, played
         self._observe()
-        self._device.report(played * 1000 // 24, now)
+        self._device.report(accepted, played * 1000 // 24, now)
+        self._reported.set()
         return True

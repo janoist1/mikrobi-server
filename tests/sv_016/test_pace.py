@@ -1,12 +1,22 @@
 """A device model that plays exactly what the transport committed to it."""
 
 import asyncio
+from bisect import bisect_right
 from collections.abc import AsyncIterator, Callable
-from itertools import cycle
+from itertools import count
+from math import inf
 
 import pytest
 
-from mikrobi.media.output.pace import DEVICE_US, LAG_US, LATE_US, REPORT_US, Pace
+from mikrobi.media.output.pace import (
+    CREDIT_US,
+    DEVICE_US,
+    LAG_US,
+    LATE_US,
+    REPORT_US,
+    ROUND_US,
+    Pace,
+)
 from mikrobi.sessions.core.ports import Frame
 from tests.harness.clock import Clock
 from tests.sv_006.test_session import Peer
@@ -27,15 +37,21 @@ class Late(Clock):
 
 
 class Device(Peer):
-    """Packets arrive transit after their commit. Playback starts prime later and
-    runs dry for real. speed scales the device clock.
+    """Packets arrive transit after their commit. Playback starts prime later, also
+    after it ran dry, and stops at freeze. speed scales the device clock.
     """
 
     def __init__(
-        self, clock: Clock, ms: int, transit: int = 0, prime: int = 0, speed: float = 1
+        self,
+        clock: Clock,
+        ms: int,
+        transit: int = 0,
+        prime: int = 0,
+        speed: float = 1,
+        freeze: float = inf,
     ) -> None:
         super().__init__()
-        self.clock, self.ms, self.speed = clock, ms, speed
+        self.clock, self.ms, self.speed, self.freeze = clock, ms, speed, freeze
         self.transit, self.prime = transit, prime
         self.commits: list[int] = []
 
@@ -51,9 +67,9 @@ class Device(Peer):
 
     def starts(self) -> list[float]:
         starts: list[float] = []
-        end: float = self.commits[0] + self.transit + self.prime
+        end = -1.0
         for at in self.commits:
-            starts.append(max(end, at + self.transit))
+            starts.append(end if at + self.transit <= end else at + self.transit + self.prime)
             end = starts[-1] + self.ms * 1000 / self.speed
         return starts
 
@@ -62,96 +78,226 @@ class Device(Peer):
         starts, step = self.starts(), self.ms * 1000 / self.speed
         return [i for i in range(1, len(starts)) if starts[i] - starts[i - 1] > step + 0.01]
 
-    def progress(self, at: int, whole: bool = False) -> tuple[int, int]:
-        """Accepted packets and played samples, optionally in whole frames."""
-        accepted = sum(c + self.transit <= at for c in self.commits)
-        played = 0
-        for start in self.starts()[:accepted]:
-            part = min(max((at - start) * self.speed, 0), self.ms * 1000)
-            played += int(part * 24 / 1000) if part == self.ms * 1000 or not whole else 0
-        return accepted, played
+    def _played(self, starts: list[float], at: float) -> float:
+        at = min(at, self.freeze)
+        i = bisect_right(starts, at) - 1
+        if i < 0:
+            return 0
+        return (i + min((at - starts[i]) * self.speed / (self.ms * 1000), 1)) * self.ms * 1000
 
-    def depth(self) -> int:
-        """Media time in the device."""
-        accepted, played = self.progress(self.clock.now)
-        return accepted * self.ms * 1000 - played * 1000 // 24
+    def progress(self, at: int, block: int = 1) -> tuple[int, int]:
+        """Accepted packets and played samples, counted in finished blocks of ms."""
+        accepted = sum(c + self.transit <= at for c in self.commits)
+        played = min(int(self._played(self.starts(), at) + 0.01), accepted * self.ms * 1000)
+        return accepted, played // (block * 1000) * block * 24
+
+    def peak(self) -> int:
+        """Most media in the device at any packet arrival, that packet included."""
+        starts, step = self.starts(), self.ms * 1000
+        return max(
+            round((i + 1) * step - self._played(starts, at + self.transit))
+            for i, at in enumerate(self.commits)
+        )
 
     def burst(self) -> int:
         return max(self.commits.count(at) for at in self.commits)
 
 
 def exchange(
-    ms: int, clock: Clock | None = None, *, transit: int = 0, prime: int = 0, speed: float = 1
+    ms: int,
+    clock: Clock | None = None,
+    *,
+    transit: int = 0,
+    prime: int = 0,
+    speed: float = 1,
+    freeze: float = inf,
 ) -> tuple[Exchange, Device]:
     clock = clock or Clock()
-    device = Device(clock, ms, transit, prime, speed)
+    device = Device(clock, ms, transit, prime, speed, freeze)
     return Exchange(ms, clock=clock, peer=device), device
+
+
+async def listen(
+    x: Exchange, device: Device, age: int = 0, block: int = 10, late: int = LATE_US
+) -> None:
+    """Report every 200 ms of device time until the end, some 1 ms or one wake late."""
+    for i in count(1):
+        jitter = (0, 0, 1_000, late)[i % 4] if i > 1 else 0
+        made = i * REPORT_US + device.transit
+        await x.clock.advance(made + age + jitter - x.clock.now)
+        if x.end is not None:
+            return
+        assert x.report(*device.progress(made, block))
 
 
 @pytest.mark.parametrize("ms", [20, 40, 60])
 @pytest.mark.parametrize("late", [0, 30_000, LATE_US])
 @pytest.mark.parametrize(
-    "transit, prime, age, whole",
+    "transit, prime, age, block",
     [
-        (0, 0, 0, False),
-        (0, 0, 40_000, True),
-        (0, 100_000, 5_000, True),
-        (100_000, 0, 20_000, True),
+        (0, 0, 0, 1),
+        (0, 0, 30_000, 10),
+        (0, 60_000, 0, 20),
+        (0, 100_000, 0, 1),
+        (0, 100_000, 5_000, 10),
+        (20_000, 60_000, 10_000, 10),
     ],
 )
-async def test_continuous_stream_never_starves(
-    ms: int, late: int, transit: int, prime: int, age: int, whole: bool
+async def test_healthy_device_never_starves_or_overflows(
+    ms: int, late: int, transit: int, prime: int, age: int, block: int
 ) -> None:
     x, device = exchange(ms, Late(late), transit=transit, prime=prime)
-    count = 6000 // ms
-    # The reviewed counterexample had reports at 200, 400 and 601 ms.
-    periods = cycle([REPORT_US, REPORT_US, REPORT_US + 1_000, REPORT_US + LATE_US])
     async with x.session.open():
-        await x.start(x.frames(count))
-        while x.end is None:
-            await x.clock.advance(next(periods))
-            assert device.depth() <= DEVICE_US
-            assert x.report(*device.progress(x.clock.now - age, whole))
-        assert len(device.commits) == count
-        assert not device.gaps() and device.burst() == 2
+        await x.start(x.frames(6000 // ms))
+        await listen(x, device, age, block)
+        assert len(device.commits) == 6000 // ms
+        assert not device.gaps() and device.peak() <= DEVICE_US
+        # A report that corrects the estimate at the time of a send can add one.
+        assert device.commits[:3].count(0) == 2 and device.burst() <= 3
 
 
-async def test_stalled_peer_beside_a_healthy_one() -> None:
-    clock = Clock()
-    x, healthy = exchange(60, clock)
-    y, stalled = exchange(60, clock)
-    async with x.session.open(), y.session.open():
+@pytest.mark.parametrize("late", [LATE_US, 100_000])
+async def test_late_first_report_does_not_overfill(late: int) -> None:
+    """It inflates the measured lag, so later reports seem to show a fast device."""
+    x, device = exchange(60, prime=100_000)
+    async with x.session.open():
         await x.start(x.frames(100))
-        await y.start(y.frames(100))
-        await clock.advance(REPORT_US)
-        frozen = stalled.progress(clock.now)
-        for _ in range(5):
-            assert x.report(*healthy.progress(clock.now))
-            if y.session.live(y.token):
-                # Repeats show that the device lives, not that it plays.
-                assert y.report(*frozen)
+        await x.clock.advance(REPORT_US + late)
+        assert x.report(*device.progress(REPORT_US, 10))
+        while x.end is None:
+            await x.clock.advance(REPORT_US - x.clock.now % REPORT_US)
+            if x.end is None:
+                assert x.report(*device.progress(x.clock.now, 10))
+        assert device.peak() <= DEVICE_US
+
+
+@pytest.mark.parametrize("ms", [20, 40, 60])
+@pytest.mark.parametrize("wake", [0, 100_000, 180_000, 240_000, 300_000])
+@pytest.mark.parametrize(
+    "transit, prime, age",
+    [
+        (0, 0, 0),
+        (0, 0, 100_000),
+        (100_000, 0, 0),
+        (50_000, 0, 50_000),
+        (20_000, 60_000, 20_000),
+        (0, 100_000, 0),
+    ],
+)
+async def test_reply_starts_without_a_gap(
+    ms: int, wake: int, transit: int, prime: int, age: int
+) -> None:
+    """Before the first report only elapsed time beyond the allowed lag is credited."""
+
+    class Once(Clock):
+        late = 20_000
+
+        async def delay(self, us: int) -> None:
+            if self.now + us >= wake and self.late:
+                us, self.late = us + self.late, 0
+            await super().delay(us)
+
+    x, device = exchange(ms, Once(), transit=transit, prime=prime)
+    async with x.session.open():
+        await x.start(x.frames(3000 // ms))
+        await listen(x, device, age, late=0)
+        assert not device.gaps() and device.peak() <= DEVICE_US
+
+
+@pytest.mark.parametrize("ms", [20, 40, 60])
+@pytest.mark.parametrize("lead", [30_000, 190_000, 390_000])
+@pytest.mark.parametrize("transit, prime", [(0, 100_000), (100_000, 0), (40_000, 60_000)])
+async def test_reports_before_playback_prove_nothing(
+    ms: int, lead: int, transit: int, prime: int
+) -> None:
+    """Reports run from media_begin. After each dry spell the device primes again."""
+    x, device = exchange(ms, transit=transit, prime=prime)
+    go, resume = asyncio.Event(), asyncio.Event()
+
+    async def source() -> AsyncIterator[bytes]:
+        for ready in (go, resume):
+            await ready.wait()
+            async for frame in x.frames(1200 // ms):
+                yield frame
+
+    async with x.session.open():
+        await x.start(source())
+        for at in sorted([*range(REPORT_US, 6_000_000, REPORT_US), lead, lead + 2_000_000]):
+            await x.clock.advance(at - x.clock.now)
+            if x.end is not None:
+                break
+            if at % REPORT_US:
+                (resume if go.is_set() else go).set()
+                await x.clock.advance(0)
+            else:
+                assert x.report(*(device.progress(at, 10) if device.commits else (0, 0)))
+        assert device.gaps() == [1200 // ms] and device.peak() <= DEVICE_US
+
+
+@pytest.mark.parametrize("ms", [20, 40, 60])
+@pytest.mark.parametrize("freeze", [610_000, 700_000, 930_000, 999_000])
+async def test_stalled_peer_beside_a_healthy_one(ms: int, freeze: int) -> None:
+    clock = Clock()
+    x, healthy = exchange(ms, clock)
+    y, stalled = exchange(ms, clock, prime=60_000, freeze=freeze)
+    async with x.session.open(), y.session.open():
+        await x.start(x.frames(200))
+        await y.start(y.frames(200))
+        sent = progressed = 0
+        while y.session.live(y.token):
             await clock.advance(REPORT_US)
+            assert x.report(*healthy.progress(clock.now, 10))
+            if clock.now > freeze + 2 * REPORT_US:
+                # The previous report had shown the stall. Nothing followed it.
+                assert len(stalled.commits) == sent
+            sent = len(stalled.commits)
+            if clock.now < freeze + REPORT_US:
+                progressed = clock.now
+            if y.session.live(y.token):
+                assert y.report(*stalled.progress(clock.now, 10))
+        # One period of media can follow the last report before the stall shows.
+        assert stalled.peak() <= 420_000
         assert stalled.sent[-1] == "timeout"
-        assert y.session.trace.counters["timeouts"] == 1
-        # The stall is visible only in the next report. Nothing follows after it.
-        assert len(stalled.commits) * 60_000 <= frozen[1] * 1000 // 24 + DEVICE_US + REPORT_US
-        assert x.session.live(x.token) and not healthy.gaps()
+        assert clock.now == progressed + 1_000_000
+        assert not healthy.gaps() and healthy.peak() <= DEVICE_US
 
 
-@pytest.mark.parametrize("ms, most", [(20, 23), (40, 11), (60, 7)])
-async def test_startup_pressure_and_silent_peer(ms: int, most: int) -> None:
-    x, device = exchange(ms)
+@pytest.mark.parametrize("ms, silent, most", [(20, 20, 21), (40, 10, 10), (60, 6, 7)])
+@pytest.mark.parametrize("reports", [False, True])
+async def test_device_that_never_starts(ms: int, silent: int, most: int, reports: bool) -> None:
+    x, device = exchange(ms, freeze=0)
     third = 2 * ms * 1000 - max(ms * 1000, LATE_US)
     async with x.session.open():
         await x.start(x.frames(1000))
         assert device.commits == [0, 0]
-        await x.clock.advance(999_999)
+        for _ in range(4):
+            await x.clock.advance(REPORT_US)
+            if reports:
+                assert x.report(*device.progress(x.clock.now, 10))
+        await x.clock.advance(199_999)
         assert device.commits[2:4] == [third, third + ms * 1000]
-        assert len(device.commits) == most and x.pulled == most + 1
+        # Accepted packets do not extend the second.
         assert x.session.live(x.token)
         await x.clock.advance(1)
         assert device.sent[-1] == "timeout"
         assert not x.session.live(x.token) and not x.session.output_depth
+        assert len(device.commits) <= most if reports else len(device.commits) == silent
+        assert device.peak() <= DEVICE_US - ROUND_US + (
+            REPORT_US if reports else CREDIT_US - LAG_US
+        )
+
+
+@pytest.mark.parametrize("ms", [20, 40, 60])
+async def test_last_report_vouches_for_one_period_only(ms: int) -> None:
+    x, device = exchange(ms, freeze=601_000)
+    async with x.session.open():
+        await x.start(x.frames(1000))
+        for _ in range(3):
+            await x.clock.advance(REPORT_US)
+            assert x.report(*device.progress(x.clock.now, 10))
+        await x.clock.advance(999_999)
+        assert x.session.live(x.token)
+        assert REPORT_US < device.peak() <= DEVICE_US - ROUND_US + CREDIT_US
 
 
 @pytest.mark.parametrize("ms, spare", [(20, 5_000), (60, 60_000)])
@@ -217,7 +363,7 @@ async def test_late_wake_keeps_the_media_clock() -> None:
         assert device.burst() == 2
         # Behind by a whole gap, it restarts from dry and does not replay missed ticks.
         assert len(device.gaps()) == 1
-        assert device.depth() <= 60_000
+        assert device.peak() <= 80_000
 
 
 async def test_paused_device_holds_sending_back() -> None:
@@ -229,9 +375,9 @@ async def test_paused_device_holds_sending_back() -> None:
         await x.clock.advance(REPORT_US)
         sent = len(device.commits)
         assert sent == 23
-        assert x.report(sent, 4800, 240)  # 200 ms without playback.
-        # 180 ms are certain after one frame of rounding and the jitter allowance.
-        await x.clock.advance(180_000 - LATE_US - 1)
+        assert x.report(16, 7200, 20)  # Played 100 ms of 200, 160 ms wait or are in transit.
+        # Without the pause the next packet was due after 5 ms.
+        await x.clock.advance(45_000 - 1)
         assert len(device.commits) == sent
         await x.clock.advance(1)
         assert len(device.commits) == sent + 1
@@ -239,13 +385,20 @@ async def test_paused_device_holds_sending_back() -> None:
 
 @pytest.mark.parametrize("ms", [20, 60])
 async def test_fast_device_clock_is_followed(ms: int) -> None:
-    x, device = exchange(ms, transit=30_000, speed=1.002)
+    x, device = exchange(ms, transit=10_000, speed=1.002)
     async with x.session.open():
         await x.start(x.frames(60_000 // ms))
-        while x.end is None:
-            await x.clock.advance(REPORT_US)
-            assert x.report(*device.progress(x.clock.now - 30_000, whole=True))
+        await listen(x, device, 10_000)
         assert not device.gaps() and device.burst() == 2
+
+
+@pytest.mark.parametrize("ms", [20, 60])
+async def test_slow_device_clock_stays_inside_the_limit(ms: int) -> None:
+    x, device = exchange(ms, prime=60_000, speed=0.995)
+    async with x.session.open():
+        await x.start(x.frames(60_000 // ms))
+        await listen(x, device)
+        assert not device.gaps() and device.peak() <= DEVICE_US
 
 
 @pytest.mark.parametrize("ready", [0, 12_000])
@@ -282,8 +435,8 @@ async def test_report_reveals_an_unseen_commit() -> None:
         await x.clock.advance(0)
         assert device.commits == [1_000, 1_000]
         assert x.report(2, 0, 40)  # Before the next poll of the writer.
-        await x.clock.advance(4_000)
-        assert device.commits[2:] == [5_000]
+        await x.clock.advance(5_000)
+        assert device.commits[2:] == [6_000]
 
 
 async def test_all_delays_together_during_startup() -> None:
@@ -308,32 +461,102 @@ async def test_all_delays_together_during_startup() -> None:
         assert len(device.commits) > 10 and not device.gaps()
 
 
+async def test_control_near_the_startup_limit_does_not_wait_for_a_report() -> None:
+    x, device = exchange(20)
+    async with x.session.open():
+        await x.start(x.frames(50))
+        await x.clock.advance(184_000)
+        assert len(device.commits) == 11
+        device.ready.clear()
+        assert x.session.send(x.token, "cue")
+        await x.clock.advance(5_000)
+        device.ready.set()
+        await x.clock.advance(5_000)
+        assert device.sent[-2] == "cue" and len(device.commits) == 12
+
+
 async def test_estimate_bounds() -> None:
     # A correction admits one pair, however far the device ran ahead.
     pace = Pace(20_000)
     pace.commit(5, 0)
-    pace.report(0, 0)
-    pace.commit(10, 0)
-    pace.report(200_000, 50_000)
-    assert pace.wait(0, 50_000) == pace.wait(1, 50_000) == 0 < pace.wait(2, 50_000)
-
-    # A device that started very late is not mistaken for a slow network.
-    pace = Pace(20_000)
-    pace.commit(12, 0)
-    pace.report(0, 230_000)
-    full = 230_000 + 240_000 - LAG_US - 20_000 - 60_000
-    assert pace.wait(0, 230_000) == full - LATE_US - 230_000
+    pace.report(5, 10_000, 10_000)
+    pace.commit(10, 10_000)
+    pace.report(10, 200_000, 50_000)
+    assert pace.wait(0, 50_000) == pace.wait(1, 50_000) == 0 < (pace.wait(2, 50_000) or 0)
 
     # An idle report cannot measure transit. The next one can.
     pace = Pace(60_000)
     pace.commit(2, 0)
-    pace.report(120_000, 1_000_000)
+    pace.report(2, 120_000, 1_000_000)
     pace.commit(4, 1_000_000)
-    pace.report(130_000, 1_010_000)
-    assert pace.wait(1, 1_010_000) == 50_000
+    pace.report(4, 130_000, 1_010_000)
+    pace.commit(5, 1_060_000)
+    pace.report(5, 180_000, 1_060_000)
+    assert pace.wait(0, 1_060_000) == 60_000
 
-    # Queued packets count against the window of a silent peer.
+    # Long after the last report nothing vouches for playback. Each packet counts in full.
+    pace = Pace(20_000)
+    pace.commit(2, 0)
+    pace.report(2, 40_000, 200_000)
+    pace.commit(7, 5_000_000)
+    assert pace.wait(0, 6_000_000) == 0
+    pace.commit(8, 5_000_000)
+    assert pace.wait(0, 6_000_000) is None
+
+    # Before the first report, queued packets count and credit ends after one period.
     pace = Pace(60_000)
-    pace.commit(6, 0)
+    pace.commit(5, 0)
     assert pace.wait(0, 400_000) == 0
-    assert pace.wait(1, 400_000) == REPORT_US
+    assert pace.wait(1, 400_000) is None
+
+
+async def test_report_while_priming_keeps_the_lag_allowance() -> None:
+    pace = Pace(60_000)
+    pace.commit(7, 0)
+    pace.report(2, 0, 10_000)
+    assert pace.wait(0, 400_000) is None
+
+
+async def test_first_report_wakes_the_sender_without_a_timer() -> None:
+    """At 60 ms the startup credit ends 10 ms after this report arrives."""
+    x, device = exchange(60, Late(30_000), transit=100_000)
+    async with x.session.open():
+        await x.start(x.frames(20))
+        await x.clock.advance(350_000)
+        assert len(device.commits) == 6
+        assert x.report(*device.progress(300_000, 10))
+        await x.clock.advance(5_000)
+        assert len(device.commits) == 7 and not device.gaps()
+
+
+async def test_full_or_stopped_device_stops_us_until_a_report() -> None:
+    pace = Pace(20_000)
+    pace.commit(12, 0)
+    pace.report(12, 0, 200_000)
+    assert pace.wait(0, 480_000) is None  # Full.
+    pace.report(12, 100_000, 400_000)
+    assert pace.wait(0, 480_000) == 0
+    pace.report(12, 100_000, 410_000)
+    assert pace.wait(0, 480_000) == 0  # A repeat proves nothing.
+    pace.report(12, 100_000, 610_000)
+    assert pace.wait(0, 800_000) is None  # Stopped with 140 ms.
+    pace.report(12, 240_000, 810_000)
+    assert pace.wait(0, 810_000) == 0
+    pace.report(12, 240_000, 1_010_000)
+    assert pace.wait(0, 1_010_000) == 0  # Dry, not stopped.
+
+
+async def test_accepting_without_playing_is_no_progress() -> None:
+    x = Exchange()
+    async with x.session.open():
+        await x.start(x.frames(100))
+        await x.clock.advance(200_000)
+        assert x.report(5, 0)  # Priming.
+        await x.clock.advance(200_000)
+        assert x.report(6, 480)
+        await x.clock.advance(200_000)
+        assert x.report(9, 480)
+        await x.clock.advance(799_999)
+        assert x.session.live(x.token)
+        await x.clock.advance(1)
+        assert x.peer.sent[-1] == "timeout"

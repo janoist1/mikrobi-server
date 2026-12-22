@@ -1,4 +1,4 @@
-"""SV-016 output interface 2. Import OutputStream and Packet from .stream.
+"""SV-016 output interface 3. Import OutputStream and Packet from .stream.
 
 Preconditions
     In live Session turn work, after media_begin commits, give one OutputStream
@@ -10,17 +10,23 @@ Preconditions
     Await play once on a cancellable, owner-managed async iterator of mono
     S16LE bytes. A chunk has at most stream.MAX_CHUNK bytes (0.5 s), a longer one
     fails the turn. The producer owns its current chunk and its resource cleanup.
+    It also owns the deadline for the next PCM: an idle source, only empty chunks
+    or a partial frame arm no timeout here.
 
 Invariants
     One encoder history across all chunks. Only a final short frame gets zero
     fill. Packet.sample and play's result exclude padding. Never pull the next
     chunk while a complete frame waits. No parallel media queue behind the
     session writer. Pacing counts transport commits, see .pace. From dry, at
-    start or after a provider pause, two packets may go at once. Then one goes
-    per frame time, ahead of the device by one late wake. Stalled playback
-    consumes a finite window. Local writes and repeat reports cannot extend the
-    1 s wait. Protocol v1 has no pre-skip: the device plays the 6.5 ms codec delay
-    late and trims as much from the end of the PCM.
+    start or after a provider pause, two packets may go at once. A device that
+    plays and reports holds at most 240 ms at any arrival. After a start it is
+    assumed to play 100 ms later, the longest round trip plus priming. A report
+    that shows a full or stopped device stops sending until a later one shows
+    room. Without a new report, playback is assumed for one report period plus
+    jitter, never longer. Complete frames that the device does not play are
+    cancelled after 1 s. Only played samples renew it. Protocol v1 has no
+    pre-skip: the device plays the 6.5 ms codec delay late and trims as much from
+    the end of the PCM.
     Only the original stream token may report progress. Session owns all
     children, writer purge, transport interruption and the local abort limit.
 
