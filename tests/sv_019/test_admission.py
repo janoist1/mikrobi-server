@@ -17,7 +17,6 @@ from mikrobi.identity.directory import Clocks, Device, Directory, Household
 from mikrobi.identity.principals import Board
 from mikrobi.identity.quotas import Quota
 from mikrobi.sessions.core.ports import Fence, Frame
-from mikrobi.sessions.core.session import Session
 from tests.harness.clock import Clock, settle
 from tests.sv_006.test_session import Peer
 from tools.schema.validator import Schema
@@ -371,7 +370,9 @@ async def test_revocation_before_http_commit(monkeypatch: pytest.MonkeyPatch) ->
 
     monkeypatch.setattr(rig.access, "commit", revoke)
     async with rig.connect() as result:
-        assert isinstance(result, Denial) and result.status == 401
+        assert isinstance(result, Handshake)
+        assert not result.upgraded() and not result.check()
+        assert not rig.ends
     assert rig.access.inspect_usage().device_slots.reserved == rig.clock.pending == 0
     assert rig.directory.inspect_device_usage("sim").free == 10
 
@@ -475,18 +476,12 @@ async def test_session_writer_waits_for_drain(expire: bool) -> None:
     async with rig.connected() as peer:
         assert peer.receive(SIM)
         with pytest.raises(RuntimeError):
-            _ = peer.session_socket
+            _ = peer.session
         sending = asyncio.create_task(peer.send_ack(socket))
         await settle()
         assert peer.opened and socket.busy
-        session = Session(
-            peer.session_socket,
-            rig.clock,
-            peer.admission,
-            rig.access.is_current,
-            peer.opened.down,
-            peer.opened.max_payload,
-        )
+        session = peer.session
+        assert session is peer.session
         async with session.open():
             common = dict(v=1, sid=peer.opened.sid, turn=1)
             greeting = json.dumps(dict(common, type="wake_event", source="button", greeting=True))

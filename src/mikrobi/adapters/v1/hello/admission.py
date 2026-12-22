@@ -18,7 +18,8 @@ from mikrobi.identity.admission import (
     Reason,
 )
 from mikrobi.sessions.core.ports import Clock, Effect, Frame, Socket, wait_until
-from mikrobi.sessions.core.writer import WRITE_US
+from mikrobi.sessions.core.session import Session
+from mikrobi.sessions.core.writer import WRITE_US, Writer
 
 HELLO_US = 5_000_000
 type Finish = Callable[[str, int], None]
@@ -87,11 +88,15 @@ class Handshake:
         self._deadline = 0
         self._timer: Task[None] | None = None
         self._ack = ""
-        self._session: _SessionSocket | None = None
+        self._socket: _SessionSocket | None = None
+        self._session: Session | None = None
 
     def upgraded(self) -> bool:
-        """Transport callback at irrevocable 101 commitment. Never rearm on replay."""
-        if self._phase is not _Phase.HTTP or not self.check():
+        """Charge once in the transport's irrevocable 101 step. No await before 101."""
+        if self._phase is not _Phase.HTTP:
+            return False
+        if not self._access.commit(self.admission):
+            self._release()
             return False
         self._phase = _Phase.WAITING
         self._deadline = self._clock.now + HELLO_US
@@ -161,14 +166,17 @@ class Handshake:
         return self.check() and self._phase is _Phase.PENDING
 
     def _committed(self) -> None:
-        if self._allowed():
+        # The transport already checked _allowed and took the frame. Expiry
+        # here is a drain failure in the open session (SES-1, ERR-1).
+        if self._phase is _Phase.PENDING:
             self._phase = _Phase.WRITTEN
+            self.check()
 
     async def send_ack(self, socket: Socket) -> bool:
         """Write once. Only successful drain transfers the writer to the session."""
         if self._phase is not _Phase.READY or not self.check():
             return False
-        self._session = _SessionSocket(self, socket)
+        self._socket = _SessionSocket(self, socket)
         self._phase = _Phase.PENDING
         # Prepare the watchdog first. An eager task must wait for the deadline.
         start = Event()
@@ -178,24 +186,29 @@ class Handshake:
             self._deadline = self._clock.now + WRITE_US
             await socket.send(self._ack, self._allowed, self._committed)
         except CancelledError:
-            self._session.abort(1011)
+            self._socket.abort(1011)
             raise
         except Exception:
-            self._session.abort(1011)
+            self._socket.abort(1011)
             return False
         if self.opened is None:
-            self._session.abort(1011)
+            self._socket.abort(1011)
             return False
         self._phase = _Phase.DRAINED
         self._disarm()
-        self._session.ready.set()
+        self._socket.ready.set()
         return True
 
     @property
-    def session_socket(self) -> Socket:
-        """The only socket to pass to SV-006, accessible from commit onward."""
-        if self.opened is None or self._session is None:
+    def session(self) -> Session:
+        """One session per committed socket, with the original scope and clock."""
+        profile = self.opened
+        if profile is None or self._socket is None:
             raise RuntimeError("session is not open")
+        if self._session is None:
+            self._session = _NativeSession(
+                self._socket, self._clock, self.admission, self._access, profile
+            )
         return self._session
 
     @property
@@ -218,8 +231,8 @@ class Handshake:
             self._phase = _Phase.CLOSED
             self._disarm()
             self._access.release(self.admission)
-            if self._session:
-                self._session.ready.set()
+            if self._socket:
+                self._socket.ready.set()
 
 
 class _SessionSocket:
@@ -234,7 +247,6 @@ class _SessionSocket:
         return await self._socket.receive()
 
     async def send(self, frame: Frame, allowed: Callable[[], bool], committed: Effect) -> None:
-        await self.ready.wait()
         if not self._owner.check() or not allowed():
             raise ConnectionError
         await self._socket.send(frame, allowed, committed)
@@ -243,6 +255,46 @@ class _SessionSocket:
         if self._owner._phase is not _Phase.CLOSED:
             self._owner._release()
             self._socket.abort(code)
+
+
+class _OpeningWriter(Writer):
+    """Keep the original queue purgeable until the hello writer hands it over."""
+
+    handoff: Event
+
+    async def run(self, group: TaskGroup) -> None:
+        await self.handoff.wait()
+        await super().run(group)
+
+
+class _NativeSession(Session):
+    """Delay only the output pump. The owner's FEN-7 timer runs independently."""
+
+    def __init__(
+        self,
+        socket: _SessionSocket,
+        clock: Clock,
+        admission: Admission,
+        access: AccessControl,
+        profile: Selection,
+    ) -> None:
+        super().__init__(
+            socket, clock, admission, access.is_current, profile.down, profile.max_payload
+        )
+        if not socket.ready.is_set():
+            # Core interface 3 constructs its writer eagerly. Replace it only
+            # before open(), while it owns neither queued work nor a pump.
+            writer = _OpeningWriter(
+                socket,
+                clock,
+                profile.down,
+                profile.max_payload,
+                self.check,
+                self.close,
+                self._committed,
+            )
+            writer.handoff = socket.ready
+            self._writer = writer
 
 
 @asynccontextmanager
@@ -266,10 +318,6 @@ async def native(
     del headers, target
     if isinstance(result, Denial):
         yield result
-        return
-    if not access.commit(result):
-        access.release(result)
-        yield Denial(Reason.CREDENTIAL)
         return
     failure: Exception | CancelledError | None = None
     async with TaskGroup() as group:
