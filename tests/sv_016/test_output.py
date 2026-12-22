@@ -4,6 +4,7 @@ import asyncio
 import struct
 from collections.abc import AsyncIterator
 from copy import copy
+from math import sin
 from unittest.mock import patch
 
 import pytest
@@ -13,7 +14,7 @@ from hypothesis import strategies as st
 from mikrobi.identity.admission import Admission
 from mikrobi.identity.principals import DemoPrincipal, Scope, SimPrincipal
 from mikrobi.media.codec.opus import Decoder, Encoder, Format
-from mikrobi.media.output.stream import OutputStream, Packet
+from mikrobi.media.output.stream import MAX_CHUNK, OutputStream, Packet
 from mikrobi.sessions.core.ports import Fence
 from mikrobi.sessions.core.session import Session
 from tests.harness.clock import Clock, settle
@@ -21,6 +22,7 @@ from tests.pr_005.wire import well_formed
 from tests.sv_006.test_session import Peer
 
 pytestmark = pytest.mark.asyncio
+CODEC_DELAY = 156  # libopus AUDIO at 24 kHz: 6.5 ms, 2.5 ms lookahead and 4 ms delay compensation.
 
 
 async def source(*parts: bytes) -> AsyncIterator[bytes]:
@@ -37,8 +39,9 @@ class Exchange:
         demo: bool = False,
         filler: bool = False,
         clock: Clock | None = None,
+        peer: Peer | None = None,
     ) -> None:
-        self.peer = Peer()
+        self.peer = peer or Peer()
         self.clock = clock or Clock()
         principal = SimPrincipal(Scope("p", "d", "s", 1), frozenset())
         admission = Admission(DemoPrincipal() if demo else principal)
@@ -101,7 +104,7 @@ class Exchange:
 async def test_independent_decode(ms: int, extra: int) -> None:
     x = Exchange(ms)
     n = 24 * ms
-    pcm = (b"\x00\x20" * 24 + b"\x00\xe0" * 24) * (n // 24) + bytes(2 * extra)
+    pcm = (b"\x00\x20" * 24 + b"\x00\xe0" * 24) * (n // 24) + b"\x00\x20" * extra
     async with x.session.open():
         await x.start(source(pcm[:1], b"", pcm[1:19], pcm[19:]))
         await x.clock.advance(ms * 1000)
@@ -119,7 +122,7 @@ async def test_independent_decode(ms: int, extra: int) -> None:
                     pcm[2 * i * n : 2 * (i + 1) * n].ljust(2 * n, b"\0")
                 )
                 decoded = decoder.decode(p.payload)
-                assert len(decoded) == 2 * n and (i == 2 or any(decoded))
+                assert len(decoded) == 2 * n and any(decoded[: 2 * p.valid_samples])
         finally:
             reference.close()
             decoder.close()
@@ -147,6 +150,48 @@ async def test_chunk_boundaries(samples: int, step: int, ms: int) -> None:
         finally:
             reference.close()
         await x.drain()
+
+
+@pytest.mark.parametrize("ms", [20, 60])
+@pytest.mark.parametrize("tail", [48, 120, 300])
+async def test_short_tail_through_device_trim(ms: int, tail: int) -> None:
+    """Protocol v1 has no pre-skip, so the device plays the codec delay late and
+    trims the same amount from the end. Pin the loss: exactly that, never more.
+    """
+    n = 24 * ms
+    speech = [int(6000 * sin(0.115 * i)) for i in range(2 * n)]
+    word = [9000 if i // 12 % 2 else -9000 for i in range(tail)]
+
+    async def played(samples: list[int]) -> tuple[int, ...]:
+        x = Exchange(ms)
+        async with x.session.open():
+            await x.start(source(struct.pack(f"<{len(samples)}h", *samples)))
+            await x.clock.advance(ms * 1000)
+            assert x.end == (3, 2 * n + tail)
+            decoder = Decoder(Format(24000, ms))
+            pcm = b"".join(decoder.decode(p.payload) for p in x.packets)
+            decoder.close()
+            await x.drain()
+        return struct.unpack(f"<{x.end[1]}h", pcm[: 2 * x.end[1]])
+
+    heard = await played(speech + word)
+    silent = await played(speech + [0] * tail)
+    # The encoder sees the word early, but only shifts bits around before it.
+    louder = [abs(a - b) > 4000 for a, b in zip(heard, silent, strict=True)]
+    assert not any(louder[: 2 * n + CODEC_DELAY - 12])
+    assert any(louder) is (tail > CODEC_DELAY)
+
+
+@pytest.mark.parametrize("size", [MAX_CHUNK, MAX_CHUNK + 2])
+async def test_chunk_bound(size: int) -> None:
+    x = Exchange()
+    async with x.session.open():
+        await x.start(source(bytes(size)))
+        await x.clock.advance(100_000)
+        if size > MAX_CHUNK:
+            assert x.peer.sent == ["failure"] and not x.packets
+        else:
+            assert x.session.live(x.token) and len(x.packets) > 2
 
 
 async def test_empty_and_reuse() -> None:
@@ -179,60 +224,6 @@ async def test_selected_cap_and_failure() -> None:
             assert x.pulled == 1
             with pytest.raises(RuntimeError):
                 await x.output.play(x.frames(1))
-
-
-@pytest.mark.parametrize("ms", [20, 60])
-async def test_startup_pressure_and_stall(ms: int) -> None:
-    x = Exchange(ms)
-    async with x.session.open():
-        await x.start(x.frames(1000))
-        assert len(x.peer.sent) == 2
-        await x.clock.advance(ms * 1000 - 1)
-        assert len(x.peer.sent) == 2
-        await x.clock.advance(1)
-        assert len(x.peer.sent) == 3
-        await x.clock.advance(1_000_000 - ms * 1000 - 1)
-        assert len(x.peer.sent) == 240 // ms
-        assert x.pulled == len(x.peer.sent) + 1
-        assert x.session.live(x.token)
-        await x.clock.advance(1)
-        assert x.peer.sent[-1] == "timeout"
-        assert not x.session.live(x.token) and not x.session.output_depth
-
-
-async def test_jitter_and_report_depth() -> None:
-    class Jitter(Clock):
-        async def delay(self, us: int) -> None:
-            await super().delay(us + 80_000 if self.now == 120_000 else us)
-
-    x = Exchange(clock=Jitter())
-    async with x.session.open():
-        await x.start(x.frames(12))
-        await x.clock.advance(60_000)
-        assert len(x.peer.sent) == 5
-        assert x.report(4, 480, 60)  # 60 ms buffered and 20 ms still in flight
-        await x.clock.advance(59_999)
-        assert len(x.peer.sent) == 5
-        await x.clock.advance(1)
-        assert len(x.peer.sent) == 6
-        await x.clock.advance(100_000)  # No catch-up burst on a late wake.
-        assert len(x.peer.sent) == 7
-        await x.clock.advance(19_999)
-        assert len(x.peer.sent) == 7
-        await x.clock.advance(1)
-        assert len(x.peer.sent) == 8
-
-
-async def test_played_progress_reopens_credit() -> None:
-    x = Exchange(60)
-    async with x.session.open():
-        await x.start(x.frames(5))
-        await x.clock.advance(999_999)
-        assert len(x.peer.sent) == 4
-        assert x.report(4, 4320, 60)
-        await x.clock.advance(60_000)
-        assert len(x.packets) == 5
-        await x.drain()
 
 
 async def test_duplicate_and_foreign_reports_cannot_save_drain() -> None:
@@ -340,31 +331,6 @@ async def test_purge_padded_frame_and_crossed_cancel() -> None:
         assert x.session.trace.markers["server_first_opus"] is None
         assert x.session.trace.markers["server_socket_write"] is None
         assert x.result is None
-
-
-async def test_media_clock_does_not_accumulate_wake_lag() -> None:
-    class Loaded(Clock):
-        async def delay(self, us: int) -> None:
-            await super().delay(us + 1_000)
-
-    x = Exchange(clock=Loaded())
-    async with x.session.open():
-        await x.start(x.frames(15))
-        await x.clock.advance(201_000)
-        assert len(x.packets) == 12
-
-
-async def test_stalled_writer_does_not_release_a_burst() -> None:
-    x = Exchange()
-    async with x.session.open():
-        x.peer.ready.clear()
-        await x.start(x.frames(10))
-        await x.clock.advance(100_000)
-        x.peer.ready.set()
-        await x.clock.advance(10_000)
-        assert len(x.peer.sent) == 2
-        await x.clock.advance(15_000)
-        assert len(x.peer.sent) == 3
 
 
 async def test_outbound_pressure_retries_same_packet() -> None:

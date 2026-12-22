@@ -5,6 +5,7 @@ from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 
 from mikrobi.media.codec.opus import Encoder, Format
+from mikrobi.media.output.pace import Pace
 from mikrobi.sessions.core.ports import Clock, Fence, Outbound, Priority
 from mikrobi.sessions.core.session import Session
 
@@ -12,6 +13,10 @@ STALL_US = 1_000_000
 # Neither the outbound port nor the injected clock has a writable notification.
 RECHECK_US = 5_000
 CHUNKS_PER_PASS = 64
+# Ready passes in which an unblocked transport commits what we queued.
+COMMIT_PASSES = 4
+# Half of the 1 s PCM budget. The rest is for our partial frame and the producer.
+MAX_CHUNK = 24_000
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -49,11 +54,9 @@ class OutputStream:
         self._end = media_end
         self._cancel = timeout_cancel
         self._priority = Priority.FILLER if filler else Priority.NORMAL
-        self._step = fmt.frame_ms * 1000
-        self._credit = min(12, 240 // fmt.frame_ms)
+        self._device = Pace(fmt.frame_ms * 1000)
         self._packets = self._samples = 0
         self._accepted = self._played = 0
-        self._next = self._report_due = 0
         self._deadline: int | None = None
         self._unsent = self._ended = self._started = self._closed = False
         self._pending = Event()
@@ -86,8 +89,8 @@ class OutputStream:
         try:
             async for chunk in chunks:
                 self._require_live()
-                if type(chunk) is not bytes:
-                    raise ValueError("expected PCM bytes")
+                if type(chunk) is not bytes or len(chunk) > MAX_CHUNK:
+                    raise ValueError("expected bounded PCM bytes")
                 offset = 0
                 while offset < len(chunk):
                     self._arm()
@@ -123,15 +126,20 @@ class OutputStream:
         self._samples += valid
         self._packets += 1
         self._unsent = False
-        if self._packets >= 2:
-            now = self._clock.now
-            due = max(self._next, self._report_due)
-            # Keep the media clock through small wake errors. Rebase after
-            # starvation instead of spending missed ticks on a catch-up burst.
-            if self._packets == 2 or now - due > self._step // 2:
-                due = now
-            self._next = due + self._step
-            self._report_due = 0
+        await self._settle()
+
+    def _observe(self) -> None:
+        """Queued controls may delay the count of our commits, never advance it."""
+        committed = max(self._accepted, self._packets - self._session.output_depth)
+        self._device.commit(committed, self._clock.now)
+
+    async def _settle(self) -> None:
+        """Date a prompt commit now. The next chunk or timer may be far away."""
+        for _ in range(COMMIT_PASSES):
+            if not self._session.output_depth:
+                break
+            await sleep(0)
+        self._observe()
 
     async def _send(self, frame: bytes | str) -> None:
         while True:
@@ -142,24 +150,11 @@ class OutputStream:
 
     async def _pace(self) -> None:
         while True:
+            await self._settle()
             self._require_live()
-            now = self._clock.now
-            if self._next > now:
-                await self._wait(self._next - now)
-                continue
-            # Only the second startup frame may queue behind another write.
-            if self._session.output_depth > int(self._packets == 1):
-                await self._wait(RECHECK_US)
-                if self._packets >= 2 and not self._session.output_depth:
-                    self._next = self._clock.now + self._step
-                continue
-            # Charge partially played packets in full until the next boundary.
-            outstanding = self._packets - self._played // self._fmt.samples
-            if outstanding >= self._credit:
-                await self._wait(RECHECK_US)
-                continue
-            delay = self._report_due - now
-            if delay <= 0:
+            # Charge every queued frame, so that a full FIFO stops us before encode.
+            delay = self._device.wait(self._session.output_depth, self._clock.now)
+            if not delay:
                 return
             await self._wait(min(delay, RECHECK_US))
 
@@ -189,6 +184,7 @@ class OutputStream:
     async def _watch(self, token: Fence) -> None:
         """The producer may be suspended in its next read, even with a partial frame."""
         while self._live() and not self._drained.is_set():
+            self._observe()
             if self._deadline is None:
                 self._pending.clear()
                 await self._pending.wait()
@@ -218,13 +214,12 @@ class OutputStream:
             self._drained.set()
             return True
 
-        # A new report replaces the estimate. Include the unacknowledged suffix
-        # and wait until at most one frame remains before adding the next.
         now = self._clock.now
-        self._report_due = now + queued_ms * 1000 + (self._packets - accepted - 1) * self._step
         if not self._unsent and played == self._samples:
             self._deadline = None
         elif accepted > self._accepted or played > self._played:
             self._deadline = now + STALL_US
         self._accepted, self._played = accepted, played
+        self._observe()
+        self._device.report(played * 1000 // 24, now)
         return True

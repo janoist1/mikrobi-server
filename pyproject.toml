@@ -81,6 +81,7 @@ branch_modules = [
     "src/mikrobi/identity_migration/directory.py",
     "src/mikrobi/identity_migration/file.py",
     "src/mikrobi/identity_migration/storage.py",
+    "src/mikrobi/media/output/pace.py",
     "src/mikrobi/media/output/stream.py",
     "src/mikrobi/metrics/trace.py",
     "src/mikrobi/providers/gateway/client.py",
