@@ -6,13 +6,15 @@ import os
 import shutil
 import socket
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
 from tests.integration.interop import __main__ as stage
 from tests.integration.interop import firmware
 from tests.integration.interop.firmware import LOCK, PROGRAMS, RECEIPT, Build, Mismatch
-from tests.integration.interop.relay import Call, Plan, Relay
+from tests.integration.interop.relay import Call, Plan, Relay, block
 from tests.integration.interop.rig import Broken, serving, talk
 from tests.integration.v1.robot import BINARY, TEXT
 from tests.pr_005.model import Message
@@ -162,6 +164,7 @@ ACK |= {"resume_state": "fresh", "utc_ms": 1}
 OPEN = {"type": "listen_open", "turn": 1, "stream": 1, "origin": "button", "mode": "auto"}
 OPEN |= {"pre_samples": 0}
 CLOSE = {"type": "listen_close", "turn": 1, "stream": 1, "reason": "endpoint"}
+SPEECH = {"type": "speech_start", "turn": 1, "stream": 1, "sample": 0}
 STOP = {"type": "cancel", "turn": 1, "reason": "button"}
 STOPPED = {"type": "cancelled", "turn": 1}
 
@@ -192,6 +195,8 @@ UPLOAD = (packet(0, 0), packet(1, 320))  # Two packets of the robot.
         (["S", UPLOAD, CLOSE | {"packets": 3, "samples": 960}], "CLO-2"),
         (["S", UPLOAD, CLOSE | {"packets": 1, "samples": 321}], "CLO-2"),
         (["D", b"\1\0\0\1" + packet(0, 0)[4:]], "MED-1"),
+        (["D", SPEECH], None),
+        (["D", CLOSE | {"packets": 0, "samples": 0, "reason": "stop"}, SPEECH], "without its"),
     ],
 )
 def test_the_observer_sees_a_violation(sent: list[object], reason: str | None) -> None:
@@ -252,8 +257,9 @@ def test_a_crossing_ends_when_the_sender_knows(known: list[tuple[str, Message | 
         tell(who, m)
     tell("D", packet(2, 640))  # Still does.
     tell(*known[-1])
-    with pytest.raises(AssertionError, match="stale media|without its stream"):
-        tell("D", packet(3, 960))
+    for late in (packet(3, 960), SPEECH):
+        with pytest.raises(AssertionError, match="stale|without its stream"):
+            tell("D", late)
 
 
 @pytest.mark.asyncio
@@ -275,6 +281,49 @@ async def test_a_fault_survives_the_end_of_the_relay(monkeypatch: pytest.MonkeyP
         await found.wait()
         await relay.end()
     assert task.cancelled() and relay.faults == ["AssertionError: the robot broke the protocol"]
+
+
+@pytest.mark.asyncio
+async def test_a_fault_found_after_the_cancel_survives(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The connection is cancelled again while it waits for its pumps."""
+
+    async def pump(self: Relay, call: Call, sender: str, reader: asyncio.StreamReader) -> None:
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            for _ in range(5):
+                await asyncio.sleep(0)
+            raise AssertionError(sender) from None
+
+    monkeypatch.setattr(Relay, "_pump", pump)
+    async with serving() as server:
+        relay, silent = Relay(server, Plan()), asyncio.StreamReader()
+        task = asyncio.create_task(relay._join(Call(), silent, silent))
+        relay._tasks.add(task)
+        await asyncio.sleep(0)
+        task.cancel()
+        for _ in range(3):
+            await asyncio.sleep(0)
+        await relay.end()
+    assert relay.faults == ["AssertionError: D", "AssertionError: S"]
+
+
+class Stuck:
+    """A connection that ends at once, or that nobody could fill."""
+
+    _ssl_protocol = SimpleNamespace(_transport=SimpleNamespace(pause_reading=lambda: None))
+
+    def is_closing(self) -> bool:
+        return True
+
+
+@pytest.mark.asyncio
+async def test_a_line_that_ends_early_was_not_blocked() -> None:
+    with socket.socket() as cable, socket.create_server(("127.0.0.1", 0)) as door:
+        cable.connect(door.getsockname())
+        writer = SimpleNamespace(transport=Stuck(), get_extra_info=lambda name: cable)
+        with pytest.raises(AssertionError, match="before anything was stuck"):
+            await block(Call(ends={"S": cast(Any, writer)}), "D")
 
 
 @pytest.mark.asyncio

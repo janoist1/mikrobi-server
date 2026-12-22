@@ -37,6 +37,9 @@ from tests.pr_005.view import OPENERS, OTHER, WAY, View
 from tests.pr_005.wire import check_control, decode_media, parse_text, well_formed
 
 NARROW = 4_096  # Receive buffer of the relay, so that a side it does not read is stuck soon.
+# Many small frames cost Linux more memory than the window admits. In a smaller buffer it drops
+# them, and then the later acknowledgements too, so that nothing of ours reaches the server.
+WIDE = 65_536 if sys.platform == "linux" else NARROW
 SEGMENT = 536  # Linux sizes the send buffer of the robot by it. From 64 KiB it makes megabytes.
 CONNECTIONS = Path("/proc/net/tcp")
 FULL_S = 5
@@ -93,6 +96,8 @@ class SenderRules:
             self.prefixes = {(0, 0)}
         elif kind == "playout":
             self.live = False  # A reply follows the close of the upload, so the robot has read it.
+        elif kind.startswith("speech_"):  # CLO-2: withdrawn with the upload.
+            assert self.live and m["stream"] == self.stream, f"{kind} without its stream"
         elif kind == "silence":
             assert self.live, "silence without its stream"
             self.position += m["samples"]
@@ -191,6 +196,7 @@ class Relay:
     calls: list[Call] = field(default_factory=list)
     faults: list[str] = field(default_factory=list)
     _tasks: set[asyncio.Task[Any]] = field(default_factory=set)
+    _pumps: set[asyncio.Task[None]] = field(default_factory=set)
 
     async def serve(self, robot: asyncio.StreamReader, out: asyncio.StreamWriter) -> None:
         task = asyncio.current_task()
@@ -222,7 +228,7 @@ class Relay:
 
     async def _dial(self) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
         cable = socket(AF_INET)
-        cable.setsockopt(SOL_SOCKET, SO_RCVBUF, NARROW)
+        cable.setsockopt(SOL_SOCKET, SO_RCVBUF, WIDE)
         cable.setblocking(False)
         await asyncio.get_running_loop().sock_connect(cable, ("127.0.0.1", self.server.port))
         tls = ssl.create_default_context(cafile=self.server.facts["ca"])
@@ -237,6 +243,9 @@ class Relay:
             asyncio.create_task(self._pump(call, "D", robot)),
             asyncio.create_task(self._pump(call, "S", server)),
         ]
+        for pump in pumps:
+            self._pumps.add(pump)
+            pump.add_done_callback(self._collect)
         try:
             await asyncio.wait(pumps, return_when="FIRST_COMPLETED")
             await asyncio.wait(pumps, timeout=LEAVE_S)
@@ -246,9 +255,12 @@ class Relay:
             for writer in call.ends.values():
                 writer.transport.abort()
             await asyncio.wait(pumps)
-            for pump in pumps:  # Also when the relay ends while the other pump still runs.
-                if not pump.cancelled() and (error := pump.exception()) is not None:
-                    self.faults.append(f"{type(error).__name__}: {error}")
+
+    def _collect(self, pump: asyncio.Task[None]) -> None:
+        """No cancellation of the connection can skip this."""
+        self._pumps.discard(pump)
+        if not pump.cancelled() and (error := pump.exception()) is not None:
+            self.faults.append(f"{type(error).__name__}: {error}")
 
     async def _pump(self, call: Call, sender: str, reader: asyncio.StreamReader) -> None:
         writer = call.ends[sender]
@@ -280,8 +292,8 @@ class Relay:
     async def end(self) -> None:
         for task in tuple(self._tasks):
             task.cancel()
-        if self._tasks:
-            await asyncio.wait(self._tasks)
+        if left := self._tasks | self._pumps:
+            await asyncio.wait(left)
 
 
 async def read_frame(reader: asyncio.StreamReader, *, masked: bool) -> tuple[int, bytes]:
@@ -352,6 +364,7 @@ async def block(call: Call, side: str) -> float:
             still = still + 1 if 0 < waiting <= most else 0
             if waiting > most:
                 most, grew = waiting, start
+    assert most > 0, "the connection ended before anything was stuck"
     return grew
 
 

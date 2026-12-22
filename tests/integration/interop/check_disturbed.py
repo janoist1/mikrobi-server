@@ -99,15 +99,22 @@ def closed(call: Call, receiver: str, close: int, *, quiet: bool) -> bool:
 async def check_fatal(build: Build, server: Server, case: Case, robot: int) -> None:
     receiver, quiet = OTHER[case.plan.sender], case.plan.kind != "media"
     run, calls = await disturb(build, server, replace(case.plan), robot)
-    if quiet and receiver not in calls[0].closes:
+    if receiver == "D" and quiet and "D" not in calls[0].closes:
         # Even then the reset is faster in a few of a hundred runs. Never sent, it is missing twice.
+        # Only the number may be missing: everything else has to hold in this run too.
+        check_broken(run, calls, case)
         run, calls = await disturb(build, server, replace(case.plan), robot)
     assert closed(calls[0], receiver, case.close, quiet=quiet), case.name
     if receiver == "S":  # ERR-1: the number is normative. This robot sends no message with it.
         assert [m["code"] for m in calls[0].sent("S", "error")] == [case.code], case.name
+    check_broken(run, calls, case)
+
+
+def check_broken(run: Run, calls: list[Call], case: Case) -> None:
+    """The broken turn has no result, and the next connection works."""
     assert calls[0].sent("S", "turn_end") == [], case.name
     assert run.report["turns_broken"] == 1, case.name
-    if receiver == "D" and case.close != 1002:
+    if case.plan.sender == "S" and case.close != 1002:
         # FW-017 leaves open whether 1007 and 1009 deny the server for good.
         assert run.code == DENIED or run.report["turns_completed"] == 1, case.name
         return
