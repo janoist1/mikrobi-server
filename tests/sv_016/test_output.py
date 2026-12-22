@@ -17,6 +17,7 @@ from mikrobi.media.codec.opus import Decoder, Encoder, Format
 from mikrobi.media.output.stream import MAX_CHUNK, OutputStream, Packet
 from mikrobi.sessions.core.ports import Fence
 from mikrobi.sessions.core.session import Session
+from mikrobi.sessions.core.writer import CUTOFF_US
 from tests.harness.clock import Clock, settle
 from tests.pr_005.wire import well_formed
 from tests.sv_006.test_session import Peer
@@ -351,7 +352,7 @@ async def test_purge_padded_frame_and_crossed_cancel() -> None:
         assert x.session.cancel(x.token, "stop")
         assert x.session.peer_cancel(x.turn, "ack")
         assert not x.session.peer_cancel(x.turn, "ack")
-        await x.clock.advance(70_000)
+        await x.clock.advance(CUTOFF_US - 10_000)
         x.peer.drained.set()
         await x.clock.advance(30_000)
         assert x.peer.sent[1:] == ["stop", "ack"]
@@ -523,10 +524,10 @@ async def test_blocked_drain_at_lag_limit() -> None:
     async with x.session.open():
         await x.start(x.frames(80))
         assert x.session.peer_cancel(x.turn, "ack")
-        await x.clock.advance(99_999)
+        await x.clock.advance(CUTOFF_US + 19_999)
         assert not x.peer.closed
         await x.clock.advance(1)
-        assert x.peer.closed == [1011]
+        assert x.peer.closed == [1011] and x.clock.now <= 100_000
         assert len(x.peer.sent) == 1 and not x.peer.busy
         assert x.session.trace.markers["server_abort_local_work_stopped"] == 1
 
