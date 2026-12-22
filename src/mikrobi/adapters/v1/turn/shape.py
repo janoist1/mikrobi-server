@@ -1,6 +1,7 @@
-"""The device's controls of the frozen v1.0 schema: ENV-4, ENV-5 and ERR-3.
+"""The device's controls of the frozen v1.0 schema: ENV-4, ENV-5 and ERR-3, and what
+services-v1.0 (PR-016) adds for `result` and `notify`.
 
-The tables are pinned to contracts/schema by a test. ENV-1 to ENV-3 ran before, in
+The tables are pinned to both contracts by tests. ENV-1 to ENV-3 ran before, in
 `parse_control`. The closed maps of `health` and `timing` belong to the session's records.
 """
 
@@ -55,6 +56,29 @@ def _tools(value: object) -> None:
     for name in value:
         _word(*TOOLS)(name)
     _require(len(set(value)) == len(value))
+
+
+def _digits(value: object) -> None:
+    """Every number at any depth. The parser keeps other spellings, -0 included, as floats."""
+    if isinstance(value, dict | list):
+        for item in value.values() if isinstance(value, dict) else value:
+            _digits(item)
+    elif isinstance(value, float) or type(value) is int:
+        uint(value)
+
+
+def _job(m: Message) -> bool:
+    """An accepted operation names the job that carries it on."""
+    if m["status"] == "accepted":
+        identifier(m.get("data", {}).get("job_id"))
+    return True
+
+
+def _notice(m: Message) -> bool:
+    for name in ("id",) if m["kind"] == "job_done" else ("stop", "route"):
+        identifier(m["args"].get(name))
+    _digits(m["args"])
+    return True
 
 
 COUNT = _number()
@@ -142,6 +166,8 @@ RELATIONS: dict[str, Callable[[Message], bool]] = {
         and not (m["drained"] and m["queued_ms"])
     ),
     "cancelled": lambda m: ("playback_stream" in m) == ("played" in m),
+    "result": _job,
+    "notify": _notice,
 }
 GATES = {"silence": "silence", "capabilities": "tools", "result": "tools"}
 GATES |= {"job": "jobs", "job_ack": "jobs"}

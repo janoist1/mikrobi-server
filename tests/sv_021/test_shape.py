@@ -8,6 +8,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from contracts.services.check import CONTROLS, ServiceSchemas
 from mikrobi.adapters.v1.control import ControlError, parse_control
 from mikrobi.adapters.v1.turn.shape import FIELDS, check_control
 from mikrobi.adapters.v1.turn.wire import EMOTIONS, shorten
@@ -15,12 +16,14 @@ from tests.sv_021.rig import ALL
 from tools.schema.validator import Schema
 
 SCHEMA = Schema(json.loads(Path("contracts/schema/control.schema.json").read_bytes()))
+SERVICES = ServiceSchemas(Path("contracts/services"), SCHEMA.root)
 CAPS = frozenset(ALL)
+JOB_DONE = {"kind": "job_done", "args": {"id": "j-1"}}
 BASE: dict[str, dict[str, Any]] = {
     "error": {"code": "busy", "fatal": False},
     "goodbye": {"reason": "sleep"},
     "wake_event": {"turn": 1, "source": "model_b", "greeting": True},
-    "notify": {"turn": 1, "kind": "departure", "ref": "r-1", "args": {}},
+    "notify": {"turn": 1, "kind": "departure", "ref": "r-1", "args": {"stop": "x", "route": "a"}},
     "listen_open": {"turn": 1, "stream": 1, "origin": "wake", "mode": "auto", "pre_samples": 0},
     "speech_start": {"turn": 1, "stream": 1, "sample": 0},
     "speech_progress": {"turn": 1, "stream": 1, "sample": 0, "voiced": False},
@@ -55,6 +58,11 @@ VALUES = st.one_of(
     st.sampled_from([-1, 0, 1, 2, 3, 100, 101, 319, 320, 480, 640, 4800, 5120, 8000, 8001]),
     st.sampled_from([2**32 - 1, 2**32, 2**53 - 1, 2**53, 1.0, True, False, None]),
     st.sampled_from([[], {}, ["status", "volume"], ["status", "status"], ["radio"], [1], {"a": 1}]),
+    st.sampled_from([{"job_id": "j"}, {"job_id": "?"}, {"id": "j"}, {"id": 1}, {"stop": "x"}]),
+    st.sampled_from(["accepted", "job_done", "departure"]),
+    st.sampled_from([-1, 0, 2**32 - 1, 2**32, 0.5, -0.0, True, "7"]).map(
+        lambda n: {"id": "j", "stop": "x", "route": "a", "more": [{"n": n}]}
+    ),
 )
 EXTRA = ["turn", "stream", "retry_ms", "data", "reason", "playback_stream", "played", "sid", "v"]
 
@@ -72,6 +80,13 @@ def controls(draw: st.DrawFn) -> dict[str, Any]:
     return message
 
 
+def legal(message: dict[str, Any]) -> bool:
+    """The two frozen contracts, by their own checkers."""
+    if message["type"] in CONTROLS:
+        return SERVICES.matches(message["type"], "D", message)
+    return bool(SCHEMA.matches(message, "D"))
+
+
 def accepted(message: dict[str, Any], caps: frozenset[str] = CAPS) -> bool:
     try:
         check_control(message, "s1", caps)
@@ -84,7 +99,7 @@ def accepted(message: dict[str, Any], caps: frozenset[str] = CAPS) -> bool:
 @given(controls())
 def test_shapes_agree_with_the_schema(message: dict[str, Any]) -> None:
     ours = message.get("sid", "s1") == "s1"  # The schema does not know the name of the session.
-    assert accepted(message) == (SCHEMA.matches(message, "D") and ours)
+    assert accepted(message) == (legal(message) and ours)
 
 
 NUMBERS = [
@@ -102,7 +117,7 @@ def test_every_member_has_the_limits_of_the_schema() -> None:
         for name in members:
             for value in values:
                 message = {"type": kind, "v": 1, "sid": "s1", **base, name: value}
-                matches = SCHEMA.matches(message, "D")
+                matches = legal(message)
                 assert accepted(message) == matches, (kind, name, value)
                 accepting += matches
     assert accepting > 200
@@ -127,16 +142,26 @@ def test_tables_declare_the_members_of_the_schema() -> None:
 
 
 @pytest.mark.parametrize(
-    ("kind", "cap"),
+    ("kind", "cap", "changes"),
     [
-        *[("silence", "silence"), ("capabilities", "tools"), ("result", "tools")],
-        *[("job", "jobs"), ("job_ack", "jobs"), ("notify", "schedule")],
+        *[("silence", "silence", {}), ("capabilities", "tools", {}), ("result", "tools", {})],
+        *[("job", "jobs", {}), ("job_ack", "jobs", {})],
+        *[("notify", "schedule", {}), ("notify", "jobs", JOB_DONE)],
     ],
 )
-def test_a_feature_needs_its_capability(kind: str, cap: str) -> None:
-    message = {"type": kind, "v": 1, "sid": "s1", **BASE[kind]}
+def test_a_feature_needs_its_capability(kind: str, cap: str, changes: dict[str, Any]) -> None:
+    message = {"type": kind, "v": 1, "sid": "s1", **BASE[kind], **changes}
     assert accepted(message)
     assert not accepted(message, CAPS - {cap})
+
+
+@pytest.mark.parametrize("raw", ["-0", "-1", "1.0", "1e2", "4294967296", "0", "4294967295", "true"])
+def test_a_notice_has_only_digits_at_any_depth(raw: str) -> None:
+    """services-v1.0. The spelling counts, so this starts from the text."""
+    args = f'{{"stop": "x", "route": "a", "more": [{{"n": {raw}}}]}}'
+    head = '{"type": "notify", "v": 1, "sid": "s1", "turn": 1, "kind": "departure", "ref": "r"'
+    message = parse_control(f'{head}, "args": {args}}}')
+    assert accepted(message) == (raw in ("0", "4294967295", "true"))
 
 
 def test_undeclared_members_do_not_get_through() -> None:

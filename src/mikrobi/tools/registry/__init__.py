@@ -19,8 +19,9 @@ Guarantees
 * Per device and mutating method at most one operation is open or unresolved. Others are BUSY.
 * The first terminal outcome is final. Without a definitive answer a claimed mutation is UNKNOWN
   at its deadline. An answer observed before the deadline counts, a later one does not.
-* The call carries the TTL that is left at handoff, so device and server share one deadline up to
-  transport delay. A readback follows the expired call on the same ordered writer.
+* The call carries the TTL that is left at handoff, never more than was reserved. From then on our
+  deadline is 1 ms later than that TTL, because the clock counts whole milliseconds and the device
+  gets its window in full. Transport delay is not compensated. A readback follows the expired call on the same ordered writer.
 * Every method first applies due deadlines. `expire` only frees the memory of idle devices.
 
 State lives in this process. SV-025 adds the durable record before any real effect is enabled.

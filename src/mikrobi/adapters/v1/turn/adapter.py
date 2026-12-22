@@ -8,14 +8,22 @@ from mikrobi.adapters.v1.control import ControlError, parse_control
 from mikrobi.adapters.v1.hello.negotiation import Selection
 from mikrobi.adapters.v1.media.streams import Streams
 from mikrobi.adapters.v1.media.tracks import End, Frame, Playback
-from mikrobi.adapters.v1.media.wire import MediaError, MediaGap
+from mikrobi.adapters.v1.media.wire import Header, MediaError, MediaGap
 from mikrobi.adapters.v1.turn.shape import Message, check_control
 from mikrobi.adapters.v1.turn.wire import Link, Records, Reply, TurnWire
 from mikrobi.dialogue.turn.ports import Audio, Cancel, Next, Outcome, Window
 from mikrobi.media.input.stream import Audio as Capture
 from mikrobi.media.input.stream import InputStream, Silence
 from mikrobi.metrics.trace import SPEECH
-from mikrobi.sessions.core.ports import Clock, Effect, Fence, Socket, TurnWork, wait_until
+from mikrobi.sessions.core.ports import (
+    Clock,
+    Effect,
+    Fence,
+    Priority,
+    Socket,
+    TurnWork,
+    wait_until,
+)
 from mikrobi.sessions.core.ports import Frame as Raw
 from mikrobi.sessions.core.session import Session
 
@@ -44,7 +52,7 @@ class Talk(Protocol):
 
 
 class Observed:
-    """The session's transport. It tells the adapter which frames the socket has taken.
+    """The session's transport. It tells the adapter what the socket took, and its end.
 
     Pre: it wraps the resume guard before the handshake writes to it, and serves one socket.
     """
@@ -52,6 +60,7 @@ class Observed:
     def __init__(self, socket: Socket) -> None:
         self._socket = socket
         self.taken: Callable[[Raw], None] = lambda frame: None
+        self.ended: Callable[[], None] = lambda: None
 
     async def receive(self) -> Raw:
         return await self._socket.receive()
@@ -64,7 +73,11 @@ class Observed:
         await self._socket.send(frame, allowed, took)
 
     def abort(self, code: int) -> None:
-        self._socket.abort(code)
+        """Every way out of a session comes through here, whoever ends it."""
+        try:
+            self._socket.abort(code)
+        finally:
+            self.ended()
 
 
 class _Reserved:
@@ -137,6 +150,7 @@ class Adapter:
         self._uploads = -1  # The newest upload ID that the device has used.
         self._discarded = 0
         socket.taken = self._taken
+        socket.ended = self._streams.close
 
     async def run(self) -> None:
         """Pre: inside session.open(). Read until the session ends. Transport errors raise."""
@@ -167,7 +181,7 @@ class Adapter:
     @property
     def speaking(self) -> bool:
         """The device plays now, as it reported. Queued or sent audio is not speech yet."""
-        state = self._live()
+        state = self._open()
         playback = state.wire.replies[-1].playback if state and state.wire.replies else None
         return bool(playback and playback.played and not playback.drained)
 
@@ -181,13 +195,22 @@ class Adapter:
             self._finish(self._link.control("error", code=error.code, fatal=True), error.close)
             self._session.close(error.close)
 
-    def _live(self) -> _State | None:
-        """The latest turn while it is active. Otherwise both streams are retired first."""
-        state = self._state
-        if state is not None and self._session.live(state.wire.fence):
-            return state
+    def _open(self) -> _State | None:
+        """The latest turn while it is active on the wire. Otherwise its streams are retired.
+
+        A turn_end ends it when the socket takes it. Before that the turn's work is over and
+        the session's fence is not live any more, but the device cannot know of any end.
+        """
+        state, session = self._state, self._session
+        if state is not None and session.check():
+            if session.local_deadline_us is None and not state.wire.told:
+                return state
         self._streams.fence()
         return None
+
+    def _capturing(self, state: _State) -> bool:
+        """The upload still takes audio. After it only playback can keep Streams busy."""
+        return self._streams.busy and not state.wire.replies
 
     def _known(self, message: Message) -> int:
         """IDS-1. Every control but an opener names a turn that exists."""
@@ -200,7 +223,11 @@ class Adapter:
     # Media and the controls of a live turn
 
     async def _within(self, state: _State, step: Effect) -> bool:
-        """Run one input inside the turn before the next one is read. False: fenced first."""
+        """Run one input inside the turn before the next one is read. False: fenced first.
+
+        While a turn_end waits for the line, the input is still judged, because its turn is not
+        over for the device (CLO-4). The turn closed its upload before, so it hears nothing.
+        """
         done = False
 
         def effect() -> None:
@@ -209,21 +236,31 @@ class Adapter:
             step()
 
         fence = state.wire.fence
-        if self._session.post(fence, effect):
+        if self._session.live(fence) and self._session.post(fence, effect):
             for _ in range(MAIL_PASSES):
                 if done or not self._session.live(fence):
-                    return done
+                    break
                 await sleep(0)
+        if done:
+            return True
         if self._session.live(fence):
-            await self._overrun(state)
-        return False
+            self._overrun(state)
+        if self._open() is not state:
+            return False
+        step()
+        return True
 
-    async def _overrun(self, state: _State) -> None:
-        """No capture is spliced. The device learns why before it loses the turn."""
-        session, fence = self._session, state.wire.fence
-        retry = self._link.control("error", code="retry_capture", fatal=False)
-        await session.send_control(session.socket_fence, retry)
-        session.cancel(fence, state.wire.frame("cancel", reason="backpressure"))
+    def _overrun(self, state: _State) -> None:
+        """No capture is spliced, so the device has to repeat it and learns that first.
+
+        Both messages use the reserved lane, which keeps their order and passes what waits
+        for the line. The fence follows in the same step, and its cutoff covers both.
+        """
+        session, wire = self._session, state.wire
+        if self._capturing(state):
+            retry = self._link.control("error", code="retry_capture", fatal=False)
+            session.send(session.socket_fence, retry, Priority.HEALTH)
+        session.cancel(wire.fence, wire.frame("cancel", reason="backpressure"))
 
     def _streamed[T](
         self, state: _State, call: Callable[[], T | None], then: Callable[[T], None]
@@ -243,24 +280,23 @@ class Adapter:
                 then(result)
 
     async def _media(self, raw: bytes) -> None:
-        state = self._live()
+        state = self._open()
+        header = Header.parse(raw, self._streams.up.max_payload)
+        if state is None or header.stream != state.wire.upload or not self._capturing(state):
+            self._streams.receive(raw)  # Retired or illegal. The header decides (MED-2).
+            return
 
         def step() -> None:
-            assert state is not None
             self._streamed(state, lambda: self._streams.receive(raw), heard)
 
         def heard(frame: Frame) -> None:
-            assert state is not None
             self._usable(state, frame.audio)
             self._hear(state, frame.audio)
 
-        # Dated here, so that the wait for the turn's mailbox counts. Before the first
-        # playback only an upload that still takes packets keeps Streams busy.
-        if state is not None and self._streams.busy and not state.wire.replies:
-            self._session.mark(state.wire.fence, "server_packet_received")
-        if state is None or not await self._within(state, step):
-            self._live()
-            self._streams.receive(raw)  # Retired, so only the header is judged (MED-2).
+        # Dated here, so that the wait for the turn's mailbox counts.
+        self._session.mark(state.wire.fence, "server_packet_received")
+        if not await self._within(state, step):
+            self._streams.receive(raw)  # Fenced meanwhile, so it is late.
 
     def _hear(self, state: _State, audio: Audio | None) -> None:
         if audio is not None and state.turn is not None:
@@ -273,12 +309,19 @@ class Adapter:
 
     async def _in_turn(self, m: Message) -> None:
         """Controls of an active turn only. A fence explains a late one (FEN-5)."""
-        state = self._live()
-        if self._known(m) == (state.wire.number if state else 0):
-            assert state is not None
-            if await self._within(state, lambda: self._apply(state, m)):
-                return
-        self._discarded += 1
+        state = self._open()
+        if self._known(m) != (state.wire.number if state else 0):
+            self._discarded += 1
+            return
+        assert state is not None
+        match m["type"]:
+            case "playout":
+                self._playout(state, m)
+            case "silence" | "listen_close":
+                if not await self._within(state, lambda: self._apply(state, m)):
+                    self._discarded += 1
+            case _:
+                self._hint(state, m["stream"])
 
     def _apply(self, state: _State, m: Message) -> None:
         streams, stream = self._streams, m["stream"]
@@ -290,7 +333,7 @@ class Adapter:
 
                 span = m["sample"], m["samples"]
                 self._streamed(state, lambda: streams.silence(stream, *span), heard)
-            case "listen_close":
+            case _:
 
                 def closed(end: End) -> None:
                     assert state.turn is not None
@@ -299,30 +342,38 @@ class Adapter:
 
                 close = m["reason"], m["packets"], m["samples"]
                 self._streamed(state, lambda: streams.listen_close(stream, *close), closed)
-            case "playout":
-                names = ("accepted", "played", "queued_ms", "underruns", "drained")
-                report = [m[name] for name in names]
-                self._streamed(
-                    state,
-                    lambda: streams.playout(stream, *report),
-                    lambda playback: self._played(state, playback, m["queued_ms"]),
-                )
-            case _:
-                self._hint(stream)
 
-    def _hint(self, stream: int) -> None:
+    def _hint(self, state: _State, stream: int) -> None:
         """`speech_*` changes nothing, but its stream must exist (IDS-3)."""
         if stream > self._uploads:
-            self._fatal(ControlError())
-        elif not self._streams.busy:
+            raise ControlError()
+        if stream != state.wire.upload or not self._capturing(state):
             self._discarded += 1
 
+    def _playout(self, state: _State, m: Message) -> None:
+        """MED-9. Judged by what the socket has taken when the report arrives.
+
+        So nothing may yield before this. A later look would accept a report that was false,
+        and could miss the stall limit of the output for one that came in time.
+        """
+        names = ("accepted", "played", "queued_ms", "underruns", "drained")
+        report = [m[name] for name in names]
+        self._streamed(
+            state,
+            lambda: self._streams.playout(m["stream"], *report),
+            lambda playback: self._played(state, playback, m["queued_ms"]),
+        )
+
     def _played(self, state: _State, playback: Playback, queued_ms: int) -> None:
-        reply = state.wire.replies[-1]
-        if reply.output is not None and reply.token is not None:
-            position = playback.accepted, playback.played, queued_ms
-            reply.output.playout(reply.token, *position, playback.drained)
-        state.wire.report(reply, playback.played)
+        wire = state.wire
+        reply = wire.replies[-1]
+        try:
+            if reply.output is not None and reply.token is not None:
+                position = playback.accepted, playback.played, queued_ms
+                reply.output.playout(reply.token, *position, playback.drained)
+            wire.report(reply, playback.played)
+        except Exception:  # A fault of the dialogue costs its turn, as in the mailbox.
+            self._session.cancel(wire.fence, wire.cancel(Cancel.TIMEOUT))
 
     # Openers
 
@@ -335,7 +386,6 @@ class Adapter:
             return None
         if not settled:
             raise ControlError()
-        self._live()
         return TurnWire(self._link, number)
 
     def _start(
@@ -345,9 +395,16 @@ class Adapter:
         state: _State,
         applicable: tuple[str, ...] = SPEECH,
     ) -> None:
+        async def fenced(fence: Fence, /) -> str:
+            try:
+                return await work(fence)
+            except BaseException:  # The fence or a fault. Either one retires the streams.
+                self._streams.fence()
+                raise
+
         self._state = state
         failure = wire.cancel(Cancel.TIMEOUT)
-        wire.fence = self._session.start(wire.number, work, failure, applicable=applicable)
+        wire.fence = self._session.start(wire.number, fenced, failure, applicable=applicable)
 
     async def _wake(self, m: Message) -> None:
         wire = await self._follow(m["turn"])
@@ -383,7 +440,7 @@ class Adapter:
         reserved, state.reserved = state.reserved, None
         if number != state.wire.number or reserved is None or state.over:
             raise ControlError()
-        if self._live() is None:
+        if self._open() is None:
             # Our cancel crossed it. The ID is used up, so that its media is late, not foreign.
             self._streams.skip_upload(stream)
             state.wire.used.add(stream)
@@ -417,12 +474,12 @@ class Adapter:
         self._trigger(state, m)
         state.answered = state.over = True
         self._session.peer_cancel(state.wire.fence, state.wire.frame("cancelled"))
-        self._live()
+        self._streams.fence()
 
     def _cancelled(self, m: Message) -> None:
         state, turn = self._state, self._known(m)
         assert state is not None
-        if turn == state.wire.number and self._live() is not None:
+        if turn == state.wire.number and self._open() is not None:
             raise ControlError()
         if turn < state.wire.number or not state.wire.asked:
             self._discarded += 1
@@ -452,7 +509,6 @@ class Adapter:
     # Session
 
     async def _control(self, raw: Raw) -> None:
-        text = raw.decode(errors="replace") if isinstance(raw, bytes) else raw
         m = check_control(parse_control(raw), self._link.sid, self._link.caps)
         kind = m["type"]
         if kind == "goodbye" or (kind == "error" and m["fatal"]):
@@ -477,7 +533,7 @@ class Adapter:
                 self._telemetry(m)
             case "capabilities" | "result" | "job" | "job_ack":
                 self._known(m)
-                self._service(m, text)
+                self._service(m, raw.decode() if isinstance(raw, bytes) else raw)
             case _:
                 await self._in_turn(m)
         if self._session.check():
@@ -486,7 +542,7 @@ class Adapter:
     def _error(self, m: Message) -> None:
         """ERR-3. Information only."""
         if "turn" in m:
-            state = self._live()
+            state = self._open()
             if self._known(m) != (state.wire.number if state else 0):
                 self._discarded += 1
             elif state is not None:

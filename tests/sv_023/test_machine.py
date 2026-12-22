@@ -44,7 +44,7 @@ class Devices(RuleBasedStateMachine):
 
     def settle_due(self) -> None:
         for op in self.ops:
-            if op.result is None and self.world.now >= op.deadline:
+            if op.result is None and self.world.now >= op.deadline + op.sent:
                 op.settle(Code.UNKNOWN if op.sent else Code.FAILED)
             elif op.result is None and not op.sent and not op.turn[0]:
                 op.settle(Code.FAILED)

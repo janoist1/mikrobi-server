@@ -113,9 +113,10 @@ class _Pull:
 
     async def __anext__(self) -> bytes:
         self.since = self._clock.now
-        chunk = await anext(self._audio)
-        self.since = None
-        return chunk
+        try:
+            return await anext(self._audio)
+        finally:
+            self.since = None
 
 
 class TurnWire:
@@ -251,10 +252,12 @@ class TurnWire:
                 self._link.streams.end_playback(message["stream"], *counts)
             case "turn_end":
                 self.told = True
+                self._link.streams.fence()
                 if message["next"] == Next.SLEEP:  # The farewell is out, not cancelled.
                     self._link.records.remember(self.number, GAP)
             case "cancel":
                 self.told = self.asked = True
+                self._link.streams.fence()
 
     def report(self, reply: Reply, played: int) -> None:
         """A validated position. Also after the fence, from the report in `cancelled`."""

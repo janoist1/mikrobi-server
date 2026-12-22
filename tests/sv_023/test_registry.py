@@ -8,7 +8,7 @@ import pytest
 from mikrobi.identity.directory import Household
 from mikrobi.identity.principals import Board, DemoPrincipal, RobotPrincipal
 from mikrobi.tools.registry.methods import STATUS, VOLUME
-from mikrobi.tools.registry.registry import READ_KEEP_MS, RETENTION_MS, Registry
+from mikrobi.tools.registry.registry import MAX_TTL_MS, READ_KEEP_MS, RETENTION_MS, Registry
 from mikrobi.tools.registry.types import Code, Peer, Result, Ticket
 from tests.sv_005.service import Service
 from tests.sv_023.test_wire import CASES
@@ -49,7 +49,7 @@ def test_other_scope_sees_and_changes_nothing(other: Peer) -> None:
     assert world.status(waiting) is Code.PENDING
     assert world.registry.poll(other, waiting) == DENIED
     assert world.retry(waiting, by=other) == INVALID
-    world.now = TTL
+    world.now = TTL + 1
     assert world.registry.unresolved(world.home) == {waiting: "status"}
     assert world.registry.unresolved(other) == {}
     assert world.try_reserve("status", by=other, readback_for=waiting) == INVALID
@@ -96,7 +96,7 @@ def test_answer_belongs_to_the_connection_that_asked() -> None:
     world.reconnect(peer(sid="s1"))
     assert not world.answer(identifier, by=old) and not world.answer(identifier)
     assert world.status(identifier) is Code.PENDING
-    world.now = TTL
+    world.now = TTL + 1
     assert world.status(identifier) is Code.UNKNOWN
 
 
@@ -105,7 +105,7 @@ def test_revoked_epoch_gets_no_outcome_but_keeps_the_uncertainty() -> None:
     done = world.start()
     assert world.answer(done)
     lost = world.start()
-    world.now = TTL
+    world.now = TTL + 1
     world.reconnect(peer(replace(OWNER, epoch=2), "s2"))
     assert world.retry(done) == world.retry(lost) == INVALID
     assert world.try_reserve() == BUSY
@@ -229,13 +229,29 @@ def test_deadline_boundary() -> None:
         world = World()
         waiting = world.reserve()
         world.now = TTL - 1 + late
+        assert world.status(waiting) is (Code.FAILED if late else Code.PENDING)
         assert world.registry.dispatch(world.home, waiting) is not bool(late)
         assert world.status(waiting) is (Code.FAILED if late else Code.PENDING)
         world = World()
         sent = world.start()
-        world.now = TTL - 1 + late
+        world.now = TTL + late  # The device got TTL whole milliseconds.
         assert world.answer(sent) is not bool(late)
         assert world.status(sent) is (Code.UNKNOWN if late else Code.OK)
+
+
+@pytest.mark.parametrize("ttl", [1, TTL, MAX_TTL_MS])
+@pytest.mark.parametrize("up", [0, 999], ids=["clock-rounds-down", "clock-rounds-up"])
+def test_the_device_gets_the_whole_window_that_was_sent(ttl: int, up: int) -> None:
+    """The clock shows whole milliseconds. The call goes out at any point between two of them."""
+    for sent_us in range(5000, 6000, 100):
+        for late_us, counts in ((-1, True), (2000, False)):
+            world = World()
+            world.now = (sent_us + up) // 1000
+            identifier = world.start(ttl=ttl)
+            window = world.sent[0][1]["ttl_ms"]
+            assert window == ttl <= MAX_TTL_MS
+            world.now = (sent_us + 1000 * window + late_us + up) // 1000
+            assert world.answer(identifier) is counts, (sent_us, late_us)
 
 
 def test_device_gets_the_remaining_ttl() -> None:
@@ -262,7 +278,7 @@ def test_time_that_passes_during_the_checks_counts() -> None:
 def test_unknown_needs_its_own_readback() -> None:
     world = World()
     identifier = world.start()
-    world.now = TTL
+    world.now = TTL + 1
     assert not world.answer(identifier)
     assert world.status(identifier) is Code.UNKNOWN
     assert world.try_reserve() == BUSY
@@ -291,7 +307,7 @@ def test_readback_target_must_be_uncertain() -> None:
     assert world.try_reserve("volume", readback_for=identifier) == INVALID
     assert world.try_reserve("status", readback_for="r-9") == INVALID
     probe = world.start("status", readback_for=identifier)
-    world.now = TTL
+    world.now = TTL + 1
     assert not world.answer(probe, data={"level": 1})
     assert world.registry.unresolved(world.home) == {identifier: "status"}
 
@@ -350,7 +366,7 @@ def test_ledger_is_bounded_and_keeps_open_and_uncertain_records() -> None:
     for _ in range(63):
         assert world.answer(world.start())
     lost = world.start()
-    world.now = TTL
+    world.now = TTL + 1
     assert world.registry.unresolved(world.home) == {lost: "status"}
     assert world.answer(world.start("status", readback_for=lost), data={"level": 1})
     assert world.try_reserve() == BUSY

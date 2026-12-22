@@ -110,8 +110,10 @@ class House:
 
 
 @asynccontextmanager
-async def conversation(*, healthy: bool = True) -> AsyncIterator[House]:
-    robot = Device()
+async def conversation(
+    *, healthy: bool = True, robot: Callable[[], Device] | None = None
+) -> AsyncIterator[House]:
+    device = (robot or Device)()
     parts: list[tuple[Ears, Brain, Mouth]] = []
 
     def talk(link: Link, clock: Clock, jobs: asyncio.TaskGroup) -> Dialogue[Phrase]:
@@ -128,16 +130,16 @@ async def conversation(*, healthy: bool = True) -> AsyncIterator[House]:
             lambda manual: Endpointer(manual=manual),
         )
 
-    async with connected(caps=(*CAPS, "expressions"), talk=talk, transport=robot) as room:
-        house = House(room, robot)
+    async with connected(caps=(*CAPS, "expressions"), talk=talk, transport=device) as room:
+        house = House(room, device)
         house.ears, house.brain, house.mouth = parts[0]
-        robot.device.caps = (*CAPS, "expressions")
+        device.device.caps = (*CAPS, "expressions")
         reader = asyncio.create_task(room.adapter.run())
         yield house
         await settle()
         if healthy:
-            assert robot.closed == [] and not reader.done()
-            assert robot.stale == [], "the device had to discard something"
+            assert device.closed == [] and not reader.done()
+            assert device.stale == [], "the device had to discard something"
             assert room.session._task is None and not room.session._active
             assert room.clock.pending == 0, "a timer outlived its turn"
         room.session.close()

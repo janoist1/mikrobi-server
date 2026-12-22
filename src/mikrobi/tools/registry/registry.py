@@ -32,6 +32,13 @@ class _Operation(Redacted):
     unresolved: bool = False
     keep_until: int = 0
 
+    @property
+    def due_ms(self) -> int:
+        """The clock counts whole milliseconds, so up to one of them had already passed when
+        the TTL was written. The device may use its window in full, hence we close one later.
+        """
+        return self.ticket.deadline_ms + (1 if self.claimed else 0)
+
     def settle(self, result: Result, now: int) -> None:
         """The first terminal outcome wins, also over a failure of the handoff that led to it."""
         if self.result is None:
@@ -253,7 +260,7 @@ class Registry:
         now = self._now()
         for key, operation in list(ledger.items()):
             if operation.result is None and (
-                now >= operation.ticket.deadline_ms or not (operation.claimed or operation.live())
+                now >= operation.due_ms or not (operation.claimed or operation.live())
             ):
                 operation.lose(now)
             if operation.result and now >= operation.keep_until and not operation.unresolved:

@@ -1,12 +1,14 @@
-"""What SV-023's registry leaves to its caller: checked controls and a window in full."""
+"""What SV-023's registry and the job services leave to their caller: checked controls."""
 
 import json
-from itertools import product
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+from contracts.services.check import CONTROLS, read
 from mikrobi.tools.registry.types import Code
+from tests.harness.clock import settle
 from tests.sv_021.rig import connected
 from tests.sv_023.world import World
 
@@ -59,32 +61,30 @@ async def test_an_answer_needs_the_capability() -> None:
         assert room.closed == ("invalid_control", 1002) and room.service == []
 
 
-def early_us(rounded: Any, extra_ms: int) -> int:
-    """The worst early end of a 10 ms window over all phases, with this integer clock."""
-    worst = 0
-    for opened, late in product(range(0, 1000, 100), range(-1000, 1, 100)):
-        world = World()
-        world.now = rounded(5000 + opened)
-        identifier = world.start(ttl=10 + extra_ms)
-        world.now = rounded(5000 + opened + 10_000 + late - 1)
-        if not world.answer(identifier):
-            worst = max(worst, 1 - late)
-    return worst
+SHARED = [
+    case
+    for case in read(Path("contracts/services/vectors/shapes.json"))["cases"]
+    if case["sender"] == "D" and case["schema"] in CONTROLS - {"call"}
+]
 
 
-def test_the_window_of_a_call_never_closes_early() -> None:
-    """The deadline is `now_ms() + ttl`, and one clock serves both ends of the window.
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", SHARED, ids=lambda case: case["id"])
+async def test_shared_service_cases(case: dict[str, Any]) -> None:
+    """PR-016. An illegal control reaches neither the service nor a turn, and proves nothing."""
+    async with connected() as room:
+        await room.adapter.receive(json.dumps(case["value"]).encode(), raw_text=True)
+        await settle()
+        reached = [json.loads(raw) for _, raw in room.service] or room.kinds()
+        if case["valid"]:
+            notice = case["schema"] == "notify"
+            assert reached == (["turn_end"] if notice else [case["value"]])
+            assert room.closed is None and room.link.owner._confirmed
+        else:
+            assert room.closed == ("invalid_control", 1002) and reached == []
+            assert not room.link.owner._confirmed and room.adapter._state is None
 
-    Rounding up therefore does not help: it also makes the answer look late. A clock that
-    rounds down needs one more millisecond in the ttl. SV-063 has to compose it like this.
-    """
 
-    def up(us: int) -> int:
-        return -(-us // 1000)
-
-    def down(us: int) -> int:
-        return us // 1000
-
-    assert early_us(down, extra_ms=1) == 0
-    assert early_us(up, extra_ms=1) == 0
-    assert early_us(up, extra_ms=0) > 800 and early_us(down, extra_ms=0) > 800
+def test_the_shared_cases_hold_the_refinements() -> None:
+    refused = {case["id"] for case in SHARED if not case["valid"]}
+    assert refused >= {"result-8", "result-9", "job-missing", "filters-missing", "route-missing"}

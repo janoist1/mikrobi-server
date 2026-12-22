@@ -437,7 +437,9 @@ async def test_the_reader_ends_with_the_socket() -> None:
 
 async def test_a_notice_is_skipped_until_its_task() -> None:
     async with connected() as room:
-        await room.tell("notify", turn=1, kind="departure", ref="d1", args={})
+        await room.tell(
+            "notify", turn=1, kind="departure", ref="d1", args={"stop": "x", "route": "a"}
+        )
         assert room.fresh() == [
             {"type": "turn_end", "turn": 1, "outcome": "failed", "next": "idle"}
         ]

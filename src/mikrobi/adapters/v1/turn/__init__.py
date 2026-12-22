@@ -1,4 +1,4 @@
-"""SV-021 interface 1. Import Adapter and Observed from .adapter.
+"""SV-021 interface 2. Import Adapter and Observed from .adapter.
 
 The turns of one open v1 socket: what a message of the device means here and now,
 and how a decision of the dialogue becomes ordered controls and media.
@@ -14,7 +14,8 @@ Preconditions
     `timers` is a TaskGroup outside session.open(). `owner` is SV-022's Owner and `talk`
     keeps the port of SV-017's Dialogue: the adapter starts the turn that it returns.
     `service(control, raw)` gets `capabilities`, `result`, `job` and `job_ack` after
-    every check of the envelope and the frozen shape. It neither blocks nor raises.
+    every check of the envelope, the frozen shape and the refinements of services-v1.0.
+    It neither blocks nor raises.
     `finish(message, code)` is the handshake's best-effort fatal error.
     `new_input` makes the decoder and detector of one upload.
 Invariants
@@ -24,10 +25,15 @@ Invariants
     media_begin is out before the first packet is encoded. turn_end follows the device's
     drained report and our own drain, and only turn_end or a settled cancel lets the next
     turn in. `speaking` follows the reports of the device, not what was sent.
+    A `playout` is judged and applied in the step that received it. Other input of the
+    upload waits for the turn's mailbox.
+    While turn_end waits for the line, the turn is over here and open for the device: its
+    messages reach no turn code, but a breach is still fatal.
     A control of a fenced turn is counted in `discarded`, and never reaches Streams.
+    Streams are retired with their turn, and closed whenever the transport is aborted.
 Postconditions
-    A gap cancels the turn with media_gap. An upload that overruns the turn's mailbox gets
-    `error retry_capture`, then cancel(backpressure). Every other violation of the peer is
+    A gap cancels the turn with media_gap. An overrun of the turn's mailbox fences it at once
+    and sends `error retry_capture` if a capture is lost, then cancel(backpressure). Every other violation of the peer is
     told and closes the socket with its number. Our own decoder fault closes with 1011.
     A cancel is answered once. Its local work stops as SV-006 promises. If a packet is
     then in the hands of a blocked transport, the socket closes with 1011 (FEN-8).
