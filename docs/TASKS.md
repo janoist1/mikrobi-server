@@ -1,6 +1,6 @@
 # Server and shared work breakdown
 
-**60 server tasks and 24 shared tasks** · 52 h 05 min of agent effort (37 h 55 min SV and 14 h 10 min PR). Count each PR once here. [Calendar](SCHEDULE.md) · [Firmware tasks](../../mikrobi-firmware/docs/TASKS.md) · [Protocol](PROTOCOL.md) · [Measurement and rollback](MIGRATION.md).
+**61 server tasks and 24 shared tasks** · 52 h 35 min of agent effort (38 h 25 min SV and 14 h 10 min PR). Count each PR once here. [Calendar](SCHEDULE.md) · [Firmware tasks](../../mikrobi-firmware/docs/TASKS.md) · [Protocol](PROTOCOL.md) · [Measurement and rollback](MIGRATION.md).
 
 ## How to take one task
 
@@ -554,6 +554,22 @@ Run the C++ sim robot against the Python v1 server in CI with independent two-wa
 - **Accept** All required vectors pass in both languages. No scope crossover, reaccepted retired IDs or stale output. Record one contract revision and both build identities.
 - **Verify** Include mixed 20/60 ms profiles, optional accepted profile, malformed headers, stream padding, simultaneous cancellation and cross-scope resume. Exercise demo admission vectors now and re-run with SV-042 in W4 and before W5 trials.
 - **Source** PROTOCOL.md interoperability gate.
+
+### SV-068 · Stall a reply between the server and the robot
+
+**M · 30 min** · **SIM-only** · **Bench** 0 min · **Owner** 0 min · **Calendar** 0 min
+
+**Needs** PR-017, FW-072 · **Lane** Interop
+
+**Own** `tests/integration/interop/check_stalled_reply.py`
+
+**Status** Implemented in W1, see [evidence](evidence/SV-068.md). The pin has to move to a firmware with FW-072.
+
+Hold the downlink of a reply in the PR-017 relay and deliver everything late at once.
+
+- **Accept** Stalls of 250, 300 and 400 ms at packets 3, 12 and 20 break no turn and cost no sample. The pause is the stall less what was buffered.
+- **Verify** The check fails against a firmware without FW-072.
+- **Source** PROTOCOL.md flow control.
 
 ### SV-064 · Exercise cross-household simulation in CI
 

@@ -15,7 +15,7 @@ Run the Python service against the [macOS/Linux sim robot](../mikrobi-firmware/d
 1. [Quality](docs/QUALITY.md) defines contract, CI, review and release regression gates.
 2. [Architecture](docs/ARCHITECTURE.md) defines process boundaries, stores, budgets and source rights.
 3. [Protocol](docs/PROTOCOL.md) defines v1 admission, client profiles, media, control and conformance for both repositories.
-4. [Work breakdown](docs/TASKS.md) owns server tasks and all shared PR tasks. The [joint schedule](docs/SCHEDULE.md) books 155 tasks across four parallel AI sessions and one robot. Start with the [four path reservations](docs/SCHEDULE.md#start-together).
+4. [Work breakdown](docs/TASKS.md) owns server tasks and all shared PR tasks. The [joint schedule](docs/SCHEDULE.md) books 157 tasks across four parallel AI sessions and one robot. Start with the [four path reservations](docs/SCHEDULE.md#start-together).
 5. [Migration](docs/MIGRATION.md) is the runbook for baseline, reversible trials, cutover and acceptance. Read [agent rules](AGENTS.md) before implementation.
 
 ## Run the quality gates
