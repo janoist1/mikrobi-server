@@ -76,7 +76,9 @@ class ServerSide(Protocol):
     Use the injected clock and ports only. No executors, real timers or
     server-owned sockets. Join all turn tasks, including nested work, before
     reporting server_abort_local_work_stopped at clock.now + 1 on each abort.
-    The session owner outlives the turn. No turn work survives this report.
+    Until the next listen_open or EOF, only existing session tasks and
+    a task waiting in port.receive may remain. No turn work may restart.
+    The harness cannot observe work done inline in the session task.
     """
 
     async def serve(self, port: Port, services: Services, clock: Scheduler) -> None: ...

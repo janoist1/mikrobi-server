@@ -12,6 +12,7 @@ from tests.harness.doubles import Ambiguous
 class Other:
     def __init__(self, fault: str = ""):
         self.fault = fault
+        self.next_read: asyncio.Task[Frame] | None = None
         self.outbox: asyncio.Queue[Frame] | None = None
 
     async def serve(self, port: Port, services: Services, clock: Scheduler) -> None:
@@ -57,12 +58,24 @@ class Other:
                     if self.fault == "backdated stop":
                         stamp -= 2000
                     services.report(self.turn, "server_abort_local_work_stopped", stamp)
+                    if self.fault == "restart":
+                        await asyncio.create_task(clock.delay(20_000))
+                    if self.fault == "brief restart":
+                        await asyncio.create_task(self.finished_work())
                 if not keep:
                     return
         finally:
             await port.close()
 
+    async def finished_work(self) -> None:
+        """A child that finishes before the next virtual step."""
+        self.aborted = False
+
     async def read(self) -> dict[str, Any]:
+        if self.next_read is not None:
+            reader, self.next_read = self.next_read, None
+            await asyncio.wait([reader])
+            return dict(json.loads(reader.result()))
         return dict(json.loads(await self.port.receive()))
 
     async def emit(self, frame: Frame) -> None:
@@ -85,6 +98,10 @@ class Other:
         if task and task.cancelling():
             if nested:
                 await self.clock.delay(2000)
+            if self.fault == "legal cleanup":
+                await self.clock.delay(90_000)
+            if self.fault == "over budget":
+                await self.clock.delay(100_000)
             raise asyncio.CancelledError
         offset = self.clock.now + 1 + int(self.fault == "wrong stage")
         s.report(self.turn, "server_asr_final", offset)
@@ -122,6 +139,8 @@ class Other:
                 if self.fault == "slow cleanup":
                     await self.clock.delay(100)
                 await self.send("cancelled", turn=self.turn)
+                if self.fault == "rearm":
+                    self.next_read = asyncio.create_task(self.port.receive())
                 if self.fault == "live stop":
                     work.cancel()
                     timeout.cancel()

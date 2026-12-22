@@ -32,14 +32,27 @@ async def settle() -> None:
     await idle
 
 
-class _ExecutorGuard:
-    """One loop hook shared only while exchanges overlap. Other contexts pass through."""
+type OnCreate = Callable[[asyncio.Task[object]], None]
+
+
+class _LoopGuard:
+    """Loop hooks shared only while exchanges overlap. Other contexts pass through."""
 
     def __init__(self, loop: Any):
         self.original = loop.run_in_executor
         self.shadowed = "run_in_executor" in vars(loop)
-        self.active = ContextVar("virtual exchange", default=False)
+        self.factory = loop.get_task_factory()
+        self.active: ContextVar[OnCreate | None] = ContextVar("virtual exchange", default=None)
         self.users = 0
+
+    def create(self, loop: Any, coro: Any, **kwargs: Any) -> Any:
+        if self.factory is None:
+            task = asyncio.Task(coro, loop=loop, **kwargs)
+        else:
+            task = self.factory(loop, coro, **kwargs)
+        if observe := self.active.get():
+            observe(task)
+        return task
 
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
         if self.active.get():
@@ -48,20 +61,22 @@ class _ExecutorGuard:
 
 
 @contextmanager
-def virtual_only() -> Iterator[None]:
+def virtual_only(observe: OnCreate) -> Iterator[None]:
     loop: Any = asyncio.get_running_loop()
     guard = loop.run_in_executor
-    if not isinstance(guard, _ExecutorGuard):
-        guard = _ExecutorGuard(loop)
+    if not isinstance(guard, _LoopGuard):
+        guard = _LoopGuard(loop)
         loop.run_in_executor = guard
+        loop.set_task_factory(guard.create)
     guard.users += 1
-    token = guard.active.set(True)
+    token = guard.active.set(observe)
     try:
         yield
     finally:
         guard.active.reset(token)
         guard.users -= 1
         if not guard.users:
+            loop.set_task_factory(guard.factory)
             if guard.shadowed:
                 loop.run_in_executor = guard.original
             else:

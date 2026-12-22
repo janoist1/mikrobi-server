@@ -22,7 +22,7 @@ class Lane:
     credit: asyncio.BoundedSemaphore = field(default_factory=lambda: asyncio.BoundedSemaphore(8))
     ready: asyncio.Event = field(default_factory=asyncio.Event)
     pending: int = 0
-    reading: bool = False
+    reader: asyncio.Task[object] | None = None
     writing: bool = False
     closing: bool = False
     closed: bool = False
@@ -47,6 +47,7 @@ class Observation:
         self.violation = ""
         self.owner: ContextVar[str] = ContextVar("harness endpoint")
         self.session_tasks: set[asyncio.Task[object]] = set()
+        self.after_stop: set[asyncio.Task[object]] | None = None
 
     def tasks(self, role: str | None = None) -> set[asyncio.Task[object]]:
         return {
@@ -55,24 +56,44 @@ class Observation:
             if (owner := task.get_context().get(self.owner)) and (role is None or role == owner)
         }
 
+    def created(self, task: asyncio.Task[object]) -> None:
+        # Keep even children that finish between two pump observations.
+        if self.after_stop is not None and self.owner.get(None) == "S":
+            self.after_stop.add(task)
+
+    def turn_tasks(self) -> set[asyncio.Task[object]]:
+        tasks = self.tasks("S") - self.session_tasks
+        if self.after_stop is not None:
+            tasks.update(self.after_stop)
+        if self.up.reader is not None:
+            tasks.discard(self.up.reader)
+        return tasks
+
     def report(self, turn: int, stage: str, value: int) -> None:
-        """A stop report is synchronous. Only pre-turn session tasks may remain."""
+        """A stop report is synchronous. The session may already be awaiting input."""
         if stage == "server_abort_local_work_stopped":
-            assert not self.tasks("S") - self.session_tasks, "turn task still alive"
+            assert not self.turn_tasks(), "turn task still alive"
             marks = self.trace.server
-            assert "server_abort_received" in marks and not self.run.active
+            assert "server_abort_received" in marks and not self.run.active, "invalid stop report"
             assert marks["server_workers_reclaimed"] <= value == self.run.clock.now + 1, (
                 "invalid stop stamp"
             )
             self.trace.mark(stage)
+            if not self.up.eof:
+                self.after_stop = set()
         self.run.report(turn, stage, value)
+
+    def check_stopped(self) -> None:
+        if self.after_stop is not None:
+            assert not self.turn_tasks(), "turn task after stop"
 
     def io(self) -> Awaitable[object] | None:
         """A socket delivery already in progress precedes the next virtual timer."""
+        self.check_stopped()
         for lane, peer in ((self.up, self.down), (self.down, self.up)):
             # An early WSS close may itself need the peer's next virtual wakeup.
             handshake = lane.closing and (lane.eof or peer.closed)
-            if handshake or (lane.reading and (lane.pending or (lane.closed and not lane.eof))):
+            if handshake or (lane.reader and (lane.pending or (lane.closed and not lane.eof))):
                 self.progress.clear()
                 return self.progress.wait()
         return None
@@ -97,6 +118,8 @@ class Observation:
 
     def received(self, name: str) -> None:
         if name == "listen_open":
+            self.check_stopped()
+            self.after_stop = None
             self.session_tasks = self.tasks("S")
         elif name == "media":
             self.trace.first("server_packet_received")
@@ -162,8 +185,8 @@ class ObservedPort:
 
     async def receive(self) -> Frame:
         lane = self.incoming
-        assert not lane.reading, "overlapping reads"
-        lane.reading = True
+        assert lane.reader is None, "overlapping reads"
+        lane.reader = asyncio.current_task()
         try:
             frame = await self.raw.receive()
             lane.pending -= 1
@@ -173,12 +196,15 @@ class ObservedPort:
             return frame
         except EOFError:
             lane.eof = True
-            if self.role == "S" and not self.watch.goodbye:
-                self.watch.trace.loss = True
-                self.watch.trace.first("server_abort_received")
+            if self.role == "S":
+                self.watch.check_stopped()
+                self.watch.after_stop = None
+                if not self.watch.goodbye:
+                    self.watch.trace.loss = True
+                    self.watch.trace.first("server_abort_received")
             raise
         finally:
-            lane.reading = False
+            lane.reader = None
             self.watch.progress.set()
 
     async def close(self) -> None:

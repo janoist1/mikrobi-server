@@ -47,6 +47,9 @@ def check_other(run: Run) -> None:
 
 
 FAULTS = [
+    ("cancelled", "restart", "turn task after stop"),
+    ("cancelled", "brief restart", "turn task after stop"),
+    ("cancelled", "over budget", "FEN-7: stop budget exceeded"),
     ("backpressured", "late abort", "writer bound"),
     ("cancelled", "cancel failure", "server failed with ASR pending"),
     ("cancelled", "live stop", "turn task still alive"),
@@ -160,3 +163,43 @@ async def test_teardown_budget_preserves_failure() -> None:
     assert "teardown exceeded virtual budget" in error.value.__notes__
     assert run.clock.now == 100_000
     assert asyncio.all_tasks() == before and not run.active and not run.clock.pending
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("variant", ["rearm", "legal cleanup"])
+async def test_session_after_stop(variant: str) -> None:
+    run = Run("cancelled", seed=1)
+    loop = asyncio.get_running_loop()
+    factory = loop.get_task_factory()
+    await exchange(run, Other(variant))
+    assert loop.get_task_factory() is factory
+    check_other(run)
+    stop = run.trace.server["server_abort_local_work_stopped"]
+    assert stop == (93001 if variant == "legal cleanup" else 3001)
+    assert run.followup.device["device_listen_started"] > 100001
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("variant", ["rearm", "legal cleanup"])
+async def test_wss_session_after_stop(loopback_tls: TLS, variant: str) -> None:
+    run = Run("cancelled", seed=1)
+    await wss_exchange(run, *loopback_tls, Other(variant))
+    check_other(run)
+
+
+@pytest.mark.asyncio
+async def test_both_assertions() -> None:
+    from tests.harness.observe import Observation
+    from tests.harness.scenario import supervise
+
+    async def fail(message: str) -> None:
+        raise AssertionError(message)
+
+    watch = Observation(Run("normal", seed=1))
+    with pytest.raises(AssertionError, match="server failure") as error:
+        await supervise(
+            watch,
+            asyncio.create_task(fail("server failure")),
+            asyncio.create_task(fail("device failure")),
+        )
+    assert "device failure" in error.value.__notes__

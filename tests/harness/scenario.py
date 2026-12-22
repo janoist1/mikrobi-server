@@ -12,6 +12,8 @@ from tests.harness.transport import Peer, duplex, encode
 from tests.pr_005.model import MANDATORY
 from tests.pr_005.roles import Device
 
+STOP_BUDGET_US = 100_000
+
 
 async def listen(peer: Peer, run: Run) -> None:
     await peer.act("listen", mode="auto", pre=0)
@@ -56,13 +58,16 @@ async def followup(peer: Peer, run: Run, watch: Observation) -> None:
     quiet = asyncio.create_task(peer.port.receive())
     try:
         await run.clock.delay(
-            max(50_000, run.asr.latency + run.model.latency + run.tts.latency) + 1
+            max(STOP_BUDGET_US, run.asr.latency + run.model.latency + run.tts.latency) + 1
         )
         assert not quiet.done(), "FEN-1: traffic during quiet period"
     finally:
         quiet.cancel()
         await asyncio.gather(quiet, return_exceptions=True)
     assert not run.ha.attempts and not run.storage.attempts, "FEN-1: retired effect"
+    assert "server_abort_local_work_stopped" in run.trace.server, (
+        "FEN-7: stop budget exceeded (FEN-6: missing stop)"
+    )
     run.next_turn()
     peer.trace = watch.trace = run.followup
     watch.fenced = False
@@ -144,7 +149,9 @@ def check(run: Run, watch: Observation) -> None:
         assert "server_abort_local_work_stopped" in trace.server, "FEN-6: missing stop"
         start = trace.server["server_abort_received"]
         for stage in ("turn_fenced", "output_dropped", "local_work_stopped"):
-            assert start <= trace.server[f"server_abort_{stage}"] <= start + 100_000, "FEN-7"
+            assert start <= trace.server[f"server_abort_{stage}"] <= start + STOP_BUDGET_US, (
+                "FEN-7: stop budget exceeded"
+            )
         assert run.followup.outcome == "ok"
 
 
@@ -187,9 +194,11 @@ async def supervise(
     try:
         await watch.run.clock.pump(done, io=watch.io)
         errors = [t.exception() for t in tasks if t.done() and not t.cancelled()]
-        for error in errors:
-            if isinstance(error, AssertionError):
-                raise error
+        assertions = [error for error in errors if isinstance(error, AssertionError)]
+        if assertions:
+            for other in assertions[1:]:
+                assertions[0].add_note(str(other))
+            raise assertions[0]
         for error in errors:
             if error is not None:
                 raise error
@@ -223,7 +232,7 @@ async def session(run: Run, device: Port, server: Port, subject: ServerSide) -> 
         services = replace(run.services(), report=watch.report)
         await subject.serve(host, services, run.clock)
 
-    with virtual_only():
+    with virtual_only(watch.created):
         serving = asyncio.create_task(server_side())
         driving = asyncio.create_task(device_side())
         try:
