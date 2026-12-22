@@ -27,8 +27,7 @@ from mikrobi.sessions.core.writer import PASS_US as PASS_US
 REMOTE_US = 1_000_000
 # Member completion, group exit and the owner's done callback.
 UNWIND_PASSES = 3
-# The timer's own task, then one pass per cleanup await, then the unwind.
-JOIN_PASSES = 1 + 2 + UNWIND_PASSES
+JOIN_PASSES = 1 + 2 + UNWIND_PASSES  # The timer's own task, then two cleanup awaits.
 # Preserve the tested 32-level immediate unwind, then rate-limit a child
 # that keeps suppressing cancellation. The cutoff counts the timeout once.
 INTERRUPT_BURST = 32
