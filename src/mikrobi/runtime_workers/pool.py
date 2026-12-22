@@ -86,7 +86,7 @@ class Workers:
     async def _drain(self) -> None:
         leases = tuple(self._active)
         for lease in leases:
-            lease.cancel(self.clock.now + ABORT_US)
+            lease.cancel(lease._clock.now + ABORT_US)
         for lease in leases:
             await lease._released.wait()
         for task in tuple(self._warming):
@@ -131,8 +131,9 @@ class Workers:
     def bind(self, session: Session, *, short: tuple[Effect, ...] = ()) -> "Admission":
         return Admission(self, session, short)
 
-    def bind_linked(self, session: Session) -> "LinkedAdmission":
-        return LinkedAdmission(self, session, ())
+    def bind_linked(self, session: Session, clock: Clock | None = None) -> "LinkedAdmission":
+        """`clock` is the one of the session, if it has another origin than the pool's."""
+        return LinkedAdmission(self, session, (), clock)
 
     def _reserve(self, lease: "Lease", short: tuple[Effect, ...]) -> bool:
         if not self._opened or self._closed:
@@ -175,8 +176,15 @@ class Workers:
 class _Capability:
     """One session capability. Identity checks precede both reservation and dispatch."""
 
-    def __init__(self, pool: Workers, owner: Session, short: tuple[Effect, ...]) -> None:
+    def __init__(
+        self,
+        pool: Workers,
+        owner: Session,
+        short: tuple[Effect, ...],
+        clock: Clock | None = None,
+    ) -> None:
         self._pool = pool
+        self._clock = clock or pool.clock
         self._owner = owner
         self._short = short
 
@@ -188,10 +196,10 @@ class _Capability:
             isinstance(session._admission.principal, DemoPrincipal)
             or not session.live(fence)
             or type(deadline_us) is not int
-            or deadline_us - JOIN_MARGIN_US <= self._pool.clock.now
+            or deadline_us - JOIN_MARGIN_US <= self._clock.now
         ):
             return None
-        lease = kind(self._pool, session, fence, deadline_us, work)
+        lease = kind(self._pool, self._clock, session, fence, deadline_us, work)
         if not self._pool._reserve(lease, self._short):
             session.trace.increment("drops")
             return None
@@ -232,13 +240,14 @@ class Lease:
     def __init__(
         self,
         pool: Workers,
+        clock: Clock,
         session: Session,
         fence: Fence,
         deadline: int,
         work: Callable[..., None],
     ) -> None:
         self._pool = pool
-        self._clock = pool.clock
+        self._clock = clock
         self._session = session
         self._fence = fence
         self._trace = session.trace

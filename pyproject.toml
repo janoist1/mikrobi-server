@@ -482,6 +482,7 @@ critical_patterns = [
     "mikrobi.providers.gateway",
     "mikrobi.providers.gateway.resolver",
     "mikrobi.sessions.core",
+    "typing.Protocol",
 ]
 "mikrobi.dialogue.prompt" = [
     "dataclasses.dataclass",

@@ -357,3 +357,40 @@ async def test_endings_run_while_a_child_floods(children: list[Linked], call: st
         children[0].exited.set()
         await settle()
         assert pool.usage == (0, 0)
+
+
+class Later:
+    """The clock of a session that began when the pool's clock already ran."""
+
+    def __init__(self, clock: Clock) -> None:
+        self._clock, self._origin = clock, clock.now
+
+    @property
+    def now(self) -> int:
+        return self._clock.now - self._origin
+
+    async def delay(self, us: int) -> None:
+        await self._clock.delay(us)
+
+
+@pytest.mark.parametrize("shared", [True, False])
+async def test_deadlines_are_times_of_the_session(children: list[Linked], shared: bool) -> None:
+    """Read on the pool's clock they lie in the past: no lease, and every abort would be late."""
+    clock, peer = Clock(), Peer()
+    await clock.advance(3_600_000_000)
+    own = Later(clock)
+    session = make(peer, own)  # type: ignore[arg-type]
+    async with Workers(clock, linked=serve, warm=load) as pool, reaping(children), session.open():
+        fence = session.start(1, waiting, "failed")
+        await settle()
+        port = pool.bind_linked(session, own if shared else None)
+        lease = port.try_acquire(fence, own.now + 1_000_000, serve)
+        assert (lease is not None) is shared
+        if lease is None:
+            return
+        await settle()
+        session.peer_cancel(fence, "cancelled")
+        await clock.advance(30_000)
+        children[0].exited.set()
+        await settle()
+        assert peer.sent == ["cancelled"] and peer.closed == []

@@ -5,9 +5,11 @@ terminated events. Data lines in one event join with LF. Bound the pending
 event and the entire stream even for comments and unterminated lines.
 
 Inv: a single choice accumulates UTF-8 text and indexed function fragments.
-A JSON-looking prefix is never proof of completion. After finish only one
-optional usage event and the end sentinel are legal. Malformed, truncated
-and empty replies fail closed. Never reuse a decoder after failure or end.
+A JSON-looking prefix is never proof of completion. The very first event may
+have no choice, because some gateways report on the prompt first. After finish
+only one optional usage event and the end sentinel are legal. That event has no
+choice or one that says nothing. Malformed, truncated and empty replies fail
+closed. Never reuse a decoder after failure or end.
 
 Post: release all calls together or none. Each has a unique ID, an offered
 name and exactly one complete, unambiguous JSON object. raw is the exact
@@ -134,6 +136,20 @@ def _usage(value: object) -> int:
     return total
 
 
+def _says_nothing(choices: object) -> bool:
+    """No choice, or the one empty choice that some gateways repeat beside the usage."""
+    if choices == []:
+        return True
+    if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):
+        return False
+    choice = {"finish_reason": None, **choices[0]}
+    return type(choice.get("index")) is int and choice == {
+        "index": 0,
+        "delta": {},
+        "finish_reason": None,
+    }
+
+
 @dataclass(slots=True, repr=False)
 class _Call:
     id: str
@@ -146,7 +162,7 @@ class Reply:
         self._offered = offered
         self._calls: dict[int, _Call] = {}
         self._arguments = self._text = 0
-        self._nonempty = self._finished = False
+        self._nonempty = self._begun = self._finished = False
         self.usage: int | None = None
 
     def accept(self, data: str) -> str:
@@ -155,10 +171,13 @@ class Reply:
         choices = event["choices"]
         if "error" in event or self.usage is not None:
             raise ValueError
+        first, self._begun = not self._begun, True
         if self._finished:
-            if choices != []:
+            if not _says_nothing(choices):
                 raise ValueError
             self.usage = _usage(event["usage"])
+            return ""
+        if first and choices == [] and event.get("usage") is None:
             return ""
         if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):
             raise ValueError

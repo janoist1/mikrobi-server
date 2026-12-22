@@ -318,7 +318,7 @@ async def rejected(rig: Rig, body: bytes) -> None:
         b"data: {\n\n" + GOOD,
         b"event: error\n" + GOOD,
         b":heartbeat\n\n" * 48000 + GOOD,
-        event(choices=[]) + GOOD,
+        event(choices=[]) * 2 + GOOD,
         event(choices=[{"index": True, "delta": {}}]) + GOOD,
         delta(content=3) + GOOD,
         delta(function_call={}) + GOOD,
@@ -523,7 +523,7 @@ async def test_redacted_failure(rig: Rig, caplog: pytest.LogCaptureFixture, fail
 )
 async def test_config_rejected_without_disclosure(field: str, value: str) -> None:
     with pytest.raises(ValueError, match="^invalid gateway configuration$"):
-        replace(CONFIG, **{field: value})
+        replace(CONFIG, **{field: value})  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("reason", ["duplicate", "empty", "hook"])

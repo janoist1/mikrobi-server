@@ -58,6 +58,8 @@ the turn ended nothing more is delivered, and the bytes are freed by the next
 receive or with the lease. Any other exit drops the tail at once. One child, one
 link, one lease: a child whose lease was handed out but never started is
 replaced, not reused.
+The deadlines of a lease and of its session's abort are times of one clock. If the
+session's clock has another origin than the pool's, give it to bind_linked.
 Workers(warm=hook) runs a synchronous function of the same module in each child
 before it is offered. Its result is dropped. A hook that raises, exits, needs over
 5 s or returns an awaitable or a generator makes the child unavailable.

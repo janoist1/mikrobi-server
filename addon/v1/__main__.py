@@ -6,7 +6,8 @@
     --households 2 --devices 1
 
 Everything it needs is made at the start in a new private directory and deleted at the end:
-secrets, key and certificate. It reads no configuration, no environment and no household.
+secrets, key and certificate. It reads no configuration and no household. Of the environment it
+uses only PATH, to find openssl. A provider set of its own may read more (tools/talk/live.py).
 
 stdout has one JSON object per line. The first one is `ready`, and robots may connect then:
 
@@ -28,7 +29,7 @@ from argparse import ArgumentParser, Namespace
 from asyncio import Event, get_running_loop, run
 from collections.abc import Callable
 from contextlib import suppress
-from os import read
+from os import defpath, environ, read
 from pathlib import Path
 from subprocess import DEVNULL
 from subprocess import run as run_process
@@ -75,8 +76,16 @@ def certify(root: Path) -> None:
     command = "openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=mikrobi-sim".split()
     names = "subjectAltName=IP:127.0.0.1,DNS:localhost"
     command += ["-addext", names, "-keyout", "server.key", "-out", "ca.crt"]
+    # A provider set may have its keys in the environment. They are none of openssl's business.
     run_process(
-        command, cwd=root, stdin=DEVNULL, stdout=DEVNULL, stderr=DEVNULL, check=True, timeout=15
+        command,
+        cwd=root,
+        env={"PATH": environ.get("PATH", defpath)},
+        stdin=DEVNULL,
+        stdout=DEVNULL,
+        stderr=DEVNULL,
+        check=True,
+        timeout=15,
     )
     (root / "server.key").chmod(0o600)
 

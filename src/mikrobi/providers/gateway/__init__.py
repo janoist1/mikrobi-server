@@ -1,7 +1,8 @@
 """SV-014 interface 3. Use client.open_gateway once around all device sessions.
 
-Pre: one loop, injected HTTPS chat-completions URL, one AccessControl and
-the session clock. Await gateway.stream inside TurnWork with a live turn
+Pre: one loop, injected HTTPS chat-completions URL, one AccessControl or other
+Account and the session clock. Config(loopback_http=True) also takes plain
+HTTP, but only to 127.0.0.1. Await gateway.stream inside TurnWork with a live turn
 fence and a Prompt built for that exact fence and device scope. Supply only
 owner-authorized function definitions. The synchronous text sink checks the
 fence and returns False on pressure. It never waits or performs a tool action.

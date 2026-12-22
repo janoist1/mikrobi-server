@@ -5,6 +5,7 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from json import dumps
+from typing import Protocol
 
 from aiohttp import (
     ClientHandlerType,
@@ -19,8 +20,9 @@ from aiohttp.abc import AbstractStreamWriter
 from aiohttp.connector import Connection
 
 from mikrobi.dialogue.prompt import Prompt
-from mikrobi.identity.admission import AccessControl, Admission
+from mikrobi.identity.admission import Admission
 from mikrobi.identity.principals import DemoPrincipal
+from mikrobi.identity.quotas import Reservation
 from mikrobi.providers.gateway.resolver import Resolver
 from mikrobi.providers.gateway.stream import ATTEMPT_UNITS, MAX_TOKENS, Events, Reply, ToolCall
 from mikrobi.sessions.core.ports import Clock, Fence, wait_until
@@ -36,11 +38,40 @@ type Functions = tuple[dict[str, object], ...]
 type Slot = tuple[str, str]  # Household and device.
 
 
+def _allowed(endpoint: str, loopback_http: bool) -> bool:
+    """HTTPS to anyone. Plain HTTP only on request and only to the literal 127.0.0.1, because
+    a name can resolve to another machine."""
+    scheme, _, rest = endpoint.partition("://")
+    authority = rest.split("/")[0]
+    if scheme == "https":
+        return bool(authority)
+    host, colon, port = authority.partition(":")
+    local = host == "127.0.0.1" and (port.isdigit() if colon else True)
+    return loopback_http is True and scheme == "http" and local
+
+
+class Account(Protocol):
+    """The part of SV-005 AccessControl that pays for an attempt."""
+
+    def is_current(self, admission: Admission) -> bool:
+        """False once the admission is void."""
+        ...
+
+    def reserve_usage(self, admission: Admission, units: int) -> Reservation | None:
+        """Book the units before the request. None refuses it."""
+        ...
+
+    def settle_usage(self, reservation: Reservation, used: int) -> bool:
+        """Charge the use. It is the whole reservation if the gateway reported none."""
+        ...
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class Config:
     endpoint: str
     model: str
     key: str
+    loopback_http: bool = False
 
     def __post_init__(self) -> None:
         if (
@@ -53,8 +84,7 @@ class Config:
                 or " " in value
                 for value in (self.endpoint, self.model, self.key)
             )
-            or not self.endpoint.startswith("https://")
-            or not self.endpoint[8:].split("/")[0]
+            or not _allowed(self.endpoint, self.loopback_http)
             or "@" in self.endpoint
             or "#" in self.endpoint
         ):
@@ -70,9 +100,7 @@ def _serialize(value: object) -> str:
 
 
 @asynccontextmanager
-async def open_gateway(
-    config: Config, access: AccessControl, clock: Clock
-) -> AsyncIterator["Gateway"]:
+async def open_gateway(config: Config, access: Account, clock: Clock) -> AsyncIterator["Gateway"]:
     async with TaskGroup() as jobs:
         resolver = Resolver(jobs)
         try:
@@ -135,7 +163,7 @@ class Gateway:
     def __init__(
         self,
         config: Config,
-        access: AccessControl,
+        access: Account,
         clock: Clock,
         pool: ClientSession,
         jobs: TaskGroup,
