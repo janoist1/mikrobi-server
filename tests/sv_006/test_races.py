@@ -402,7 +402,10 @@ async def test_dispatch_cannot_reopen_before_ack() -> None:
     dispatched: list[int] = []
 
     async def work(f: Fence) -> str:
-        ending.set()
+        # Wake the reader after group exit is runnable, before terminal commit.
+        task = asyncio.current_task()
+        assert task is not None
+        task.add_done_callback(lambda _: ending.set())
         return "end"
 
     def dispatch(deadline: int) -> None:
@@ -484,3 +487,107 @@ async def test_dispatch_crossing_preserves_cancel_order() -> None:
         session.start(2, done, "stop")
         await clock.advance(1_000_000)
         assert peer.sent[-1] == "end" and not peer.closed
+
+
+async def test_abort_starts_all_cleanup_together() -> None:
+    clock, peer = Clock(), Peer()
+    session = make(peer, clock)
+    started: dict[str, int] = {}
+    finished: dict[str, int] = {}
+
+    async def cleanup(name: str) -> None:
+        started[name] = clock.now
+        await clock.delay(60_000)
+        finished[name] = clock.now
+
+    async def child(f: Fence) -> None:
+        try:
+            await waiting(f)
+        finally:
+            await cleanup("child")
+
+    async def work(f: Fence) -> str:
+        assert session.spawn(f, child)
+        try:
+            return await waiting(f)
+        finally:
+            await cleanup("parent")
+
+    async with session.open():
+        f = session.start(1, work, "stop")
+        await settle()
+        assert session.peer_cancel(f, "ack")
+        await clock.advance(60_000)
+        mark = session.trace.markers["server_abort_local_work_stopped"]
+        await clock.advance(60_000)
+        assert started == {"parent": 0, "child": 0}
+        assert finished == {"parent": 60_000, "child": 60_000} and mark == 60_001
+        assert session.trace.counters.get("timeouts", 0) == 0
+        assert not peer.closed and peer.sent == ["ack"]
+        session.start(2, done, "stop")
+        await settle()
+        assert peer.sent == ["ack", "end"]
+
+
+@pytest.mark.parametrize("source", ["child", "mailbox"])
+async def test_admitted_stream_failure_retires_turn(source: str) -> None:
+    clock, peer = Clock(), Peer()
+    session = make(peer, clock)
+    retired = asyncio.Event()
+
+    def fail() -> None:
+        assert session.retire(stream)
+        retired.set()
+        raise RuntimeError("synthetic")
+
+    async def child(token: Fence) -> None:
+        fail()
+
+    async def work(f: Fence) -> str:
+        if source == "child":
+            assert session.spawn(stream, child)
+        else:
+            assert session.post(stream, fail)
+        await retired.wait()
+        return "end"
+
+    async with session.open():
+        f = session.start(1, work, "failed")
+        stream = session.stream(f, 2)
+        await settle()
+        assert retired.is_set()
+        assert peer.sent == ["failed"]
+        assert not session.live(f) and not session.send(stream, "late")
+        assert session.acknowledge(f)
+        session.start(2, done, "stop")
+        await settle()
+        assert peer.sent == ["failed", "end"]
+
+
+async def test_unopened_mailbox_rejects_posts() -> None:
+    session = make(Peer(), Clock())
+    assert session.mailbox_depth == 0
+    assert not session.post(Fence(object(), 1), lambda: pytest.fail("unopened"))
+
+
+async def test_ready_child_loses_to_abort() -> None:
+    clock, peer = Clock(), Peer()
+    session = make(peer, clock)
+    ready = asyncio.Event()
+    resumed = asyncio.Event()
+
+    async def child(f: Fence) -> None:
+        await ready.wait()
+        resumed.set()
+
+    async def work(f: Fence) -> str:
+        assert session.spawn(f, child)
+        return await waiting(f)
+
+    async with session.open():
+        f = session.start(1, work, "stop")
+        await settle()
+        ready.set()
+        assert session.peer_cancel(f, "ack")
+        await settle()
+        assert not resumed.is_set() and peer.sent == ["ack"]

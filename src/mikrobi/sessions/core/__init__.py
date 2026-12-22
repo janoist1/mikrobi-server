@@ -13,6 +13,9 @@ Only the owning loop transitions state. start(number, work, failure_cancel)
 requires the next turn and a settled predecessor. It returns a turn Fence.
 TurnWork runs ASR, dialogue, TTS and output, returns an encoded turn_end,
 and uses spawn(fence, child) for all concurrent local work. No detached tasks.
+The fence cancels TurnWork and each child in the same loop step. They share
+one cleanup deadline. An exception from a child or effect that started live
+fails its owning turn even if the stream retired during execution.
 WorkerAdmission.try_acquire reserves before submission. SV-052 owns blocking
 work, hard containment and slot recovery. Local cleanup must be cancellable
 at every await. At the 100 ms cutoff the socket closes and the owner keeps
@@ -24,7 +27,7 @@ class. The adapter owns remote completion with the absolute 1 s target.
 Carry the original Fence across every await. Check live(fence) immediately
 before effects, including provider dispatch. stream(turn, id) issues a narrower
 token until retire(stream) after its last write. Never upgrade a stale token.
-post(fence, effect) alone is thread safe. False means backpressure or stale.
+post(fence, effect) alone is thread safe. False means unopened, full or stale.
 The mailbox accepts 28 ordinary events plus four reserved for controls.
 All effects are synchronous, small and nonblocking. A fence withdraws pending
 effects before cleanup. No overlap with a retiring task, even on failure.

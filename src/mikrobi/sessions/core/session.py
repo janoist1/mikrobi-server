@@ -25,7 +25,10 @@ REMOTE_US = 1_000_000
 class Session:
     """Pre: committed admission and negotiated limits. Post: open exits fully joined.
 
-    Inv: one epoch, one writer, at most one turn group. The latest turn remains
+    Inv: one epoch, one writer, at most one turn group. The fence cancels
+    every member before yielding. Only the supervisor joins them.
+    Work admitted while live can fail its owning turn even if it retires
+    its stream before raising. The latest turn remains
     addressable for crossing controls after retirement but cannot authorize work.
     """
 
@@ -48,7 +51,7 @@ class Session:
         self._latest: Fence | None = None
         self._stream: Fence | None = None
         self._task: Task[None] | None = None
-        self._running: set[Task[None]] = set()
+        self._running: dict[Task[None], None] = {}
         self._cutoff: Task[None] | None = None
         self._ack_timer: Task[None] | None = None
         self._controls: dict[Write, Task[None]] = {}
@@ -61,8 +64,8 @@ class Session:
     async def open(self) -> AsyncIterator[None]:
         if self._opened:
             raise RuntimeError("session already used")
-        self._opened = True
         self._mail = Mailbox(self._clock, self._deliver)
+        self._opened = True
         failure: Exception | CancelledError | None = None
         async with TaskGroup() as group:
             self._group = group
@@ -138,7 +141,7 @@ class Session:
 
     @property
     def mailbox_depth(self) -> int:
-        return self._mail.depth
+        return self._mail.depth if self._opened else 0
 
     def start(
         self,
@@ -205,14 +208,15 @@ class Session:
         return True
 
     def post(self, fence: Fence, effect: Effect, priority: Priority = Priority.NORMAL) -> bool:
-        return self._mail.offer(fence, effect, priority)
+        return self._opened and self._mail.offer(fence, effect, priority)
 
     def _deliver(self, fence: Fence, effect: Effect) -> None:
         if self.live(fence):
+            owner = self._latest
             try:
                 effect()
             except (Exception, CancelledError):
-                self._fail(fence)
+                self._fail(owner)
 
     def mark(self, fence: Fence, name: str, *, sample: int | None = None) -> bool:
         if not self.live(fence):
@@ -226,19 +230,19 @@ class Session:
         return self._writer.put(Write(fence, frame, priority, self._clock.now), self.trace)
 
     async def _run(self, token: Fence, work: TurnWork) -> None:
-        if not self.live(token):
-            return
+        end: str | None = None
+
+        async def main(turn: Fence) -> None:
+            nonlocal end
+            end = await work(turn)
+
+        # Turn work shares the children's cancellation budget and join.
         async with TaskGroup() as children:
             self._children = children
-            try:
-                end = await work(token)
-            except (Exception, CancelledError):
-                self._fail(token)
-                # The group must see cancellation even if work failed or caught it.
-                raise CancelledError from None
-            if not self.live(token):
-                raise CancelledError
+            if not self.spawn(token, main):
+                return
         if self.live(token):
+            assert end is not None
             self._finishing = True
             self._mail.bind(self.trace)
             terminal = Write(token, end, Priority.CLOSE, self._clock.now)
@@ -256,20 +260,21 @@ class Session:
             # The last child can finish before the parent resumes from group exit.
             pending.close()
             return False
-        self._running.add(task)
-        task.add_done_callback(self._running.discard)
+        self._running[task] = None
+        task.add_done_callback(self._running.pop)
         return True
 
     async def _child(self, fence: Fence, child: Child) -> None:
         if self.live(fence):
+            owner = self._latest
             try:
                 await child(fence)
             except (Exception, CancelledError):
-                self._fail(fence)
+                self._fail(owner)
 
-    def _fail(self, fence: Fence) -> None:
-        if self.live(fence):
-            self.cancel(fence, self._failure)
+    def _fail(self, owner: Fence | None) -> None:
+        if owner is not None and self.live(owner):
+            self.cancel(owner, self._failure)
 
     def _joined(self, task: Task[None]) -> None:
         if task is not self._task:
@@ -311,7 +316,7 @@ class Session:
         elif self._task.done():
             self._joined(self._task)
         else:
-            self._task.cancel()
+            self._cancel_members()
             self._cutoff = self._group.create_task(self._interrupt(self._task, start + ABORT_US))
         pending, self._dispatch = self._dispatch, {}
         for provider, dispatch in pending.items():
@@ -322,18 +327,20 @@ class Session:
             else:
                 self.trace.dispatch(provider, True)
 
+    def _cancel_members(self) -> None:
+        # Cancel in spawn order, even if a member is already ready to resume.
+        for member in tuple(self._running):
+            member.cancel()
+
     async def _interrupt(self, task: Task[None], deadline: int) -> None:
         """Interrupt cooperative cleanup that exhausted the original local budget."""
         await self._clock.delay(max(0, deadline - self._clock.now))
         if self._task is task and not task.done():
             self.trace.increment("timeouts")
             self.close(1011)
-            # Each cancellation can enter another asynchronous finally. A group
-            # already joining children won't propagate these further interrupts.
+            # Each cancellation can enter another asynchronous finally.
             while not task.done():
-                for child in tuple(self._running):
-                    child.cancel()
-                task.cancel()
+                self._cancel_members()
                 await self._clock.delay(0)
 
     def cancel(self, fence: Fence, frame: str) -> bool:
