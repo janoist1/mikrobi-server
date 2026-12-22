@@ -1,4 +1,4 @@
-# PR-016 · services-v1.0-rc5
+# PR-016 · services-v1.0-rc6
 
 These rules supplement [Device services](../../docs/PROTOCOL.md#device-services)
 and [ENV-1 through ENV-5](../v1/lifecycle.md). Each durable transition is a
@@ -41,8 +41,9 @@ crash boundary. Use independent monotonic clocks in milliseconds.
    Post: return busy for all mutations until 900 s after the later of boot
    and loss detection. Each reboot restarts an open quarantine. At expiry
    create a fresh empty ledger and durably close quarantine. Subsequent
-   boots use E5. Invariant: with E2 and E5, dispatch at most once per key
-   within the retry and delivery margin.
+   boots use E5. Invariant: E2 and E5 leave a 300 s delivery margin.
+   Dispatch at most once per key assumes each retry reaches D less than
+   300 s after S sends it.
 
 ## Jobs
 
@@ -56,8 +57,12 @@ crash boundary. Use independent monotonic clocks in milliseconds.
    states to alternate. Lower progress in the current revision triggers S
    readback without acknowledgement. Invariant: identical reports are
    duplicates. After done, failed or cancelled every other report conflicts,
-   even at lower progress. On conflict, lower progress or a future D revision S calls
-   job.status, then publishes revision + 1 or uses a new job ID at 4294967295.
+   even at lower progress. On conflict, lower progress or a future D revision,
+   S calls `job.status`. S does the same if its `job` lacks a `job_ack` on
+   a live socket at the [catalog](catalog.json) deadline (5 s from send).
+   Take the maximum of S's revision and D's revision returned by `job.status`.
+   At a maximum of 4294967295 S uses a new job ID. Otherwise S publishes
+   the maximum plus one and resumes normal delivery.
 3. **J3 Delivery.** Pre: at most one outstanding report per job per direction
    on this socket. Post: replace any waiting checkpoint with the latest,
    send it when the outstanding report is acknowledged. A job_ack confirms
@@ -74,6 +79,7 @@ crash boundary. Use independent monotonic clocks in milliseconds.
    including reselection of a build. D accepts only a selection above its
    persisted last conclusion and no lower than the highest selection seen.
    Persist that high-water mark even across withdrawal, replacement and reboot.
+   S can recover D's highest selection from `status`. SV-043 owns the field.
    D checks board, layout, format, bootloader and app/pack/store compatibility.
    Ignore unknown manifest members.
    Post: idle becomes offered, or immediately confirmed for the running
@@ -95,9 +101,11 @@ crash boundary. Use independent monotonic clocks in milliseconds.
    for this selection. Invariant: never boot unverified bytes. At every
    boundary retain a bootable compatible confirmed slot and its assets.
    Never erase NVS.
-4. **R4 Decide.** Pre: pending-boot. Post: healthy local checks within 30 s
-   confirm. Local failure, another reset or 30 s without local health rolls
-   back. Invariant: server failure alone never invalidates local health.
+4. **R4 Decide.** Pre: pending-boot. Post: if local checks pass within 30 s,
+   mark the candidate slot valid first, then persist confirmed. A candidate
+   that boots in pending-boot with its slot already valid persists confirmed.
+   Before the validity mark, local failure, reset or 30 s without local health
+   rolls back. Invariant: server failure alone never invalidates local health.
    Reset preserves all other phases except the R2 and R3 cases.
 
 ## HTTPS and notifications

@@ -32,6 +32,8 @@ def verified(manifest: Object, image: bytes) -> bool:
 
 @dataclass(frozen=True)
 class Slot:
+    """Valid bytes passed verification. Confirmed records the bootloader validity mark."""
+
     content: bytes = b""
     valid: bool = False
     confirmed: bool = False
@@ -88,9 +90,10 @@ class Release:
     def health(self, local_ok: bool, elapsed_ms: int) -> Release:
         if self.phase != "pending-boot":
             return self
+        if self.slots[self.running].confirmed:
+            return self.conclude("confirmed")
         if local_ok and elapsed_ms <= 30000:
-            valid = self.write(self.running, replace(self.slots[self.running], confirmed=True))
-            return valid.conclude("confirmed")
+            return self.step("mark-valid").conclude("confirmed")
         return self.rollback()
 
     def rollback(self) -> Release:
@@ -115,6 +118,10 @@ class Release:
                 return replace(self, phase="pending-boot", running=self.selected)
             case (("selected" | "pending-boot"), "boot-previous"):
                 return self.rollback()
+            case "pending-boot", "mark-valid":
+                return self.write(self.running, replace(self.slots[self.running], confirmed=True))
+            case "pending-boot", "boot-candidate" if self.slots[self.running].confirmed:
+                return self.conclude("confirmed")
             case "pending-boot", ("healthy" | "reset" | "fail" | "timeout"):
                 return self.health(event == "healthy", 30000)
             case _:

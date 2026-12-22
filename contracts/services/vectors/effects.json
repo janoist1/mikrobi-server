@@ -147,7 +147,7 @@
     {"action":"loss","expect":"restarted","count":0},
     {"action":"advance","expect":"advanced","ms":599997},
     {"action":"send","expect":"sent","id":"a","new":false,"readback":false},
-    {"action":"advance","expect":"advanced","ms":3},
+    {"action":"advance","expect":"advanced","ms":299999},
     {"action":"call","expect":"busy","actor":{"household":"h1","device":"d1","mode":"robot"},"message":{"type":"call","v":1,"sid":"s2","id":"a","name":"volume","args":{"level":1},"ttl_ms":10}},
     {"action":"claim","expect":"blocked","id":"a"}
   ]},

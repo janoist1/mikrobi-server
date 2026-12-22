@@ -167,10 +167,13 @@
         {"properties":{"action":{"enum":["restart"]}},"required":[]},
         {"properties":{"action":{"enum":["job"]}},"required":["actor","message","sender","ack"]},
         {"properties":{"action":{"enum":["job_ack","queue"]}},"required":["actor","message","sender"]},
-        {"properties":{"action":{"enum":["resolve"]}},"required":["actor","message"]}
+        {"properties":{"action":{"enum":["resolve"]}},"required":["actor","message","device_revision"]},
+        {"properties":{"action":{"enum":["advance"]}},"required":["ms"]}
       ],
       "properties": {
-        "action": {"enum":["job","job_ack","restart","queue","resolve"]},
+        "action": {"enum":["job","job_ack","restart","queue","resolve","advance"]},
+        "device_revision": {"$ref":"#/$defs/uint"},
+        "ms": {"$ref":"#/$defs/uint"},
         "actor": {"$ref":"#/$defs/scope"},
         "sender": {"enum":["S","D"]},
         "message": {"type":"object"},
@@ -249,6 +252,7 @@
             "select",
             "boot-candidate",
             "boot-previous",
+            "mark-valid",
             "reset",
             "timeout",
             "stall",
@@ -282,6 +286,7 @@
                 "select",
                 "boot-candidate",
                 "boot-previous",
+                "mark-valid",
                 "reset",
                 "timeout",
                 "stall",

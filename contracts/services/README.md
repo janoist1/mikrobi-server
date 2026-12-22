@@ -1,4 +1,4 @@
-# PR-016 · services-v1.0-rc5
+# PR-016 · services-v1.0-rc6
 
 Use [Device services](../../docs/PROTOCOL.md#device-services) and the numbered
 [lifecycle](lifecycle.md) together. Only synthetic examples are present. No
@@ -60,8 +60,10 @@ actor and message ID. Restart preserves durable state only.
   Restart increments the socket from s1 to s2 and so on. Resend lists latest
   progress by direction. Progress on an ack step identifies the newly sent
   checkpoint. Higher revisions retire older reports in both directions on
-  queue and on authorized receipt. The `resolve` step completes status
-  readback and gives S's next publication rule. Each case uses job j.
+  queue and on authorized receipt. Advance adds ms on the live socket while
+  S waits for an ack. In `resolve`, `device_revision` is the revision read
+  from `job.status`. The `revision+1` result uses the higher revision per J2.
+  Each case uses job j.
 - [Releases](vectors/release.json) start idle, running and selecting confirmed
   slot 0 containing ASCII old, with empty slot 1 and synthetic marker 1.
   Last starts at -1 (no concluded selection). Use ASCII image bytes. Local
@@ -69,8 +71,10 @@ actor and message ID. Restart preserves durable state only.
   Compare running and selected slot indexes after each step. Preserve the
   marker and confirmed fallback. Expect names a phase, outcome a durable
   conclusion. Use `boot-candidate` or `boot-previous` to identify the app
-  that started after selection. A reset during pending-boot returns to the previous
-  app. Timeout in pending-boot supplies no healthy local observation.
+  that started after selection. `mark-valid` pauses a successful local health
+  check after the bootloader validity write and before outcome persistence.
+  A reset before that write returns to the previous app. Timeout in
+  pending-boot supplies no healthy local observation.
 - [Notifications](vectors/notify.json) begin with an unfinished turn. A new
   sid means reconnect. Blocked suppresses D's send. Skip suppresses S's
   effect and spoken response. End records receipt of turn_end. Advance adds ms.

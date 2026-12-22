@@ -17,6 +17,7 @@ OWNER = Scope("h1", "d1", "robot")
 KEY = Key(OWNER, "j")
 ASSIGN = Update(1, "queued", 0)
 REPORT = Update(1, "uploading", 20)
+ACK_MS = read(Path("contracts/services/catalog.json"))["job"]["timeout_ms"]
 
 
 def check_revision(job: Job, high: int) -> None:
@@ -71,6 +72,9 @@ def test_job_vectors(case: Object) -> None:
             assert job.outbox.reconnect(f"s{socket}") == step.get("resend", {})
             assert step["expect"] == "restarted"
             continue
+        if step["action"] == "advance":
+            assert job.advance(step["ms"], ACK_MS) == step["expect"]
+            continue
         actor = Scope(**step["actor"])
         msg = step["message"]
         sender = step.get("sender", "S")
@@ -80,7 +84,9 @@ def test_job_vectors(case: Object) -> None:
                 outcome = reply.outcome
                 assert reply.ack is step["ack"]
             case "resolve":
-                outcome = job.resolve(actor, msg["name"], msg["args"]["id"])
+                outcome = job.resolve(
+                    actor, msg["name"], msg["args"]["id"], step["device_revision"]
+                )
             case "queue":
                 outcome = job.queue(sender, update(msg))
             case "job_ack":
@@ -101,13 +107,33 @@ def test_job_restart() -> None:
         duplicate = job.receive(OWNER, "j", sender, update)
         assert duplicate.ack and duplicate.outcome == "duplicate"
     assert job.intent == ASSIGN and job.checkpoint == REPORT
-    assert job.resolve(OWNER, "job.status", "j") == "ignored"
+    assert job.resolve(OWNER, "job.status", "j", 1) == "ignored"
     assert not job.receive(OWNER, "j", "D", replace(REPORT, revision=2)).ack
-    assert job.restart().resolve(OWNER, "job.status", "j") == "revision+1"
+    assert job.restart().resolve(OWNER, "job.status", "j", 2) == "revision+1"
     assert not job.receive(OWNER, "j", "S", replace(ASSIGN, revision=3)).ack
-    assert job.resolve(OWNER, "job.status", "j") == "revision+1"
-    assert job.receive(OWNER, "j", "S", replace(ASSIGN, revision=2)).ack
+    assert job.resolve(OWNER, "job.status", "j", 2) == "revision+1"
+    assert not job.receive(OWNER, "j", "S", replace(ASSIGN, revision=2)).ack
+    assert job.receive(OWNER, "j", "S", replace(ASSIGN, revision=3)).ack
     assert job.restart().checkpoint is None
+
+
+def test_silent_device_ahead() -> None:
+    server, device = Job(KEY), Job(KEY)
+    restored = replace(ASSIGN, revision=3)
+    assert device.receive(OWNER, "j", "S", replace(ASSIGN, revision=5)).ack
+    assert server.queue("S", restored) == "sent"
+    assert not device.receive(OWNER, "j", "S", restored).ack
+    assert server.advance(5000, ACK_MS) == "readback"
+    assert server.queue("S", replace(ASSIGN, revision=4)) == "conflict"
+    assert device.intent
+    assert server.resolve(OWNER, "job.status", "j", device.intent.revision) == "revision+1"
+    recovered = replace(ASSIGN, revision=6)
+    assert server.queue("S", recovered) == "sent"
+    assert device.receive(OWNER, "j", "S", recovered).ack
+    assert server.outbox.ack(OWNER, "j", "D", 6, "s1") == "acked"
+    cancel = Update(7, "cancelled", 0)
+    assert server.queue("S", cancel) == "sent"
+    assert device.receive(OWNER, "j", "S", cancel).ack
 
 
 class Jobs(RuleBasedStateMachine):
@@ -132,11 +158,13 @@ class Jobs(RuleBasedStateMachine):
             assert reply.outcome == ("denied" if foreign else "stale")
             assert self.job == before
         elif revision > self.high:
-            if sender == "S" and (not before.conflict or not before.intent):
+            if sender == "S" and not before.conflict:
                 self.high = revision
                 assert reply.ack and self.job.intent == update
             elif sender == "D":
                 assert reply.outcome == "readback"
+            else:
+                assert reply.outcome == "conflict"
         else:
             prior = before.intent if sender == "S" else before.checkpoint
             if prior == update:
@@ -156,10 +184,10 @@ class Jobs(RuleBasedStateMachine):
     def restart(self) -> None:
         self.job = self.job.restart()
 
-    @rule()
-    def readback(self) -> None:
-        if self.job.resolve(OWNER, "job.status", "j") == "revision+1":
-            self.high += 1
+    @rule(device_revision=st.integers(0, 5))
+    def readback(self, device_revision: int) -> None:
+        if self.job.resolve(OWNER, "job.status", "j", device_revision) == "revision+1":
+            self.high = max(self.high, device_revision) + 1
             assert self.job.receive(OWNER, "j", "S", replace(ASSIGN, revision=self.high)).ack
 
     @invariant()

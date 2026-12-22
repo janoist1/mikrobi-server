@@ -127,5 +127,14 @@
     {"action":"reset","expect":"idle","running":0,"selected":0},
     {"action":"offer","expect":"idle","manifest":{"id":"a","board":"t25s","layout":"dual","build_id":"b2","size":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","image_format":"esp-app","bootloader":"rollback","app":"app2","pack":"pack1","store":"store1","range":false,"selection":1},"running":0,"selected":0,"last":-1},
     {"action":"offer","expect":"offered","running":0,"selected":0,"manifest":{"id":"a","board":"t25s","layout":"dual","build_id":"b2","size":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","image_format":"esp-app","bootloader":"rollback","app":"app2","pack":"pack1","store":"store1","range":false,"selection":2}}
+  ]},
+  {"id":"reset-after-valid","owner":{"household":"h1","device":"d1","mode":"robot"}, "steps":[
+    {"action":"offer","expect":"offered","manifest":{"id":"a","board":"t25s","layout":"dual","build_id":"b2","size":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","image_format":"esp-app","bootloader":"rollback","app":"app2","pack":"pack1","store":"store1","range":false,"selection":1},"running":0,"selected":0},
+    {"action":"download","expect":"downloading","running":0,"selected":0},
+    {"action":"finish","expect":"verified","image":"abc","running":0,"selected":0},
+    {"action":"select","expect":"selected","running":0,"selected":1},
+    {"action":"boot-candidate","expect":"pending-boot","running":1,"selected":1},
+    {"action":"mark-valid","expect":"pending-boot","running":1,"selected":1,"last":-1},
+    {"action":"boot-candidate","expect":"idle","outcome":"confirmed","last":1,"running":1,"selected":1}
   ]}
 ]}

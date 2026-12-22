@@ -34,7 +34,7 @@ def check_slots(state: Release) -> None:
     )
     running = state.slots[state.running]
     assert running.valid and running.content, "unverified boot"
-    assert running.confirmed == (state.phase != "pending-boot")
+    assert running.confirmed or state.phase == "pending-boot"
     assert state.slots[state.selected].valid, "unverified selection"
     if state.phase in ("selected", "pending-boot"):
         assert state.manifest
@@ -47,11 +47,14 @@ def check_release(state: Release) -> None:
     if state.phase == "selected":
         candidate = state.step("boot-candidate")
         assert candidate.phase == "pending-boot" and candidate.running == state.selected
+        assert not candidate.slots[candidate.running].confirmed
         fallback = state.step("boot-previous")
         assert fallback.outcome == "rolled-back" and fallback.running == state.running
         return
     recovered = state.step("reset")
-    if state.phase == "pending-boot":
+    if state.phase == "pending-boot" and state.slots[state.running].confirmed:
+        assert recovered == state.conclude("confirmed")
+    elif state.phase == "pending-boot":
         assert recovered.outcome == "rolled-back" and recovered.running != state.running, (
             "no rollback"
         )
@@ -72,6 +75,8 @@ def test_release_vectors(case: Object) -> None:
         else:
             state = state.step(step["action"], step.get("manifest"), step.get("image", "").encode())
         assert state.phase == step["expect"]
+        if state.phase == "pending-boot" and step["action"] in ("boot-candidate", "mark-valid"):
+            assert state.slots[state.running].confirmed == (step["action"] == "mark-valid")
         for field in ("last", "outcome", "attempts", "running", "selected"):
             if field in step:
                 assert getattr(state, field) == step[field]
@@ -143,6 +148,7 @@ class Releases(RuleBasedStateMachine):
                 "fail",
                 "finish",
                 "healthy",
+                "mark-valid",
                 "erase",
             ]
         )
