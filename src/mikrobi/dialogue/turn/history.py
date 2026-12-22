@@ -1,0 +1,84 @@
+"""What was really said. A reply counts up to the last sentence that the device has played."""
+
+from collections import deque
+from json import dumps
+
+INTERRUPTED = "[félbeszakítva]"
+MAX_EXCHANGES = 12
+
+
+def json_bytes(text: str) -> int:
+    """The size in the gateway's request, where quotes and line breaks are escaped."""
+    return len(dumps(text, ensure_ascii=False).encode())
+
+
+class Spoken:
+    """One question and the reply to it, on the sample clock of the reply stream.
+
+    Pre: say() in stream order with the exclusive end of each segment, close()
+    after the last one. progress() may come at any time, also after the fence.
+    Inv: the played position only grows. The text is a prefix of the reply that
+    ends with a sentence, or the whole reply.
+    """
+
+    def __init__(self, question: str) -> None:
+        self.question = question
+        self._segments: list[tuple[int, str, bool]] = []
+        self._closed = False
+        self._played = 0
+
+    def say(self, end: int, text: str, sentence_end: bool) -> None:
+        self._segments.append((end, text, sentence_end))
+
+    def close(self) -> None:
+        self._closed = True
+
+    def progress(self, played: int) -> None:
+        self._played = max(self._played, played)
+
+    @property
+    def interrupted(self) -> bool:
+        return not self._closed or any(end > self._played for end, _, _ in self._segments)
+
+    @property
+    def text(self) -> str:
+        heard = [segment for segment in self._segments if segment[0] <= self._played]
+        while heard and self.interrupted and not heard[-1][2]:
+            heard.pop()
+        return " ".join(text for _, text, _ in heard)
+
+
+class History:
+    """One conversation. A reply of which no sentence was played leaves no trace."""
+
+    def __init__(self) -> None:
+        self._replies: deque[Spoken] = deque(maxlen=MAX_EXCHANGES)
+        self.started = False
+        """Something was asked, even if the answer was cut off before its first sentence."""
+
+    def open(self, question: str) -> Spoken:
+        self.started = True
+        spoken = Spoken(question)
+        heard = [reply for reply in self._replies if reply.text]
+        self._replies.clear()
+        self._replies.extend((*heard, spoken))
+        return spoken
+
+    def clear(self) -> None:
+        self.started = False
+        self._replies.clear()
+
+    def context(self, room: int) -> str:
+        """The latest exchanges, oldest first, in at most `room` bytes of JSON."""
+        lines: deque[str] = deque()
+        for reply in reversed(self._replies):
+            if not (text := reply.text):
+                continue
+            mark = f" {INTERRUPTED}" if reply.interrupted else ""
+            line = f"Kérdés: {reply.question}\nVálasz: {text}{mark}"
+            # The two quotes stand for the escaped line break between exchanges.
+            room -= json_bytes(line)
+            if room < 0:
+                break
+            lines.appendleft(line)
+        return "\n".join(lines)

@@ -387,6 +387,8 @@ Frame at 24 kHz, enforce Opus cap and age, pace v1 startup and playback by the n
 
 **Own** `src/mikrobi/dialogue/turn/`
 
+**Status** Implemented in W1, see [evidence](evidence/SV-017.md).
+
 Join ASR, intent, model and speech. Preserve short wake response, deterministic sleep, empty result feedback, optional filler, follow-up and cancellation.
 
 - **Accept** No LLM request for eligible wake, empty or exit. Filler fires at most once after 2.5 s, carries a separate marker and never replaces an answer.
