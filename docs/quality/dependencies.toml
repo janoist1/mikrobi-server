@@ -170,6 +170,21 @@ artifacts_sha256 = "13d4e8fcd12aecbf31bb8d228b7f5007aadf8891fac6ecaa1ef58e8b20e4
 [packages.opuslib-next.notices]
 "licenses/LICENSE" = ["41821ca329a0f2c5619aaabb789b81d408eefa17182d165b91583ebdfb6bf51b"]
 
+# SV-011 gate only. Keep the Homebrew COPYING with the local installation.
+[native.libopus.darwin]
+source = "Homebrew opus, macOS ARM64"
+version = "1.6.1"
+license = "BSD-3-Clause"
+library_sha256 = "3a1a53895a4485cd7a2e285ab7b5443235f901bdcc0cd2255d6a7252b6317a31"
+notice_sha256 = "01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551"
+
+# Same package and copyright file as the SV-003 Debian approval.
+[native.libopus.linux]
+source = "Debian trixie libopus0:arm64"
+version = "1.5.2-2"
+license = "BSD-3-Clause AND BSD-2-Clause"
+notice_sha256 = "7c9b923fe330bd98d4736866d6a0b8ca99a971c09d4a300dbfb20566a5707c60"
+
 [packages.packaging]
 version = "26.4"
 license = "Apache-2.0 OR BSD-2-Clause"

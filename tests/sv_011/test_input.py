@@ -119,6 +119,26 @@ def test_interleaved_streams() -> None:
     assert (actual_b, second.finish()) == expected_b
 
 
+def test_default_noise_floor_stays_with_its_stream() -> None:
+    # This onset clears the initial floor but not the adapted background.
+    onset = packets(40, [520])[0]
+    reference = InputStream(40)
+    expected = reference.packet(onset).windows
+    reference.close()
+    assert expected == (Decision(0, 512, True),)
+
+    first, second = InputStream(40), InputStream(40)
+    try:
+        *background, continuation = packets(40, [240] * 40 + [520])
+        for packet in background:
+            assert not any(d.voiced for d in first.packet(packet).windows)
+        assert second.packet(onset).windows == expected
+        assert not first.packet(continuation).windows[0].voiced
+    finally:
+        first.close()
+        second.close()
+
+
 def test_script_and_failure_retirement() -> None:
     def scripted() -> ScriptedVad:
         return ScriptedVad((True, False))

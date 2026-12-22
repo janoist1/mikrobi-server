@@ -1,9 +1,11 @@
 """Loopback policy active before pytest imports any project code."""
 
 import ctypes.util
+import hashlib
 import ipaddress
 import socket
 import sys
+import tomllib
 from collections.abc import Callable
 from functools import partial, wraps
 from pathlib import Path
@@ -54,15 +56,47 @@ def process_event(event: str) -> bool:
     )
 
 
+def debian_opus(root: Path, version: str) -> Path:
+    """Check the pinned apt installation without spawning tools in the test child."""
+    db = root / "var/lib/dpkg"
+    expected = {
+        "Package: libopus0",
+        "Status: install ok installed",
+        "Architecture: arm64",
+        f"Version: {version}",
+    }
+    records = (db / "status").read_text().split("\n\n")
+    if not any(expected.issubset(record.splitlines()) for record in records):
+        raise ValueError("unapproved libopus package")
+
+    library = (root / "usr/lib/aarch64-linux-gnu/libopus.so.0").resolve(strict=True)
+    # apt authenticates the package. Its installed file list detects local replacements.
+    checksum = hashlib.md5(library.read_bytes(), usedforsecurity=False).hexdigest()
+    files = (db / "info/libopus0:arm64.md5sums").read_text().splitlines()
+    if f"{checksum}  {library.relative_to(root)}" not in files:
+        raise ValueError("changed libopus library")
+    return library
+
+
 def opus_library() -> str:
+    policy = tomllib.loads((ROOT / "docs/quality/dependencies.toml").read_text())
+    pin = policy["native"]["libopus"][sys.platform]
+    root = Path(ROOT.anchor)
     if sys.platform == "darwin":
-        # Match the binding's two Homebrew prefixes, in its search order.
-        for prefix in ("opt/homebrew", "usr/local"):
-            library = Path(ROOT.anchor) / prefix / "lib/libopus.dylib"
-            if library.is_file():
-                return str(library)
-        raise FileNotFoundError("Homebrew libopus required")
-    return "libopus.so.0"
+        keg = root / "opt/homebrew/Cellar/opus" / pin["version"]
+        library = (root / "opt/homebrew/lib/libopus.dylib").resolve(strict=True)
+        if (
+            library != keg / "lib/libopus.0.dylib"
+            or hashlib.sha256(library.read_bytes()).hexdigest() != pin["library_sha256"]
+        ):
+            raise ValueError("unapproved Homebrew libopus")
+        notice = keg / "COPYING"
+    else:
+        library = debian_opus(root, pin["version"])
+        notice = root / "usr/share/doc/libopus0/copyright"
+    if hashlib.sha256(notice.read_bytes()).hexdigest() != pin["notice_sha256"]:
+        raise ValueError("changed libopus notice")
+    return str(library)
 
 
 def audit(
@@ -125,8 +159,8 @@ def install(grants: dict[str, list[str]]) -> None:
     )
 
     opus = opus_library() if "opuslib_next.api.libopus" in grants.get(OPUS_ADAPTER, ()) else None
-    if opus is not None and sys.platform == "linux":
-        # Linux find_library normally spawns ldconfig and linkers, forbidden here.
+    if opus is not None:
+        # Give the binding the verified file, independent of the loader search path.
         lookup = ctypes.util.find_library
         ctypes.util.find_library = lambda name: opus if name == "opus" else lookup(name)
     sys.addaudithook(partial(audit, network=network, process=process, opus=opus))
