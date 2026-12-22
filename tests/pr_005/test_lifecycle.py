@@ -141,21 +141,31 @@ TestLifecycleLongDown.settings = SHARD
 TestLifecycleLongBoth.settings = SHARD
 
 
-def walk(seed: int, make_device: Callable[..., Device], make_server: Callable[[], Server]) -> World:
-    """The same actions and judgement on a fixed seed, usable where a failure is expected."""
+def walk(
+    seed: int,
+    make_device: Callable[..., Device],
+    make_server: Callable[[], Server],
+    one_session: tuple[int, int] | None = None,
+) -> World:
+    """The same actions and judgement on a fixed seed, usable where a failure is expected.
+
+    With the durations of one session it is longer and never leaves that session, so IDs get high.
+    """
     rng = random.Random(seed)
-    up, down = rng.choice(DURATIONS)
+    up, down = one_session or rng.choice(DURATIONS)
     world = World(make_device((up,), (down,)), make_server())
-    for _ in range(120):
+    for _ in range(400 if one_session else 120):
         role, choice = rng.choice("DS"), rng.random()
-        if choice < 0.25:
+        leaves = 0.4 <= choice < 0.42 or 0.75 <= choice < 0.8 or choice >= 0.98
+        if choice < 0.25 or (one_session and leaves):
             world.deliver(role)
         elif choice < 0.32:
             (world.unblock if role in world.blocked else world.block)(role)
         elif choice < 0.4:
             script = rng.choice([*TURNS])
             steps, count = rng.randrange(len(TURNS[script])), rng.randint(1, 4)
-            world.stall(role, script, steps, count, rng.choice(["", "D", "S"]), rng.randrange(4))
+            cancel, forged = rng.choice(["", "D", "S"]), rng.randrange(4)
+            world.stall(role, script, steps, count, cancel, 0 if one_session else forged)
         elif choice < 0.42:
             world.forge(role, rng.randrange(4))
         elif choice < 0.65 and (actions := world.allowed(role)):
@@ -208,6 +218,13 @@ SITUATIONS = {
 def test_reference_passes_the_walks_and_they_reach_every_crossing() -> None:
     reached = set().union(*(walk(seed, Device, Server).reached for seed in SEEDS))
     assert reached >= SITUATIONS
+
+
+@pytest.mark.parametrize("durations", DURATIONS)
+def test_deep_walks_reach_high_stream_ids(durations: tuple[int, int]) -> None:
+    for seed in range(8):
+        world = walk(seed, Device, Server, durations)
+        assert max(stream for _, _, stream in world.streams) >= 40
 
 
 @pytest.mark.parametrize("mutant", ALL + WRITER, ids=lambda mutant: mutant.name)
