@@ -483,6 +483,8 @@ Compare the production-reference Sonnet gateway model with owner-approved low-la
 
 **Own** `src/mikrobi/providers/cancel/`
 
+**Status** Implemented in W1, see [evidence](evidence/SV-054.md).
+
 Qualify ASR, gateway and TTS cancellation hooks, HTTP stream closure and bounded native SDK stop. Contain any non-cooperative local blocking SDK in a terminable worker. Separate uncertain external effects from the voice turn and reconcile by ID.
 
 - **Accept** Under stalled ASR, LLM and TTS and blocked socket writes, max local quiescence and remote cancellation dispatch ≤100 ms from local receipt. Zero callbacks publish stale work. Report provider stop acknowledgement when exposed, unknown provider backend completion otherwise. Unbounded local work fails qualification.

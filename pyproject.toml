@@ -107,6 +107,9 @@ branch_modules = [
     "src/mikrobi/media/output/pace.py",
     "src/mikrobi/media/output/stream.py",
     "src/mikrobi/metrics/trace.py",
+    "src/mikrobi/providers/cancel/contain.py",
+    "src/mikrobi/providers/cancel/qualify.py",
+    "src/mikrobi/providers/cancel/report.py",
     "src/mikrobi/providers/tts/azure.py",
     "src/mikrobi/providers/tts/resolver.py",
     "src/mikrobi/providers/asr/azure.py",
@@ -362,6 +365,17 @@ critical_patterns = [
     "mikrobi.sessions.core",
 ]
 "mikrobi.providers" = ["asyncio.CancelledError", "asyncio.timeout", "typing.Protocol"]
+"mikrobi.providers.cancel" = [
+    "collections.abc.Callable",
+    "collections.abc.Mapping",
+    "dataclasses.dataclass",
+    "enum.Enum",
+    "mikrobi.__init__",
+    "mikrobi.metrics",
+    "mikrobi.metrics.trace",
+    "mikrobi.sessions.core",
+    "typing.Protocol",
+]
 "mikrobi.providers.tts" = [
     "asyncio.sleep",
     "collections.abc.AsyncIterator",
