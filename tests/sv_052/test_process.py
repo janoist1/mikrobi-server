@@ -23,6 +23,7 @@ async def test_process_boundary(monkeypatch: pytest.MonkeyPatch) -> None:
     args, kwargs = launch.await_args
     assert args[:5] == (sys.executable, "-I", "-B", "-m", "mikrobi.runtime_workers.child")
     assert kwargs["env"] == {} and kwargs["stderr"] == asyncio.subprocess.DEVNULL
+    assert args[5:] == (signal.pause.__module__, "pause", "", "") and kwargs["pass_fds"] == ()
     proc.stdin.write.assert_not_called()
     child.start()
     proc.stdin.write.assert_called_once_with(b"G")
@@ -81,7 +82,9 @@ def test_worker_command(monkeypatch: pytest.MonkeyPatch, command: bytes) -> None
     worker = SimpleNamespace(run=lambda: events.append(b"work"))
     stream = SimpleNamespace(buffer=BytesIO(command))
     module = "mikrobi.runtime_workers.child."
-    monkeypatch.setattr(module + "sys", SimpleNamespace(argv=["", "fixture", "run"], stdin=stream))
+    monkeypatch.setattr(
+        module + "sys", SimpleNamespace(argv=["", "fixture", "run", "", ""], stdin=stream)
+    )
     monkeypatch.setattr(module + "dup", lambda fd: 3)
     monkeypatch.setattr(module + "dup2", lambda source, target: events.append(b"redirect"))
     monkeypatch.setattr(module + "write", lambda fd, data: events.append(data))

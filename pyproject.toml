@@ -118,6 +118,7 @@ branch_modules = [
     "src/mikrobi/runtime/lifecycle.py",
     "src/mikrobi/runtime/service.py",
     "src/mikrobi/runtime/signals.py",
+    "src/mikrobi/runtime_workers/link.py",
     "src/mikrobi/runtime_workers/pool.py",
     "src/mikrobi/runtime_workers/process.py",
     "src/mikrobi/sessions/core/mailbox.py",
@@ -148,6 +149,7 @@ critical_patterns = [
     "mikrobi.runtime.lifecycle",
     "mikrobi.runtime.service",
     "mikrobi.runtime.signals",
+    "mikrobi.runtime_workers.link",
     "mikrobi.runtime_workers.pool",
     "mikrobi.runtime_workers.process",
     "mikrobi.sessions.core",
@@ -225,10 +227,12 @@ critical_patterns = [
 "mikrobi.runtime_workers" = [
     "asyncio.CancelledError",
     "asyncio.Event",
+    "asyncio.Lock",
     "asyncio.Task",
     "asyncio.current_task",
     "asyncio.get_running_loop",
     "asyncio.timeout",
+    "collections.abc.Callable",
     "concurrent.futures.ThreadPoolExecutor",
     "mikrobi.__init__",
     "mikrobi.identity",
@@ -497,12 +501,18 @@ critical_patterns = [
     "asyncio.subprocess",
     "sys",
 ]
+"src/mikrobi/runtime_workers/link.py" = [
+    "asyncio.add_reader",
+    "asyncio.add_writer",
+    "socket",
+]
 "src/mikrobi/runtime_workers/child.py" = [
     "importlib.import_module",
     "os.close",
     "os.dup",
     "os.dup2",
     "os.write",
+    "socket",
     "sys",
 ]
 # The SDK import and its start waiter run only in the contained worker process.

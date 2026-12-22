@@ -1,11 +1,13 @@
 """Fixed reservations on the session loop, with exit-driven capacity recovery."""
 
 from asyncio import CancelledError, Event, Task, current_task, get_running_loop
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
 
 from mikrobi.identity.principals import DemoPrincipal
 from mikrobi.metrics.trace import Trace
+from mikrobi.runtime_workers.link import Link, LinkedWork
 from mikrobi.runtime_workers.process import Child, prewarm
 from mikrobi.sessions.core.ports import Clock, Effect, Fence, wait_until
 from mikrobi.sessions.core.session import (
@@ -29,6 +31,8 @@ class Workers:
 
     Idle, assigned and warming interpreters together never exceed child_slots.
     A failed warm loses capacity rather than retrying in an unbounded loop.
+    One contained effect per pool: blocking, or linked with a data stream. The
+    warm hook of its module runs in each child before that child can be leased.
     """
 
     def __init__(
@@ -37,8 +41,12 @@ class Workers:
         *,
         short_slots: int = 2,
         blocking: Effect | None = None,
+        linked: LinkedWork | None = None,
+        warm: Callable[[], object] | None = None,
         child_slots: int = 1,
     ) -> None:
+        if (blocking and linked) or (warm and not (blocking or linked)):
+            raise ValueError("expected one contained worker")
         for cap in (short_slots, child_slots):
             if type(cap) is not int or not 1 <= cap <= 32:
                 raise ValueError("invalid worker cap")
@@ -48,6 +56,8 @@ class Workers:
         self._blocking = blocking
         # Nothing else may queue ahead of a short job.
         self._threads = ThreadPoolExecutor(short_slots)
+        self._linked = linked
+        self._warm = warm
         self._idle: list[Child] = []
         self._warming: set[Task[None]] = set()
         self._active: set[Lease] = set()
@@ -57,10 +67,10 @@ class Workers:
         if self._opened:
             raise RuntimeError("pool already used")
         self._opened = True
-        if self._blocking is not None:
+        if self._blocking or self._linked:
             try:
                 for _ in range(self._child_slots):
-                    self._idle.append(await prewarm(self._blocking))
+                    self._idle.append(await self._prewarm())
             except BaseException:
                 await self._close()
                 raise
@@ -100,10 +110,21 @@ class Workers:
         self._idle.clear()
         self._threads.shutdown(wait=False)  # Every reservation has drained.
 
-    async def _replace(self, reclamation: Reclamation) -> None:
+    async def _prewarm(self) -> Child:
+        if self._linked:
+            return await prewarm(self._linked, self._warm, linked=True)
         assert self._blocking is not None
+        if self._warm:
+            return await prewarm(self._blocking, self._warm)
+        return await prewarm(self._blocking)
+
+    async def _replace(self, reclamation: Reclamation, unused: Child | None) -> None:
+        if unused is not None:
+            await unused.wait()
+        if self._closed:
+            return
         try:
-            self._idle.append(await prewarm(self._blocking))
+            self._idle.append(await self._prewarm())
         except Exception:
             return  # A lost slot is never given back.
         self._restored(reclamation)
@@ -122,10 +143,14 @@ class Workers:
     def bind(self, session: Session, *, short: tuple[Effect, ...] = ()) -> "Admission":
         return Admission(self, session, short)
 
+    def bind_linked(self, session: Session) -> "LinkedAdmission":
+        return LinkedAdmission(self, session, ())
+
     def _reserve(self, lease: "Lease", short: tuple[Effect, ...]) -> bool:
         if not self._opened or self._closed:
             return False
-        if lease._work is self._blocking:
+        registered = self._linked if isinstance(lease, LinkedLease) else self._blocking
+        if lease._work is registered:
             if not self._idle:
                 return False
             lease._child = self._idle.pop()
@@ -143,18 +168,23 @@ class Workers:
     def _release(self, lease: "Lease") -> None:
         self._active.remove(lease)
         self._sample(lease._trace)
-        if lease._child is None or not lease._started:
-            if lease._child is not None:
-                self._idle.append(lease._child)
+        unused = None if lease._started else lease._child
+        if unused is not None and unused.link is not None:
+            # The holder may have written to the link before dispatch. No later
+            # turn may inherit those bytes, so this child cannot be leased again.
+            unused.kill()
+        elif unused is not None:
+            self._idle.append(unused)
+        if lease._child is None or lease._child in self._idle:
             self._restored(lease._reclamation)
-        elif not self._closed:
-            task = get_running_loop().create_task(self._replace(lease._reclamation))
+        elif unused is not None or not self._closed:
+            task = get_running_loop().create_task(self._replace(lease._reclamation, unused))
             self._warming.add(task)
             task.add_done_callback(self._warming.discard)
         lease._released.set()
 
 
-class Admission:
+class _Capability:
     """One session capability. Identity checks precede both reservation and dispatch."""
 
     def __init__(self, pool: Workers, owner: Session, short: tuple[Effect, ...]) -> None:
@@ -162,7 +192,9 @@ class Admission:
         self._owner = owner
         self._short = short
 
-    def try_acquire(self, fence: Fence, deadline_us: int, work: Effect) -> "Lease | None":
+    def _acquire[L: Lease](
+        self, kind: type[L], fence: Fence, deadline_us: int, work: Callable[..., None]
+    ) -> L | None:
         session = self._owner
         if (
             isinstance(session._admission.principal, DemoPrincipal)
@@ -171,7 +203,7 @@ class Admission:
             or deadline_us - JOIN_MARGIN_US <= self._pool.clock.now
         ):
             return None
-        lease = Lease(self._pool, session, fence, deadline_us, work)
+        lease = kind(self._pool, session, fence, deadline_us, work)
         if not self._pool._reserve(lease, self._short):
             session.trace.increment("drops")
             return None
@@ -186,6 +218,16 @@ class Admission:
         return lease
 
 
+class Admission(_Capability):
+    def try_acquire(self, fence: Fence, deadline_us: int, work: Effect) -> "Lease | None":
+        return self._acquire(Lease, fence, deadline_us, work)
+
+
+class LinkedAdmission(_Capability):
+    def try_acquire(self, fence: Fence, deadline_us: int, work: LinkedWork) -> "LinkedLease | None":
+        return self._acquire(LinkedLease, fence, deadline_us, work)
+
+
 class Lease:
     """Pre: reserved on the session loop. Only post and thread entry cross it.
 
@@ -197,7 +239,12 @@ class Lease:
     """
 
     def __init__(
-        self, pool: Workers, session: Session, fence: Fence, deadline: int, work: Effect
+        self,
+        pool: Workers,
+        session: Session,
+        fence: Fence,
+        deadline: int,
+        work: Callable[..., None],
     ) -> None:
         self._pool = pool
         self._clock = pool.clock
@@ -402,6 +449,7 @@ class Lease:
         if self._error is not None:
             return
         self._error = error
+        self._unlink()
         # After an abort the session alone judges and counts the overrun.
         if error is WorkerTimeout and self._session.local_deadline_us is None:
             self._trace.increment("timeouts")
@@ -412,10 +460,16 @@ class Lease:
         for task in waiting:
             self._joiners[task] = task.cancelling()
 
+    def _unlink(self) -> None:
+        if self._child is not None and self._child.link is not None:
+            self._child.link.close()
+
     def cancel(self, deadline_us: int) -> None:
         self._end_by(deadline_us, JOIN_MARGIN_US)
 
     def _end_by(self, deadline_us: int, margin_us: int) -> None:
+        # Every fence, retirement and expiry of live work comes through here.
+        self._unlink()
         if self._stopped.is_set():
             return
         limit = min(deadline_us, self._clock.now + ABORT_US)
@@ -476,3 +530,13 @@ class Lease:
         await wait_until(self._clock, self._clock.now + TERM_GRACE_US)
         self._kill_timer = None
         child.kill()
+
+
+class LinkedLease(Lease):
+    """A lease of a child with a data stream. The stream ends with the lease's cancellation."""
+
+    @property
+    def link(self) -> Link:
+        """Usable from admission on. After a normal exit it still returns the child's last bytes."""
+        assert self._child is not None and self._child.link is not None
+        return self._child.link

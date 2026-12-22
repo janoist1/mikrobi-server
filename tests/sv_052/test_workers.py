@@ -7,6 +7,7 @@ import pytest
 
 from mikrobi.identity.admission import Admission
 from mikrobi.identity.principals import Scope, SimPrincipal
+from mikrobi.runtime_workers.link import Link
 from mikrobi.runtime_workers.pool import Lease, Workers
 from mikrobi.sessions.core.ports import Effect, Fence, WorkerAdmission
 from mikrobi.sessions.core.session import Session, WorkerFailed
@@ -26,6 +27,7 @@ class Stuck:
         self.exited = asyncio.Event()
         self.status = -9
         self.fail_start = False
+        self.link: Link | None = None
 
     def start(self) -> None:
         self.actions.append("start")
