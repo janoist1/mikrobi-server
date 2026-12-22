@@ -209,6 +209,7 @@ Split common effect envelope, idempotency/restart, scope, release manifest base 
 **Needs** SV-004, PR-005, PR-002 · **Lane** Test harness
 
 **Own** `tests/harness/`, `tools/bench/replay/`
+**Status** Implemented in W0, see [evidence](evidence/SV-058.md).
 
 Create headless WSS/HTTP drivers, fake provider and clock contracts, HA/storage doubles, synthetic Opus and replay output. Consume shared fixtures read-only.
 
