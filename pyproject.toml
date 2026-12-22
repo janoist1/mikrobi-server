@@ -140,15 +140,8 @@ branch_modules = [
 ]
 critical_patterns = [
     "mikrobi.gate_smoke",
-    "mikrobi.adapters.v1.media",
-    "mikrobi.adapters.v1.turn",
-    "mikrobi.adapters.v1.control",
-    "mikrobi.adapters.v1.hello",
-    "mikrobi.dialogue.turn.capture",
-    "mikrobi.dialogue.turn.history",
-    "mikrobi.dialogue.turn.intent",
-    "mikrobi.dialogue.turn.speech",
-    "mikrobi.dialogue.turn.turn",
+    "mikrobi.adapters.v1",
+    "mikrobi.dialogue.turn",
     "mikrobi.identity",
     "mikrobi.identity_migration",
     "mikrobi.media.endpoint",
@@ -546,11 +539,7 @@ critical_patterns = [
     "asyncio.subprocess",
     "sys",
 ]
-"src/mikrobi/runtime_workers/link.py" = [
-    "asyncio.add_reader",
-    "asyncio.add_writer",
-    "socket",
-]
+"src/mikrobi/runtime_workers/link.py" = ["asyncio.add_reader", "asyncio.add_writer", "socket"]
 "src/mikrobi/runtime_workers/child.py" = [
     "importlib.import_module",
     "os.close",
