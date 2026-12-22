@@ -90,6 +90,8 @@ def test_nothing_else_became_legal(body: bytes) -> None:
         "http://127.0.0.1:65536/v1",
         "https://gateway.invalid:65536/v1",
         "https://gateway.invalid:x/v1",
+        "https://gateway.invalid:443:443/v1",
+        "http://127.0.0.1:0100000/v1",
         "http://127.0.0.2/v1",
         "http://[::1]/v1",
         "http:///v1",

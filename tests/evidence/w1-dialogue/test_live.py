@@ -93,6 +93,10 @@ def test_missing_setting_is_named(name: str, empty: bool, lines: list[Any]) -> N
         ("MIKROBI_TALK_SPEECH_REGION", "evil.example", SPEECH),
         ("MIKROBI_TALK_GATEWAY_URL", "http://127.0.0.1:8080/v1", GATEWAY),
         ("MIKROBI_TALK_GATEWAY_KEY", "bad\r\nkey", GATEWAY),
+        ("MIKROBI_TALK_GATEWAY_URL", "https://[gateway.invalid]/v1", GATEWAY),
+        ("MIKROBI_TALK_GATEWAY_URL", "https://[:::::]/v1", GATEWAY),
+        ("MIKROBI_TALK_GATEWAY_URL", "https://gateway.invalid:443:443/v1", GATEWAY),
+        ("MIKROBI_TALK_GATEWAY_URL", "https://gateway.invalid:99999/v1", GATEWAY),
     ],
 )
 def test_unusable_setting_is_named_and_not_quoted(
@@ -216,23 +220,6 @@ def test_unmetered_gateway_that_does_report_is_counted(lines: list[Any]) -> None
     assert asked is not None and purse.settle_usage(asked, 49)
     purse.report("trial_closed")
     assert lines[0]["model_units"] == 49
-
-
-@pytest.mark.asyncio
-async def test_the_end_is_announced_after_the_last_request_has_settled(lines: list[Any]) -> None:
-    clock = Clock()
-    budget = trial(clock)
-    purse = talk.Purse(clock, budget)
-    for _ in range(talk.TURNS):
-        budget.start_turn()
-    asked = purse.reserve_usage(Admission(DemoPrincipal()), ATTEMPT_UNITS)
-    announcing = asyncio.create_task(talk._announce(clock, budget, purse))
-    await clock.advance(3 * talk.LOOK_US)
-    assert budget.over and lines == []
-    assert asked is not None and purse.settle_usage(asked, ATTEMPT_UNITS)
-    await clock.advance(talk.LOOK_US)
-    await announcing
-    assert (lines[0]["reason"], lines[0]["model_units"]) == ("usage", ATTEMPT_UNITS)
 
 
 def test_last_turn_may_still_ask() -> None:
@@ -494,7 +481,7 @@ async def test_gateway_that_reports_no_usage_gets_one_request(
         assert await made.ask() == "turn_end"
         assert made.robot.last("turn_end")["outcome"] == "ok"
         await made.until(lambda: bool(lines))
-        assert (lines[0]["event"], lines[0]["reason"]) == ("trial_over", "usage")
+        assert lines == [{"event": "trial_over"}]
         assert await made.ask() == "cancel"
         assert made.robot.last("cancel")["reason"] == "timeout"
         assert len(made.cloud.asked) == 1 and len(made.cloud.recognizers) == 1

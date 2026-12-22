@@ -45,7 +45,8 @@ def _allowed(endpoint: str, loopback_http: bool) -> bool:
     host = authority = rest.split("/")[0]
     if ":" in authority and not authority.endswith("]"):
         host, _, port = authority.rpartition(":")
-        if not (port.isascii() and port.isdigit() and 0 < int(port[:6]) < 65_536):
+        digits = port.isascii() and port.isdigit() and len(port) < 6
+        if not digits or not 0 < int(port) < 65_536 or (":" in host and host[-1:] != "]"):
             return False
     if scheme == "https":
         return bool(host)

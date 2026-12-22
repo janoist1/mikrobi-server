@@ -17,7 +17,7 @@ child only as a frame on its private link. The child has an empty environment.
 What it reports on stdout, numbers and fixed words only:
 
     settings_rejected  missing="NAMES" unusable="NAMES"
-    trial_over         reason=usage|limit and the counts. No turn starts any more.
+    trial_over         no turn starts any more, the last one may still run
     trial_closed       reason=usage|limit|stopped and the counts at the end
 
 model_units is "unknown" as soon as one unmetered request had no usage report.
@@ -51,8 +51,9 @@ from asyncio import get_running_loop, wait
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from ipaddress import ip_address
 from os import environ
-from urllib.parse import urlsplit
+from re import ASCII, fullmatch
 
 from addon.speech.path import Providers
 from addon.speech.trial import Trial
@@ -116,6 +117,17 @@ class Settings(Redacted):
     unmetered: bool = False
 
 
+def _host(base: str) -> str:
+    """The host of the URL as it is written. The address decides what is this machine: a name,
+    also localhost, can lead to another one."""
+    found = fullmatch(r"https?://([\w.-]+|\[[\da-fA-F:]+\])(?::(\d{1,5}))?(?:/.*)?", base, ASCII)
+    if found is None or not 0 < int(found[2] or 443) < 65_536:
+        raise ValueError
+    if found[1].startswith("["):
+        ip_address(found[1][1:-1])
+    return found[1]
+
+
 def settings(source: Mapping[str, str]) -> Settings:
     missing = " ".join(name for name in (*SPEECH, *GATEWAY) if not source.get(name))
     unusable = ""
@@ -129,12 +141,11 @@ def settings(source: Mapping[str, str]) -> Settings:
         except ValueError:
             unusable = " ".join(SPEECH)
         try:
+            here = _host(base) in ("127.0.0.1", "[::1]")
             gateway = GatewayConfig(endpoint, model, secret, plain)
         except ValueError:
             unusable = f"{unusable} {' '.join(GATEWAY)}".strip()
         if not unusable:
-            # The address decides. A name, also localhost, can lead to another machine.
-            here = urlsplit(endpoint).hostname in ("127.0.0.1", "::1")
             return Settings(*speech, gateway, source.get(UNMETERED) == "1" and here)
     report("settings_rejected", missing=missing, unusable=unusable)
     raise SettingsError(f"missing: {missing or 'none'}, unusable: {unusable or 'none'}")
@@ -161,10 +172,6 @@ class Purse:
         self._unreported = 0
         self.stopped = False
         self.reason = "limit"
-
-    @property
-    def settled(self) -> bool:
-        return not self._budget.reserved
 
     def is_current(self, admission: Admission) -> bool:
         """The client asks this for its own bookkeeping only. The fence ends a void session."""
@@ -242,10 +249,10 @@ class Watched:
         self._recognizer.close()
 
 
-async def _announce(clock: Clock, trial: Trial, purse: Purse) -> None:
-    while not (trial.over and purse.settled):  # An open request may still name the reason.
+async def _announce(clock: Clock, trial: Trial) -> None:
+    while not trial.over:
         await clock.delay(LOOK_US)
-    purse.report("trial_over", reason=purse.reason)
+    report("trial_over")  # The last turn may still run. Its counts and the reason come later.
 
 
 @asynccontextmanager
@@ -271,7 +278,7 @@ async def live(clock: Clock) -> AsyncIterator[Chosen]:
                 session, WorkerRecognizer(session, clock, fence, port, chosen.recognition)
             )
 
-        announcing = get_running_loop().create_task(_announce(clock, trial, purse))
+        announcing = get_running_loop().create_task(_announce(clock, trial))
         try:
             yield Chosen(Providers(recognizer, gateway, synthesizer), trial)
         finally:
