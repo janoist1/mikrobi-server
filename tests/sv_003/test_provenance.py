@@ -222,6 +222,8 @@ def set_package_inputs(
     records: list[dict[str, Any]],
     lock: dict[str, Any],
 ) -> None:
+    # The synthetic records cover the declarations of the test, not the real speech extra.
+    project["project"].get("optional-dependencies", {}).pop("speech", None)
     inputs = {
         dependencies.PROJECT: project,
         LEDGER: {"candidate": records},

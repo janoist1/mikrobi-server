@@ -49,8 +49,8 @@ gate() {
 }
 
 gate 'Dependency versions and notices' python3.12 -I tools/gates/dependencies.py
-gate 'Locked wheel environment' uv sync --locked --no-build --no-install-project --inexact
-gate 'Editable package build' uv sync --locked --offline --no-build-isolation
+gate 'Locked wheel environment' uv sync --locked --no-build --no-install-project --inexact --extra speech
+gate 'Editable package build' uv sync --locked --offline --no-build-isolation --extra speech
 py=.venv/bin/python
 gate 'Installed wheel notices and workflow actions' "$py" -m tools.gates.dependencies --installed
 

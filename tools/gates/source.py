@@ -47,6 +47,7 @@ PROCESS_STATE_GRANTS = """
     logging os.O_WRONLY os.close os.dup os.dup2 os.open os.write sys threading
 """.split()
 OPUS_ADAPTER = "src/mikrobi/media/codec/opus.py"
+SPEECH_ADAPTER = "src/mikrobi/providers/asr/azure.py"
 OPUS_GRANTS = """
     ctypes.c_int16 opuslib_next.APPLICATION_AUDIO opuslib_next.OpusError
     opuslib_next.api.ctl.set_bitrate opuslib_next.api.decoder opuslib_next.api.encoder

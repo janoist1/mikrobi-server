@@ -136,9 +136,12 @@ def check_packages() -> dict[str, Any]:
 
 
 def check_speech_sdk() -> str:
-    """The owner has not approved the proprietary Azure SDK. Its absence is not a pass."""
-    require(find_spec("azure") is None, "unapproved speech SDK is installed")
-    return "not_approved"
+    """The SDK is approved for tests and our own server, but not for distribution in an image.
+
+    SV-047 decides that. tests/sv_012/test_sdk.py has the import smoke, so absence is no pass here.
+    """
+    require(find_spec("azure") is None, "speech SDK is in the image")
+    return "excluded"
 
 
 def check_native() -> dict[str, Any]:

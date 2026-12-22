@@ -8,12 +8,13 @@ import sys
 import tomllib
 from collections.abc import Callable
 from functools import partial, wraps
+from importlib.metadata import distribution
 from pathlib import Path
 from types import FrameType
 from typing import Any
 
 from tools.gates.inventory import PACKAGE, ROOT
-from tools.gates.source import NETWORK_GRANTS, OPUS_ADAPTER, PROCESS_GRANTS
+from tools.gates.source import NETWORK_GRANTS, OPUS_ADAPTER, PROCESS_GRANTS, SPEECH_ADAPTER
 
 
 class NetworkBlocked(PermissionError):
@@ -99,13 +100,32 @@ def opus_library() -> str:
     return str(library)
 
 
+def speech_library() -> str:
+    """Check every native file of the installed SDK, because the core library loads the others."""
+    policy = tomllib.loads((ROOT / "docs/quality/dependencies.toml").read_text())
+    wheel = distribution("azure-cognitiveservices-speech")
+    package = Path(str(wheel.locate_file("azure/cognitiveservices/speech")))
+    found = {
+        path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in package.iterdir()
+        if ".so" in path.suffixes or path.suffix == ".dylib"
+    }
+    if (
+        wheel.version != policy["packages"]["azure-cognitiveservices-speech"]["version"]
+        or found != policy["native"]["speech"][sys.platform]
+    ):
+        raise ValueError("unapproved speech SDK version or native library")
+    (core,) = (name for name in found if name.startswith("libMicrosoft") and ".core." in name)
+    return str(package / core)
+
+
 def audit(
     event: str,
     args: tuple[object, ...],
     *,
     network: set[str],
     process: set[str],
-    opus: str | None = None,
+    libraries: dict[str, str],
 ) -> None:
     if event in {"socket.connect", "ctypes.dlopen"} or process_event(event):
         frame: FrameType | None = sys._getframe().f_back
@@ -114,10 +134,9 @@ def audit(
             if path.startswith(f"{PACKAGE}/"):
                 if event == "ctypes.dlopen":
                     if (
-                        frame.f_code.co_filename == str(ROOT / OPUS_ADAPTER)
-                        and len(args) == 1
+                        len(args) == 1
                         and type(args[0]) is str
-                        and args[0] == opus
+                        and args[0] == libraries.get(frame.f_code.co_filename)
                     ):
                         return
                     break
@@ -158,12 +177,16 @@ def install(grants: dict[str, list[str]]) -> None:
         for catalog in (NETWORK_GRANTS, PROCESS_GRANTS)
     )
 
-    opus = opus_library() if "opuslib_next.api.libopus" in grants.get(OPUS_ADAPTER, ()) else None
-    if opus is not None:
+    # The one verified library that each adapter file may load.
+    libraries: dict[str, str] = {}
+    if "opuslib_next.api.libopus" in grants.get(OPUS_ADAPTER, ()):
+        opus = libraries[str(ROOT / OPUS_ADAPTER)] = opus_library()
         # Give the binding the verified file, independent of the loader search path.
         lookup = ctypes.util.find_library
         ctypes.util.find_library = lambda name: opus if name == "opus" else lookup(name)
-    sys.addaudithook(partial(audit, network=network, process=process, opus=opus))
+    if "importlib.import_module" in grants.get(SPEECH_ADAPTER, ()):
+        libraries[str(ROOT / SPEECH_ADAPTER)] = speech_library()
+    sys.addaudithook(partial(audit, network=network, process=process, libraries=libraries))
     # Native socket methods can decode addresses before their audit events.
     for name, index in (
         ("bind", 0),

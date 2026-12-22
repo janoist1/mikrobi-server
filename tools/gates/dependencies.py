@@ -22,6 +22,9 @@ PERMISSIVE_LICENSES = frozenset(
     "MIT BSD-2-Clause BSD-3-Clause 0BSD Apache-2.0 ISC Zlib CC0-1.0 PSF-2.0".split()
 )
 
+# Exact proprietary terms that the owner approved for one package. No other package may use them.
+PACKAGE_TERMS = {"azure-cognitiveservices-speech": "LicenseRef-Microsoft-Speech-SDK-1.53.2"}
+
 
 def load(path: str) -> dict[str, Any]:
     return tomllib.loads((ROOT / path).read_text(encoding="utf-8"))
@@ -92,6 +95,8 @@ def validate_terms(name: str, entry: dict[str, Any]) -> None:
     if expression and license_terms not in {expression, f"{expression} AND PSF-2.0"}:
         raise ValueError(f"{name}: declared license disagrees with wheel SPDX terms")
     approved = PERMISSIVE_LICENSES | {"MPL-2.0", "LLVM-exception", "OR", "AND", "WITH"}
+    if name in PACKAGE_TERMS:
+        approved = frozenset({PACKAGE_TERMS[name]})
     if set(SPDX_TOKEN.findall(license_terms)) - approved or not entry["notices"]:
         raise ValueError(f"{name}: unapproved license expression or missing notice declarations")
     for notice in entry["notices"]:

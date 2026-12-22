@@ -566,7 +566,9 @@ id = "azure-speech-sdk"
 source = "PyPI azure-cognitiveservices-speech wheels, Python >=3.7, Requires-Dist azure-core>=1.33.0"
 revision = "1.53.2"
 owner = "Microsoft Corporation and the rightsholders in ThirdPartyNotices.md"
-license = "Microsoft Software License Terms for Microsoft Cognitive Services Speech SDK (1.53.2 wheel LICENSE.md)"
+# Microsoft Software License Terms for Microsoft Cognitive Services Speech SDK, that is LICENSE.md
+# of the 1.53.2 wheel with the digest below. The reference lets the package gate compare terms.
+license = "LicenseRef-Microsoft-Speech-SDK-1.53.2"
 license_kind = "terms"
 permitted_use = "Development, tests and running our own server application with Azure Speech, approved by the owner on 2026-12-22. No standalone SDK offering, Embedded Speech, live or paid calls. Separate service terms remain on hold."
 notice_duty = "Preserve LICENSE.md, REDIST.txt, ThirdPartyNotices.md and all supplier notices. No distribution of any image containing the SDK until SV-047 verifies redistribution rights and obligations under sections 2 and 4."

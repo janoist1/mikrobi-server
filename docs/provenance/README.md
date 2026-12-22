@@ -64,9 +64,10 @@ licenses. Use requires verified terms and retained notices. `approved`
 records an owner decision and `pending-owner` records a decision still due.
 `NOASSERTION` marks unresolved terms. SV-004 selected aiohttp, numpy,
 onnxruntime, opuslib-next and Debian libopus. The websockets and sherpa-onnx
-holds remain. The SDK has proprietary `terms` and is outside the lock.
-Adding it requires SV-012 and SV-049 to review its dependencies and support
-exact terms in the SPDX-only package gate.
+holds remain. The Speech SDK has proprietary `terms`. Its record and wheel
+approval use `LicenseRef-Microsoft-Speech-SDK-1.53.2`, which stands for LICENSE.md of
+that wheel. The package gate accepts this reference for no other package and only
+with the owner's `approved` record.
 `notices/` keeps license texts that wheels omit, currently utf8_range inside
 protobuf.
 
@@ -79,6 +80,14 @@ byte-identical across wheels, under `.dist-info/licenses/licensefiles/speech/`
 on Linux and directly under `.dist-info/` on macOS. All three declare
 `azure-core>=1.33.0`. The `py3-none` tags are compatible with CPython 3.12
 but each wheel contains platform-specific code.
+
+**Installation.** Only the `speech` extra installs the SDK, for development and
+tests. The image is built without extras. The SDK imports the credential and
+exception types of azure-core (MIT). An override in `pyproject.toml` leaves out
+requests, the HTTP client of azure-core that this use never calls, and with it
+certifi (MPL-2.0), which has no owner approval. `tests/sv_012/test_sdk.py` imports the SDK and
+builds a recognizer without either. A task that needs an azure-core client must
+first get certifi approved.
 
 **Scope.** LICENSE.md §1(a) expressly covers developing and testing applications
 that integrate the Speech APIs. The owner also approved running our own

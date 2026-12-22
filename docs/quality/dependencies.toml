@@ -34,6 +34,43 @@ artifacts_sha256 = "4cf4288c76817fa5cccde232a5d74b312904970a5dbb4187583ce5b22b70
 [packages.attrs.notices]
 "licenses/LICENSE" = ["882115c95dfc2af1eeb6714f8ec6d5cbcabf667caff8729f42420da63f714e9f"]
 
+# Proprietary terms, owner-approved as azure-speech-sdk in server.toml. The gate accepts this
+# license reference for no other package. Only the speech extra installs it, never the image.
+[packages.azure-cognitiveservices-speech]
+version = "1.53.2"
+license = "LicenseRef-Microsoft-Speech-SDK-1.53.2"
+metadata_spdx = ""
+artifacts_sha256 = "1abaf32682020707a63b903e2527d0d3f1147f511bfe5d0920c79723fe23f4be"
+[packages.azure-cognitiveservices-speech.notices]
+"linux:licenses/licensefiles/speech/LICENSE.md" = ["3339202801c0a08939229159994a66bc18425f87218ba176f220f61d340679a3"]
+"linux:licenses/licensefiles/speech/REDIST.txt" = ["6f2f4d743515f000bcab4e56724ff281288ce00d48a21a1519c3c56870486358"]
+"linux:licenses/licensefiles/speech/ThirdPartyNotices.md" = ["c52a0b57d3e1b19ab24f93dc4e01ba82386de360b9c96bae0c1ec0b05f57b700"]
+"mac:azure_cognitiveservices_speech-1.53.2.dist-info/LICENSE.md" = ["3339202801c0a08939229159994a66bc18425f87218ba176f220f61d340679a3"]
+"mac:azure_cognitiveservices_speech-1.53.2.dist-info/REDIST.txt" = ["6f2f4d743515f000bcab4e56724ff281288ce00d48a21a1519c3c56870486358"]
+"mac:azure_cognitiveservices_speech-1.53.2.dist-info/ThirdPartyNotices.md" = ["c52a0b57d3e1b19ab24f93dc4e01ba82386de360b9c96bae0c1ec0b05f57b700"]
+
+# Every native file of the two ARM64 wheels. The core library loads its neighbors by itself.
+[native.speech.darwin]
+"libMicrosoft.CognitiveServices.Speech.core.dylib" = "d0b5716fdabb3248227a229e8597a96a969c0564b0aca9c77f1a77bcf37e187e"
+"libMicrosoft.CognitiveServices.Speech.extension.kws.ort.dylib" = "eb1ad04288e85cca8c51757798c40d4e368511734a45eeffcb7e5548e748ecc9"
+
+[native.speech.linux]
+"libMicrosoft.CognitiveServices.Speech.core.so" = "55b2e051b4e7ad36110cadb0cf8cde57f25892bb12b88f75c0056e398b140c91"
+"libMicrosoft.CognitiveServices.Speech.extension.audio.sys.so" = "ab63cc960e9b62a097206e0d2c11c0dba08dd3a79f3b931c22cee1699e7acde7"
+"libMicrosoft.CognitiveServices.Speech.extension.codec.so" = "7893d513e5d5bca1f5ee8f244afad833203139ad92320cf96b003c47db897b2a"
+"libMicrosoft.CognitiveServices.Speech.extension.kws.ort.so" = "617b19e6a4f9e0f9c518a7a87673cfbf44edbb9b07bb81cd80b8c169179acfbf"
+"libMicrosoft.CognitiveServices.Speech.extension.kws.so" = "63e9dcdd0ae723671ec465034212ffd61899836801d9dfd3fab4eabf12fb36a5"
+"libpal_azure_c_shared.so" = "dc06e8f2fc6cd8a25b2885b6b478238228c0f61cb186760f0839a950f8d91c3b"
+"libpal_azure_c_shared_openssl3.so" = "514b57df8fc9a27477f04e055ffd79a4c71117efb83a5e132ddbeafee26ee8c3"
+
+[packages.azure-core]
+version = "1.41.0"
+license = "MIT"
+metadata_spdx = "MIT"
+artifacts_sha256 = "81bc0d61f3e02bb99893f3401e03a4aabf583f745d696371cb78d0c737ebf749"
+[packages.azure-core.notices]
+"licenses/LICENSE" = ["7c77a44a8acd9b41fdc209864a8016b3d430b5d0e09309818d5b7444336df744"]
+
 [packages.colorama]
 version = "0.4.6"
 license = "BSD-3-Clause"
