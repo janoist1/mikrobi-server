@@ -1,4 +1,4 @@
-"""SV-017 turn interface 1. Import Dialogue from .turn and the ports from .ports.
+"""SV-017 turn interface 2. Import Dialogue from .turn and the ports from .ports.
 
 One Dialogue per device session. It makes one TurnWork per turn:
 
@@ -17,6 +17,7 @@ Preconditions
     SV-015). It may report that with its own error or as CancelledError, which
     nothing here catches. A provider that refuses has changed nothing.
     One model stream is at most 8,192 bytes of text and 20 s (SV-014).
+    Every phrase of ours is one segment, so it is refused before its stream opens.
 
 One path. A turn is one coroutine from capture to turn_end. Its position in the
 code is its state, and each step runs only after the one before it returned:
@@ -36,15 +37,26 @@ Invariants
     At most one filler per turn, only while no segment of the answer exists
     2.5 s after the upload closed. Its stream has its own role and drains
     before the answer opens. A filler alone never makes a turn `ok`.
+    The first segment of the answer withdraws the request of the filler in the
+    same step. Without a sound so far the filler is dropped. Otherwise only the
+    PCM that has arrived is played. So it cannot fail the turn any more.
+    Only model text marks server_first_speakable_segment.
     At most two synthesis requests are open: the segment being read and the
-    next one, a filler included. No task or queue here holds PCM.
+    next one, a filler included. No task or queue here holds PCM, except a
+    filler: it is read ahead as a whole, 4 s (192 kB) at most.
     A sentence enters the history when the device has played its last sample.
     This is derived from the reported position, so no cancelled turn has to
     clean up, and the report in a late `cancelled` still counts.
 
+A conversation ends 120 s after the last voice or the end of the last reply,
+whichever is later, and with a farewell that was not cancelled. The next
+greeting or first voice then finds an empty history, and "Szia!" is a hello
+again. A greeting before that continues the conversation.
+
 Every ending is defined
     No speech in 8 s of upload      listen_close(timeout), turn_end(empty, idle)
-    Speech without words            turn_end(empty, listen), the second time idle
+    Speech without words            turn_end(empty, listen), idle once such uploads
+                                    in a row make 8 s, but not after the first one
     Upload 2 s behind the clock     cancel(timeout)
     Upload with missing media       cancel(media_gap)
     Recognizer fails                cancel(timeout)
@@ -52,12 +64,23 @@ Every ending is defined
     Model fails after its start     cancel(timeout)
     Answer without a sound          spoken apology, turn_end(failed, idle)
     Speech refuses for 1 s          canned phrase: turn_end(failed), answer: cancel(timeout)
-    Speech fails after its start    cancel(timeout), also in a filler
-    Filler refused                  no filler
-    No reply audio after 30 s       cancel(timeout)
+    Speech fails after its start    cancel(timeout), also a filler before the answer began
+    Filler refused                  no filler, or none of its later parts
+    Nothing of the reply played     cancel(timeout) 30 s after the upload closed or the
+                                    greeting began. Only a position over 0 that the
+                                    device reports ends this window, no filler does.
+    Player waits 10 s for PCM       cancel(timeout), on the model or the speech, also
+                                    with a partial frame in hand
+    A reply stream of 15 min        cancel(timeout), also when it only trickles or the
+                                    device never drains
+
+So no turn stays open. Until capture ends it follows the clock and the limit of
+the endpoint decision. Then the 30 s run until a reply sounds, and from its
+start the 15 min. These need no cooperation of a provider or the device.
 
 Cancellation. The fence cancels the coroutine and its children in one step.
 None of them awaits anything while it unwinds. Timers are cancelled without a
 join and carry no effect past the fence. A Dialogue keeps only the history, the
-last quiet moment, whether the last upload was empty and the phrase rotation.
+times of the last reply and voice, the length of the last uploads without words
+and the phrase rotation.
 """

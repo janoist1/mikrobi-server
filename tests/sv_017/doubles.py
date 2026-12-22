@@ -170,11 +170,17 @@ class Mouth:
     opening_us: int = 0
     refusals: dict[str, int] = field(default_factory=dict)
     faults: dict[str, str] = field(default_factory=dict)
-    """mute: no samples, cut: no final part, open or read: fails there."""
+    """mute: no samples, cut: no final part, open or read: fails there, hang: never opens."""
+    gaps: dict[str, tuple[int, int]] = field(default_factory=dict)
+    """From this part on, each one of the segment takes so long (us)."""
+    part: int = CHAR_SAMPLES
     said: list[str] = field(default_factory=list)
     fillers: list[str] = field(default_factory=list)
     open: int = 0
     most: int = 0
+
+    def gap(self, text: str) -> tuple[int, int]:
+        return next((gap for key, gap in self.gaps.items() if key in text), (0, 0))
 
     def fault(self, text: str) -> str:
         return next((fault for key, fault in self.faults.items() if key in text), "")
@@ -193,18 +199,21 @@ class Mouth:
         self.most = max(self.most, self.open)
         try:
             await self.clock.delay(self.opening_us)
+            if self.fault(segment.text) == "hang":
+                await asyncio.Event().wait()
             if self.fault(segment.text) == "open":
                 session._fail(fence)
                 raise SpeechError("speech failed")
-            yield Sounds(session, fence, segment.text, self.fault(segment.text))
+            yield Sounds(self, session, fence, segment.text)
         finally:
             self.open -= 1
 
 
 class Sounds:
-    def __init__(self, session: Session, fence: Fence, text: str, fault: str) -> None:
-        self.session, self.fence, self.fault = session, fence, fault
-        self.left = 0 if fault == "mute" else len(text)
+    def __init__(self, mouth: Mouth, session: Session, fence: Fence, text: str) -> None:
+        self.session, self.fence, self.fault = session, fence, mouth.fault(text)
+        self.left = 0 if self.fault == "mute" else len(text)
+        self.mouth, self.given, self.gap = mouth, 0, mouth.gap(text)
         self.header = True
 
     def __aiter__(self) -> "Sounds":
@@ -216,9 +225,12 @@ class Sounds:
         if self.header:  # A network chunk may carry less than one sample.
             self.header = False
             return Sound(b"")
+        if self.gap[1] and self.given >= self.gap[0]:
+            await self.mouth.clock.delay(self.gap[1])
+        self.given += 1
         if self.left:
             self.left -= 1
-            return Sound(b"\1\0" * CHAR_SAMPLES)
+            return Sound(b"\1\0" * self.mouth.part)
         if self.fault == "read":
             self.session._fail(self.fence)
             raise SpeechError("speech failed")

@@ -2,14 +2,14 @@
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Callable, Iterable
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
-from mikrobi.dialogue.turn.ports import Cancel, Close, Next, Outcome, Role, Voice, Window
+from mikrobi.dialogue.turn.ports import Cancel, Close, Next, Outcome, Role, Voice
 from mikrobi.dialogue.turn.turn import Dialogue, Turn
 from mikrobi.identity.principals import Scope
-from mikrobi.media.endpoint.decide import Endpoint, Endpointer
+from mikrobi.media.endpoint.decide import Endpointer
 from mikrobi.media.input.stream import Audio, Decision
 from mikrobi.sessions.core.ports import Fence
 from mikrobi.sessions.core.session import Session
@@ -24,19 +24,6 @@ WINDOW = 512
 SCOPE = Scope("p", "d", "s", 1)
 MS = 1_000
 SECOND = 1_000_000
-
-
-class Listening(Endpointer):
-    """SV-013's close rule, which the base does not have yet. Then use Endpointer itself."""
-
-    def stop(self, windows: Iterable[Window] = ()) -> Endpoint | None:
-        for window in windows:
-            if window.start > self._position:
-                return self.gap()
-            self._position = window.end
-            if window.voiced:
-                self._speech_end = window.end
-        return super().stop()
 
 
 class V1:
@@ -131,7 +118,7 @@ class Rig:
         voice = Voice[Phrase](Cutter, self.mouth, SpeechError)
         self.talk = Dialogue(
             self.session, self.clock, jobs, SCOPE, self.brain, voice, self.ears,
-            lambda manual: Listening(manual=manual),
+            lambda manual: Endpointer(manual=manual),
         )  # fmt: skip
 
     # The robot's side of the network

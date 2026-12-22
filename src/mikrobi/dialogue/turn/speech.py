@@ -1,8 +1,8 @@
 """Segments to one PCM stream, synthesized one segment ahead and pulled by the player."""
 
-from asyncio import Event
+from asyncio import CancelledError, Event, Task, current_task
 from collections import deque
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterable
 
 from mikrobi.dialogue.turn.history import Spoken
 from mikrobi.dialogue.turn.ports import Part, Segment, Voice, Wire
@@ -14,6 +14,7 @@ OPEN_REQUESTS = 2
 # its transport is lost, which is normally within milliseconds.
 PATIENCE_US = 1_000_000
 RETRY_US = 100_000
+FILLER_AHEAD = 4 * 48_000  # Bytes, 4 s. Longer than any of our phrases.
 
 
 class Refused(Exception):
@@ -51,9 +52,8 @@ class Patience:
 class Line[S: Segment]:
     """One segment on its way: waiting, then open or refused, then done."""
 
-    def __init__(self, segment: S, *, filler: bool) -> None:
+    def __init__(self, segment: S) -> None:
         self.segment = segment
-        self.filler = filler
         self.parts: AsyncIterator[Part] | None = None
         self.refused = False
         self.done = False
@@ -73,8 +73,8 @@ class Speaker[S: Segment]:
     def __init__(
         self, session: Session, clock: Clock, fence: Fence, voice: Voice[S], signal: Signal
     ) -> None:
+        self.clock = clock
         self._session = session
-        self._clock = clock
         self._fence = fence
         self._voice = voice
         self._signal = signal
@@ -82,8 +82,6 @@ class Speaker[S: Segment]:
         self._open = 0
 
     def request(self, line: Line[S]) -> None:
-        if not line.filler:
-            self._session.mark(self._fence, "server_first_speakable_segment")
         self._waiting.append(line)
         self._advance()
 
@@ -98,21 +96,107 @@ class Speaker[S: Segment]:
             self._session.spawn(self._fence, speak)
 
     async def _speak(self, fence: Fence, line: Line[S]) -> None:
-        patience = Patience(self._clock)
+        patience = Patience(self.clock)
         while line.parts is None and not (line.refused or line.done):
             try:
                 async with self._voice.synthesizer.speak(
-                    self._session, fence, line.segment, filler=line.filler
+                    self._session, fence, line.segment
                 ) as parts:
                     line.parts = parts
                     self._signal.notify()
                     await self._signal.until(lambda: line.done)
             except self._voice.refusal:
                 # After a failure the turn is fenced, and this wait is already cancelled.
-                line.refused = line.filler or not await patience.again()
+                line.refused = not await patience.again()
+        self._leave()
+
+    def _leave(self) -> None:
         self._open -= 1
         self._signal.notify()
         self._advance()
+
+    def fill(self, filler: "Filler[S]") -> None:
+        """Pre: no line was requested yet, so a request is free."""
+        self._open += 1
+
+        async def read(fence: Fence) -> None:
+            filler.reader = current_task()
+            try:
+                await self._read(fence, filler)
+            except CancelledError:
+                if not filler.over:  # Not withdrawn, so this is the fence.
+                    raise
+            filler.over = True
+            self._leave()
+
+        self._session.spawn(self._fence, read)
+
+    async def _read(self, fence: Fence, filler: "Filler[S]") -> None:
+        for segment in filler.segments:
+            if filler.over:
+                return
+            try:
+                async with self._voice.synthesizer.speak(
+                    self._session, fence, segment, filler=True
+                ) as parts:
+                    while (part := await anext(parts, None)) and not part.final:
+                        await filler.offer(segment, part.pcm)
+            except self._voice.refusal:
+                return  # Nobody misses a filler.
+
+
+class Filler[S: Segment]:
+    """A phrase that bridges the wait, and its PCM iterator for Wire.play.
+
+    Inv: it never holds up the answer and cannot fail it. It is read ahead as a
+    whole, FILLER_AHEAD at most. When the answer begins, withdraw() ends the
+    request in that step. What was read may still be played, never waited for.
+    """
+
+    def __init__(self, segments: Iterable[S], wire: Wire, signal: Signal) -> None:
+        self.segments = tuple(segments)
+        self.reader: Task[None] | None = None
+        self.over = False
+        """No PCM comes any more."""
+        self._wire = wire
+        self._signal = signal
+        self._parts: deque[tuple[S, bytes]] = deque()
+        self._ahead = 0
+        self._samples = 0
+        self._sounding: S | None = None
+
+    async def offer(self, segment: S, pcm: bytes) -> None:
+        if pcm:
+            self._parts.append((segment, pcm))
+            self._ahead += len(pcm)
+            self._signal.notify()
+            await self._signal.until(lambda: self._ahead < FILLER_AHEAD)
+
+    def withdraw(self) -> None:
+        if not self.over:
+            self.over = True
+            if self.reader is not None:
+                self.reader.cancel()
+            self._signal.notify()
+
+    async def ready(self) -> bool:
+        await self._signal.until(lambda: bool(self._parts) or self.over)
+        return bool(self._parts)
+
+    def __aiter__(self) -> "Filler[S]":
+        return self
+
+    async def __anext__(self) -> bytes:
+        if not await self.ready():
+            raise StopAsyncIteration
+        segment, pcm = self._parts.popleft()
+        self._ahead -= len(pcm)
+        self._signal.notify()
+        if segment is not self._sounding:
+            self._sounding = segment
+            self._wire.cue(self._samples, segment.emoji, segment.text)
+        self._samples += len(pcm) // 2
+        return pcm
 
 
 class Script[S: Segment]:
@@ -120,6 +204,7 @@ class Script[S: Segment]:
 
     Pre: add() in order, finish() after the last one, start() before the pull.
     Post: every sample of every line, or an exception. Never a shorter stream.
+    `waiting_since` tells since when the player has been waiting for PCM.
     """
 
     def __init__(
@@ -127,24 +212,22 @@ class Script[S: Segment]:
         speaker: Speaker[S],
         wire: Wire,
         signal: Signal,
-        *,
-        filler: bool = False,
         spoken: Spoken | None = None,
     ) -> None:
         self._speaker = speaker
         self._wire = wire
         self._signal = signal
-        self._filler = filler
         self._spoken = spoken
         self._lines: deque[Line[S]] = deque()
         self._first: tuple[Line[S], bytes] | None = None
         self._samples = 0
+        self.waiting_since: int | None = None
         self.begun = False
         self.complete = False
 
     def add(self, segment: S) -> None:
         self.begun = True
-        line = Line(segment, filler=self._filler)
+        line = Line(segment)
         self._lines.append(line)
         self._speaker.request(line)
         self._signal.notify()
@@ -168,7 +251,9 @@ class Script[S: Segment]:
         return self
 
     async def __anext__(self) -> bytes:
+        self.waiting_since = self._speaker.clock.now
         chunk, self._first = self._first or await self._pull(), None
+        self.waiting_since = None
         if chunk is None:
             if self._spoken is not None:
                 self._spoken.close()

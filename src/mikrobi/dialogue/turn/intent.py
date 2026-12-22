@@ -3,7 +3,9 @@
 Source: main/xiaozhi-server/core/utils/exit_phrases.py at
 d1aba69bfca30668470611f6495ef3b90a7ada32 (provenance record
 dialogue-exit-rules). Modified for Mikrobi: word tuples instead of regular
-expressions, all robot names of the endpoint rules, and a rule for a bare call.
+expressions, all robot names of the endpoint rules, several farewells in a row
+("jó éjszakát, szia"), a name with a call in front ("hé Robi, aludj"), and a
+rule for a bare call.
 
 MIT License
 
@@ -68,8 +70,13 @@ FAREWELLS = HELLO_OR_BYE | _phrases(
 )  # fmt: skip
 _POLITE = NAMES | _phrases("kérlek", "légyszi", "akkor", "oké", "köszi", "kösz", "köszönöm")
 # After the command "jó" and "na" change the meaning ("elég jó"), so they only lead.
-_LEADS = _POLITE | _phrases("na", "jó", "most már", "figyelj robi", "mondom hogy")
-_CALLS = NAMES | _phrases("hé", "hej", "figyelj", "figyi", "halló", "te")
+_ADDRESSES = _phrases("hé", "hej", "figyelj", "figyi", "halló", "te")
+_CALLS = NAMES | _ADDRESSES
+_LEADS = (
+    _POLITE
+    | _phrases("na", "jó", "jól van", "rendben", "most már", "mondom hogy")
+    | {pair for name in NAMES for call in _ADDRESSES for pair in (call + name, name + call)}
+)
 
 
 def _after(spoken: Words, start: int, phrases: Iterable[Words]) -> list[int]:
@@ -82,10 +89,11 @@ def _after(spoken: Words, start: int, phrases: Iterable[Words]) -> list[int]:
 
 
 def _is_request(spoken: Words, commands: Iterable[Words]) -> bool:
-    """One command, with nothing around it but politeness."""
+    """One or more commands, with nothing around them but politeness."""
+    more = _POLITE.union(commands)
     return any(
         spoken[start : start + len(command)] == command
-        and len(spoken) in _after(spoken, start + len(command), _POLITE)
+        and len(spoken) in _after(spoken, start + len(command), more)
         for start in _after(spoken, 0, _LEADS)
         for command in commands
     )

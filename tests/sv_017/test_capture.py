@@ -3,12 +3,12 @@
 import pytest
 
 from mikrobi.dialogue.turn.capture import EARLY_BYTES, NO_SPEECH_SAMPLES, Capture
-from mikrobi.media.endpoint.decide import Endpoint, Heard, Reason
+from mikrobi.media.endpoint.decide import Endpoint, Endpointer, Heard, Reason
 from mikrobi.media.endpoint.hungarian import Kind
 from mikrobi.media.input.stream import Audio, Decision
 from tests.harness.clock import Clock, settle
 from tests.sv_017.doubles import Transcript
-from tests.sv_017.rig import MS, SECOND, Listening, conversation
+from tests.sv_017.rig import MS, SECOND, conversation
 
 pytestmark = pytest.mark.asyncio
 
@@ -114,7 +114,7 @@ class Deaf:
         return Transcript("")
 
 
-class Undecided(Listening):
+class Undecided(Endpointer):
     def vad(self, start: int, end: int, voiced: bool) -> Endpoint | None:
         return None
 

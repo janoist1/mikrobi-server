@@ -2,8 +2,8 @@
 
 from collections.abc import Iterable
 
-from mikrobi.dialogue.turn.ports import ONSET_WINDOWS, Audio, Listener, Recognition, Window
-from mikrobi.media.endpoint.decide import Endpoint, Heard, Reason
+from mikrobi.dialogue.turn.ports import Audio, Listener, Recognition
+from mikrobi.media.endpoint.decide import ONSET_WINDOWS, Endpoint, Heard, Reason, Window
 from mikrobi.media.endpoint.hungarian import Kind, words
 from mikrobi.sessions.core.ports import Clock
 
@@ -32,6 +32,7 @@ class Capture:
         self.voiced_samples = 0
         self.speech = False
         self.voiced_at: int | None = None
+        self.last_voiced_at: int | None = None
         self._clock = clock
         self._listener = listener
         self._recognition: Recognition | None = None
@@ -103,5 +104,6 @@ class Capture:
         self._run += 1
         self.voiced_samples += window.end - window.start
         self.speech = self.speech or self._run >= ONSET_WINDOWS
+        self.last_voiced_at = self._clock.now
         if self.voiced_at is None:
             self.voiced_at = self._clock.now

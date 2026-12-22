@@ -7,12 +7,10 @@ from typing import Any, Protocol
 
 from mikrobi.dialogue.prompt import Prompt
 from mikrobi.media.endpoint.decide import Endpoint, Heard
+from mikrobi.media.endpoint.decide import Window as Window
 from mikrobi.providers.gateway.client import GatewayError as GatewayError
 from mikrobi.sessions.core.ports import Fence
 from mikrobi.sessions.core.session import Session
-
-# Voiced VAD windows in a row that open the speech, as in SV-013 after its close rule.
-ONSET_WINDOWS = 3
 
 # The values are the words of protocol v1.
 
@@ -85,17 +83,6 @@ class Wire(Protocol):
     def cancel(self, reason: Cancel) -> str: ...
 
 
-class Window(Protocol):
-    @property
-    def start(self) -> int: ...
-
-    @property
-    def end(self) -> int: ...
-
-    @property
-    def voiced(self) -> bool: ...
-
-
 class Audio(Protocol):
     """Accepted upload and the VAD windows that it completed."""
 
@@ -107,7 +94,7 @@ class Audio(Protocol):
 
 
 class Listener(Protocol):
-    """The endpoint decision of one upload, SV-013 with its close rule."""
+    """The endpoint decision of one upload, SV-013."""
 
     def vad(self, start: int, end: int, voiced: bool) -> Endpoint | None: ...
 

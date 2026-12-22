@@ -76,6 +76,24 @@ def test_silent_exchanges_never_push_out_a_spoken_one() -> None:
     assert history.context(200) == "Kérdés: Q\nVálasz: Jó."
 
 
+def test_an_unheard_question_pushes_out_none_of_a_full_history() -> None:
+    history = History()
+    for index in range(MAX_EXCHANGES):
+        spoken = history.open(f"Q{index}")
+        spoken.say(1, "Jó.", True)
+        spoken.progress(1)
+    before = history.context(10_000)
+    latest = history.open("félbehagyva")
+    assert history.context(10_000) == before and "Q0" in before
+    latest.say(1, "Jó.", True)
+    latest.progress(1)
+    assert "Q0" not in history.context(10_000)
+    assert history.context(10_000).count("Kérdés") == MAX_EXCHANGES
+    history.open("Q")
+    history.open("Q")
+    assert len(history._replies) == MAX_EXCHANGES + 1, "the memory is bounded"
+
+
 @pytest.mark.parametrize("char", ["a", '"', "\n", "ű"])
 def test_full_context_fits_the_request_of_the_gateway(char: str) -> None:
     history = History()

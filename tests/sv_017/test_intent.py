@@ -6,6 +6,8 @@ import pytest
 
 from mikrobi.dialogue.turn import intent
 from mikrobi.dialogue.turn.intent import Intent, classify
+from mikrobi.dialogue.turn.turn import APOLOGIES, CALLED, FAREWELLS, FILLERS
+from mikrobi.providers.tts.text import Segmenter
 
 
 @pytest.mark.parametrize(
@@ -17,6 +19,9 @@ from mikrobi.dialogue.turn.intent import Intent, classify
         "Figyelj Robi, hagyj békén!", "Mondom, hogy ne zavarj!", "Mondom hogy elég",
         "lépjél ki", "Lépj ki figyelő üzemmódból, oké?".replace("?", "."), "Köszi, szia!",
         "Robika, pihenj le.", "Befejeztük.", "oké oké elég köszi köszi",
+        "Jó éjszakát, szia!", "Szia, jó éjszakát!", "Köszönöm, ennyi volt, szia!", "Szia szia!",
+        "Jól van, szia!", "Rendben, viszlát.", "Hé Robi, menj aludni!", "Te Robi, aludj!",
+        "Figyelj, Mikrobi, menj aludni!", "Robi, figyelj, menj aludni!", "Viszlát, szia Robi!",
     ],
 )  # fmt: skip
 def test_farewells(text: str) -> None:
@@ -30,6 +35,8 @@ def test_farewells(text: str) -> None:
         "Kapcsold ki a lámpát!", "Köszi, Robi!", "Jó.", "nefigyelj", "Mi az, hogy viszlát?",
         "Elég volt a rosszból, mesélj!", "Szia elég sokan vagyunk", "ennyi jó", "Figyelj!",
         "Figyelj Robi mesélj", "", "Na", "Robi mesélj", "Halló!", "A robot mit eszik?",
+        "Jól van!", "Figyelj, menj aludni, mondta anya.", "Jó éjszakát, szia, holnap mesélsz?",
+        "Hé, aludj!", "Szia, elég jó volt!",
     ],
 )  # fmt: skip
 def test_questions(text: str) -> None:
@@ -41,7 +48,7 @@ def test_calls(text: str) -> None:
     assert classify(text, first=True) is classify(text, first=False) is Intent.CALL
 
 
-@pytest.mark.parametrize("text", ["Szia!", "Szia Robi!", "Oké, csá!"])
+@pytest.mark.parametrize("text", ["Szia!", "Szia Robi!", "Oké, csá!", "Szia szia!"])
 def test_hello_opens_a_conversation(text: str) -> None:
     assert classify(text, first=True) is Intent.QUESTION
     assert classify(text, first=False) is Intent.FAREWELL
@@ -53,6 +60,13 @@ def test_other_farewells_are_never_a_hello() -> None:
 
 def test_long_input_is_judged_quickly() -> None:
     assert classify("jó köszi " * 400 + "alma", first=False) is Intent.QUESTION
+
+
+def test_each_of_our_phrases_is_one_segment() -> None:
+    """So a phrase is refused as a whole, before its stream opens."""
+    for phrase in (*CALLED, *FAREWELLS, *FILLERS, *APOLOGIES):
+        cutter = Segmenter()
+        assert len([*cutter.feed(phrase), *cutter.finish()]) == 1, phrase
 
 
 def test_port_carries_its_notice() -> None:

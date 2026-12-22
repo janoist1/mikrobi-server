@@ -443,9 +443,11 @@ critical_patterns = [
     "mikrobi.sessions.core",
 ]
 "mikrobi.dialogue.turn" = [
+    "asyncio.CancelledError",
     "asyncio.Event",
     "asyncio.Task",
     "asyncio.TaskGroup",
+    "asyncio.current_task",
     "collections.abc.AsyncIterator",
     "collections.abc.Callable",
     "collections.abc.Iterable",

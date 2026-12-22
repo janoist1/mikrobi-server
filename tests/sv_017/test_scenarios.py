@@ -2,6 +2,7 @@
 
 import pytest
 
+from mikrobi.dialogue.turn.capture import NO_SPEECH_SAMPLES
 from mikrobi.dialogue.turn.turn import CALLED, FAREWELLS, FILLERS
 from tests.sv_017.rig import MS, SECOND, conversation
 
@@ -91,11 +92,17 @@ async def test_a_word_that_starts_late_is_not_cut_off() -> None:
         assert (await rig.run())[-1] == "turn_end:ok:listen"
 
 
-async def test_noise_without_words_listens_once_more() -> None:
+async def test_noise_without_words_ends_the_listening_as_late_as_silence() -> None:
     async with conversation() as rig:
-        for following in ("listen", "idle", "listen"):
-            await rig.ask("...")
-            assert await rig.run(0) == ["listen_close:endpoint", f"turn_end:empty:{following}"]
+        heard = 0
+        for _ in range(2):  # The second round shows that the count starts again.
+            following, heard = "listen", 0
+            while following == "listen":
+                await rig.ask("...")
+                heard += rig.wire.samples
+                following = "listen" if heard < NO_SPEECH_SAMPLES else "idle"
+                assert await rig.run(0) == ["listen_close:endpoint", f"turn_end:empty:{following}"]
+            assert heard > rig.wire.samples * 2
         assert rig.brain.prompts == [] and rig.mouth.said == []
 
 
@@ -238,6 +245,15 @@ async def test_markers_of_a_question() -> None:
         ):
             assert trace.markers[name] is not None, name
         assert "timeouts" not in trace.counters
+
+
+async def test_our_own_phrases_are_no_speakable_segment() -> None:
+    async with conversation() as rig:
+        rig.brain.steps = ()
+        await rig.ask("Mi újság?")
+        trace = rig.session.trace
+        assert (await rig.run())[-1] == "turn_end:failed:idle"
+        assert trace.markers["server_first_speakable_segment"] is None
 
 
 async def test_nothing_follows_a_stream_before_its_drain() -> None:

@@ -1,10 +1,10 @@
 """The turn owner. The package contract states the rules."""
 
 from asyncio import Task, TaskGroup
-from collections.abc import Callable, Iterable
+from collections.abc import AsyncIterator, Callable, Iterable
 
 from mikrobi.dialogue.prompt import Prompt
-from mikrobi.dialogue.turn.capture import Capture, microseconds
+from mikrobi.dialogue.turn.capture import NO_SPEECH_SAMPLES, Capture, microseconds
 from mikrobi.dialogue.turn.history import History, Spoken, json_bytes
 from mikrobi.dialogue.turn.intent import Intent, classify
 from mikrobi.dialogue.turn.ports import (
@@ -20,12 +20,11 @@ from mikrobi.dialogue.turn.ports import (
     Role,
     Segment,
     Voice,
-    Window,
     Wire,
 )
-from mikrobi.dialogue.turn.speech import Patience, Refused, Script, Signal, Speaker
+from mikrobi.dialogue.turn.speech import Filler, Patience, Refused, Script, Signal, Speaker
 from mikrobi.identity.principals import Scope
-from mikrobi.media.endpoint.decide import Reason
+from mikrobi.media.endpoint.decide import Reason, Window
 from mikrobi.media.endpoint.hungarian import words
 from mikrobi.sessions.core.ports import Clock, Fence, wait_until
 from mikrobi.sessions.core.session import Session
@@ -33,6 +32,13 @@ from mikrobi.sessions.core.session import Session
 STALL_US = 2_000_000
 FILLER_US = 2_500_000
 FIRST_AUDIO_US = 30_000_000
+# Once the reply plays: the longest wait for its next PCM, and the whole reply.
+# SV-015 needs up to 8 s to open a segment, after up to 1 s of refusals.
+PAUSE_US = 10_000_000
+REPLY_US = 900_000_000
+# Without a voice or a reply for this long the conversation is over. The fork
+# closed its connection then (close_connection_no_voice_time).
+CONVERSATION_US = 120_000_000
 # What the gateway's request cap leaves for the question and the history, in
 # bytes of JSON, after the persona, the model name and the envelope.
 TEXT_BYTES = 4_608
@@ -72,7 +78,9 @@ class Dialogue[S: Segment]:
         self.listener = listener
         self.history = History()
         self.quiet_at: int | None = None
-        self.was_empty = False
+        self.wordless = 0
+        """Samples of the uploads in a row that had sound but no words."""
+        self._active_at: int | None = None
         self._used: dict[tuple[str, ...], int] = {}
 
     def listen(self, wire: Wire, *, manual: bool) -> "Turn[S]":
@@ -80,6 +88,18 @@ class Dialogue[S: Segment]:
 
     def greet(self, wire: Wire) -> "Turn[S]":
         return Turn(self, wire, None)
+
+    def resume(self, now: int) -> None:
+        """Somebody speaks or wakes the robot. Forget a conversation that is over."""
+        if self._active_at is not None and now - self._active_at >= CONVERSATION_US:
+            self.end()
+
+    def end(self) -> None:
+        self.history.clear()
+        self.wordless = 0
+
+    def active(self, at: int) -> None:
+        self._active_at = max(self._active_at or 0, at)
 
     def phrase(self, choices: tuple[str, ...]) -> str:
         """Take turns, so that nothing is said twice in a row."""
@@ -101,6 +121,7 @@ class Turn[S: Segment]:
         self._timers: list[Task[None]] = []
         self._hurried = False
         self._audible = False
+        self._filler: Filler[S] | None = None
 
     def hear(self, audio: Audio) -> None:
         end = self._upload.hear(audio)
@@ -128,12 +149,16 @@ class Turn[S: Segment]:
         self._speaker = Speaker(self._session, self._clock, fence, self._talk.voice, self._signal)
         try:
             if self._capture is None:
+                self._talk.resume(self._clock.now)
+                self._talk.wordless = 0
                 self._limit_silence()
                 return await self._canned(Role.GREETING, CALLED, Next.LISTEN)
             return await self._converse(self._capture)
         finally:
             for timer in self._timers:
                 timer.cancel()
+            if self._capture is not None and self._capture.last_voiced_at is not None:
+                self._talk.active(self._capture.last_voiced_at)
 
     # Capture and recognition
 
@@ -157,21 +182,32 @@ class Turn[S: Segment]:
         result = await recognition.finish(
             voiced_us=microseconds(capture.voiced_samples), since_reply_us=since
         )
+        talk.resume(self._clock.now if capture.voiced_at is None else capture.voiced_at)
         text = result.text.strip()
         if not words(text):
-            again = capture.speech and not capture.manual and not talk.was_empty
-            talk.was_empty = again
-            return self._wire.turn_end(Outcome.EMPTY, Next.LISTEN if again else Next.IDLE)
-        talk.was_empty = False
+            return self._wire.turn_end(Outcome.EMPTY, self._after_empty(capture))
+        talk.wordless = 0
         self._wire.transcript(text)
         following = Next.IDLE if capture.manual else Next.LISTEN
         intent = classify(text, first=not talk.history.started)
         if intent is Intent.CALL:
             return await self._canned(Role.ANSWER, CALLED, following)
         if intent is Intent.FAREWELL:
-            talk.history.clear()
-            return await self._canned(Role.ANSWER, FAREWELLS, Next.SLEEP)
+            frame = await self._canned(Role.ANSWER, FAREWELLS, Next.SLEEP)
+            talk.end()  # Not before: a cancelled farewell ends no conversation.
+            return frame
         return await self._answer(text, hurry, following)
+
+    def _after_empty(self, capture: Capture) -> Next:
+        """Noise may not end the listening before the time that silence would get."""
+        talk = self._talk
+        used = talk.wordless + capture.samples
+        again = talk.wordless == 0 or used < NO_SPEECH_SAMPLES
+        if capture.manual or not capture.speech or not again:
+            talk.wordless = 0
+            return Next.IDLE
+        talk.wordless = used
+        return Next.LISTEN
 
     async def _watch(self, capture: Capture, opened: int) -> None:
         """Silence is only what the device sent. A network that falls behind is a failure."""
@@ -195,7 +231,7 @@ class Turn[S: Segment]:
         prompt = Prompt(talk.scope, self._fence, question, talk.history.context(room))
         self._wire.reply_begin(Role.ANSWER)
         spoken = talk.history.open(question)
-        answer = self._script(spoken=spoken)
+        answer = self._script(spoken)
 
         async def think(fence: Fence) -> None:
             await self._think(fence, prompt, answer)
@@ -204,21 +240,26 @@ class Turn[S: Segment]:
         self._at(hurry, self._hurry)
         await self._signal.until(lambda: answer.begun or answer.complete or self._hurried)
         if not (answer.begun or answer.complete):
-            await self._say(Role.FILLER, FILLERS)
+            await self._fill(answer)
         if not await answer.start():
             await self._say(Role.ANSWER, APOLOGIES)
             return self._wire.turn_end(Outcome.FAILED, Next.IDLE)
-        spoken.progress(await self._play(Role.ANSWER, answer, spoken.progress))
+        spoken.progress(await self._reply(Role.ANSWER, answer, spoken.progress))
         return self._wire.turn_end(Outcome.OK, following)
 
     async def _think(self, fence: Fence, prompt: Prompt, answer: Script[S]) -> None:
         segmenter = self._talk.voice.segmenter()
 
+        def add(segments: Iterable[S]) -> None:
+            for segment in segments:
+                self._session.mark(fence, "server_first_speakable_segment")
+                answer.add(segment)
+                self._withdraw_filler()
+
         def emit(owner: Fence, text: str) -> bool:
             if not self._session.live(owner):
                 return False
-            for segment in segmenter.feed(text):
-                answer.add(segment)
+            add(segmenter.feed(text))
             return True
 
         patience = Patience(self._clock)
@@ -230,13 +271,25 @@ class Turn[S: Segment]:
             except GatewayError:
                 # After a failure the turn is fenced, and this wait is already cancelled.
                 asking = await patience.again()
-        for segment in segmenter.finish():
-            answer.add(segment)
+        add(segmenter.finish())
         answer.finish()
+        self._withdraw_filler()
+
+    async def _fill(self, answer: Script[S]) -> None:
+        segments = self._talk.voice.segments(self._talk.phrase(FILLERS))
+        self._filler = filler = Filler(segments, self._wire, self._signal)
+        self._speaker.fill(filler)
+        if await filler.ready() and not (answer.begun or answer.complete):
+            await self._play(Role.FILLER, filler, lambda _: None)
+
+    def _withdraw_filler(self) -> None:
+        """The answer has begun, or will never come. No failing filler may reach either."""
+        if self._filler is not None:
+            self._filler.withdraw()
 
     async def _say(self, role: Role, choices: tuple[str, ...]) -> bool:
         """One of our own phrases. False means that nobody heard it."""
-        script = self._script(filler=role is Role.FILLER)
+        script = self._script()
         for segment in self._talk.voice.segments(self._talk.phrase(choices)):
             script.add(segment)
         script.finish()
@@ -244,17 +297,28 @@ class Turn[S: Segment]:
             audible = await script.start()
         except Refused:
             return False
-        return audible and await self._play(role, script, lambda _: None) > 0
+        return audible and await self._reply(role, script, lambda _: None) > 0
 
-    def _script(self, *, filler: bool = False, spoken: Spoken | None = None) -> Script[S]:
-        return Script(self._speaker, self._wire, self._signal, filler=filler, spoken=spoken)
+    def _script(self, spoken: Spoken | None = None) -> Script[S]:
+        return Script(self._speaker, self._wire, self._signal, spoken)
 
-    async def _play(self, role: Role, script: Script[S], progress: Callable[[int], None]) -> int:
-        self._audible = self._audible or role is not Role.FILLER
+    async def _reply(self, role: Role, script: Script[S], progress: Callable[[int], None]) -> int:
+        def heard(played: int) -> None:
+            self._audible = self._audible or played > 0
+            progress(played)
+
+        self._at(self._clock.now + REPLY_US, self._expire)
+        self._timers.append(self._talk.jobs.create_task(self._limit_pauses(script)))
+        return await self._play(role, script, heard)
+
+    async def _play(
+        self, role: Role, audio: AsyncIterator[bytes], progress: Callable[[int], None]
+    ) -> int:
         try:
-            return await self._wire.play(role, script, progress)
-        finally:
-            self._talk.quiet_at = self._clock.now  # Also when a cancel cut it off.
+            return await self._wire.play(role, audio, progress)
+        finally:  # Also when a cancel cut it off.
+            self._talk.quiet_at = self._clock.now
+            self._talk.active(self._clock.now)
 
     # Timers. They run outside the turn, so that a cancelled turn never joins one.
 
@@ -276,6 +340,16 @@ class Turn[S: Segment]:
     def _expire_silence(self) -> None:
         if not self._audible:
             self._expire()
+
+    async def _limit_pauses(self, script: Script[S]) -> None:
+        """No layer below limits the wait for PCM, not even with a partial frame in hand."""
+        while self._session.live(self._fence):
+            since = script.waiting_since
+            due = (self._clock.now if since is None else since) + PAUSE_US
+            if self._clock.now >= due:
+                self._expire()
+            else:
+                await wait_until(self._clock, due)
 
     def _expire(self) -> None:
         self._session.trace.increment("timeouts")

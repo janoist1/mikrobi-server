@@ -168,6 +168,14 @@ async def test_refused_phrase_leaves_no_other_part_behind(monkeypatch: pytest.Mo
         assert rig.mouth.said == ["mondd;"]
 
 
+async def test_refusal_inside_a_playing_phrase_cancels(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(turn, "CALLED", ("Igen; mondd!",))
+    async with conversation() as rig:
+        rig.mouth.refusals = {"mondd": 99}
+        rig.greet()
+        assert (await rig.run())[-1] == "cancel:timeout"
+
+
 async def test_refused_filler_is_dropped() -> None:
     async with conversation() as rig:
         rig.brain.steps = (4 * SECOND, "Kész.")

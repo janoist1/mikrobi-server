@@ -52,7 +52,7 @@ class History:
     """One conversation. A reply of which no sentence was played leaves no trace."""
 
     def __init__(self) -> None:
-        self._replies: deque[Spoken] = deque(maxlen=MAX_EXCHANGES)
+        self._replies: list[Spoken] = []
         self.started = False
         """Something was asked, even if the answer was cut off before its first sentence."""
 
@@ -60,18 +60,20 @@ class History:
         self.started = True
         spoken = Spoken(question)
         heard = [reply for reply in self._replies if reply.text]
-        self._replies.clear()
-        self._replies.extend((*heard, spoken))
+        # The new one counts only once it is heard, so it pushes nothing out yet.
+        self._replies = [*heard[-MAX_EXCHANGES:], spoken]
         return spoken
 
     def clear(self) -> None:
         self.started = False
-        self._replies.clear()
+        self._replies = []
 
     def context(self, room: int) -> str:
         """The latest exchanges, oldest first, in at most `room` bytes of JSON."""
         lines: deque[str] = deque()
         for reply in reversed(self._replies):
+            if len(lines) == MAX_EXCHANGES:
+                break
             if not (text := reply.text):
                 continue
             mark = f" {INTERRUPTED}" if reply.interrupted else ""
