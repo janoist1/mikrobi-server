@@ -125,9 +125,13 @@ def started(
     os.close(reading)
 
 
-@pytest.mark.parametrize("end", ["SIGTERM", "SIGINT", "stdin"])
+@pytest.mark.parametrize(
+    ("end", "providers"),
+    [("SIGTERM", "doubles"), ("SIGINT", "doubles"), ("stdin", "addon.v1.providers:doubles")],
+)
 def test_the_process_from_ready_to_its_end(
     end: str,
+    providers: str,
     started: tuple[list[Path], int, list[float]],
     loopback_tls: Tls,
     events: Events,
@@ -160,16 +164,15 @@ def test_the_process_from_ready_to_its_end(
             clients[0].start()
 
     monkeypatch.setattr(entry, "report", reported)
-    assert entry.main(["--households", "1", "--devices", "2"]) == EXIT_CLEAN
+    assert entry.main(["--devices=2", "--households=1", "--providers", providers]) == EXIT_CLEAN
     clients[0].join(5)
     assert statuses == [b"HTTP/1.1 404"]
     seen = events()
-    print(seen)
     assert [line["event"] for line in seen] == ["ready", "stopped"]
     ready = seen[0]
     assert ready["authority"] == f"127.0.0.1:{ready['port']}" and ready["port"] > 0
     assert ready["ca"] == f"{roots[0]}/ca.crt" and ready["credentials"] == str(roots[0])
-    assert (ready["robots"], ready["providers"]) == ("h1d1 h1d2", "doubles")
+    assert (ready["robots"], ready["providers"]) == ("h1d1 h1d2", providers)
     lock = json.loads(Path("contracts/schema/lock.json").read_text())
     assert ready["contract"] == "v1.0" and ready["schema"] in json.dumps(lock)
     assert not roots[0].exists(), "the private root was kept"
@@ -182,6 +185,9 @@ def test_the_process_from_ready_to_its_end(
         ["--port", "x"],
         ["--port", "-1"],
         ["--providers", "azure"],
+        ["--providers", "addon.v1.missing:doubles"],
+        ["--providers", "addon.v1.providers:missing"],
+        ["--providers", "addon.v1.providers:ANSWER"],
         ["--host", "0.0.0.0"],
         ["secret"],
     ],
@@ -204,3 +210,16 @@ def test_a_failure_deletes_the_root_and_quotes_nothing(
     assert entry.main([]) == EXIT_FAILED
     assert events() == [{"event": "failed", "error": "OSError"}]
     assert not started[0][0].exists()
+
+
+def test_nobody_else_can_read_the_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def openssl(command: list[str], *, cwd: Path, **_: object) -> None:
+        for option in ("-keyout", "-out"):
+            file = cwd / command[command.index(option) + 1]
+            file.touch()
+            file.chmod(0o644)
+
+    monkeypatch.setattr(entry, "run_process", openssl)
+    entry.certify(tmp_path)
+    assert (tmp_path / "server.key").stat().st_mode & 0o777 == 0o600
+    assert (tmp_path / "ca.crt").exists()

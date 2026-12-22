@@ -311,7 +311,6 @@ critical_patterns = [
     "collections.abc.Iterable",
     "collections.deque",
     "contextlib.asynccontextmanager",
-    "contextlib.suppress",
     "dataclasses.dataclass",
     "enum.Enum",
     "mikrobi.__init__",

@@ -6,8 +6,7 @@ from contextlib import asynccontextmanager
 import pytest
 
 from addon.speech.doubles import offline
-from addon.speech.path import Providers
-from addon.v1.providers import ANSWER, QUESTION
+from addon.v1.providers import ANSWER, QUESTION, Chosen
 from mikrobi.metrics.trace import ABORT, SPEECH
 from mikrobi.providers.asr.double import Script
 from mikrobi.providers.asr.ports import Event, Kind
@@ -97,11 +96,10 @@ async def test_twenty_followups_in_every_mode(
 
 
 @asynccontextmanager
-async def thoughtful(clock: Clock) -> AsyncIterator[Providers]:
+async def thoughtful(clock: Clock) -> AsyncIterator[Chosen]:
     """A model that needs 300 ms, so that there is a moment to interrupt it."""
-    yield offline(
-        clock, lambda: Script((Event(Kind.FINAL, QUESTION, 1),)), lambda _: (300 * MS, ANSWER)
-    )
+    heard = Script((Event(Kind.FINAL, QUESTION, 1),))
+    yield Chosen(offline(clock, lambda: heard, lambda _: (300 * MS, ANSWER)), None)
 
 
 def capture(robot: Robot) -> bool:

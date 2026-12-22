@@ -10,7 +10,7 @@ from addon.v1.link import Link
 from mikrobi.adapters.v1.hello.admission import Handshake
 from mikrobi.sessions.resume.ownership import Owner, Owners
 from tests.integration.v1.rig import SECOND, Tls, lab
-from tests.integration.v1.robot import TEXT, frame
+from tests.integration.v1.robot import CLOSE, TEXT, frame
 from tests.integration.v1.test_turns import check_reply
 
 pytestmark = pytest.mark.asyncio
@@ -114,6 +114,26 @@ async def test_nothing_may_follow_the_hello_before_its_answer(
         robot.socket.write(frame(TEXT, hello.encode()) + frame(TEXT, hello.encode()))
         await room.until(robot.socket.lost.is_set)
         assert robot.closed == 1002 and robot.log[-1]["code"] == "invalid_control"
+
+
+@pytest.mark.parametrize("hangs_up", [False, True])
+async def test_a_robot_that_does_not_take_its_answer_is_still_heard(
+    hangs_up: bool, loopback_tls: Tls, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The acknowledgement waits for the line. What comes meanwhile is judged at once."""
+    async with lab(loopback_tls, monkeypatch) as room:
+        robot = room.robot()
+        assert await robot.dial() == 101
+        room.link(robot).pause_writing()
+        robot.hello()
+        await room.rest()
+        assert robot.log == [] and room.listener.connections
+        if hangs_up:
+            robot.socket.write(frame(CLOSE, (1000).to_bytes(2)))
+        else:
+            robot.write("{}")
+        await room.rest()
+        assert not room.listener.connections and robot.socket.lost.is_set()
 
 
 async def test_the_robot_says_goodbye(loopback_tls: Tls, monkeypatch: pytest.MonkeyPatch) -> None:

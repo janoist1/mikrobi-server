@@ -189,6 +189,17 @@ async def test_broken_framing_ends_the_session(
         assert (robot.last("error")["code"], robot.closed) == (code, close)
 
 
+async def test_undecodable_text_is_no_media(
+    loopback_tls: Tls, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with lab(loopback_tls, monkeypatch) as room:
+        robot = room.robot()
+        await room.connect(robot)
+        robot.socket.write(frame(TEXT, b'{"type":"\xff"}'))
+        await room.until(robot.socket.lost.is_set)
+        assert (robot.last("error")["code"], robot.closed) == ("invalid_control", 1007)
+
+
 async def test_fragments_make_one_message_and_a_close_is_answered(
     loopback_tls: Tls, monkeypatch: pytest.MonkeyPatch
 ) -> None:

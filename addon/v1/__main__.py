@@ -2,7 +2,7 @@
 
     --port 0            a free port of 127.0.0.1
     --host 127.0.0.1    the name that robots use, or localhost
-    --providers doubles the provider set
+    --providers doubles the provider set, or package.module:name (providers.py)
     --households 2 --devices 1
 
 Everything it needs is made at the start in a new private directory and deleted at the end:
@@ -38,7 +38,7 @@ from typing import NoReturn
 
 from addon.v1.house import House
 from addon.v1.listener import CLOSE_S, DRAIN_S, LOOPBACK, listening
-from addon.v1.providers import SETS
+from addon.v1.providers import find
 from mikrobi.adapters.v1.hello.negotiation import SCHEMA_DIGEST, VECTOR_DIGEST
 from mikrobi.runtime.__main__ import arm_hard_exit
 from mikrobi.runtime.diagnostics import contain_output, error_name, report, report_failures
@@ -60,12 +60,13 @@ def options(args: list[str]) -> Namespace:
     parser = Options(prog="addon.v1", add_help=False)
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--host", choices=(LOOPBACK, "localhost"), default=LOOPBACK)
-    parser.add_argument("--providers", choices=tuple(SETS), default="doubles")
+    parser.add_argument("--providers", default="doubles")
     parser.add_argument("--households", type=int, default=2)
     parser.add_argument("--devices", type=int, default=1)
     chosen = parser.parse_args(args)
     if not 0 <= chosen.port <= 65535:
         raise ValueError
+    chosen.open = find(chosen.providers)
     return chosen
 
 
@@ -114,7 +115,7 @@ async def serve(chosen: Namespace, root: Path, relay: StopRelay) -> None:
     relay.connect(lambda _: stop.set())
     watch_stdin(closed)
     async with listening(
-        house, server_tls(root), SETS[chosen.providers], host=chosen.host, port=chosen.port
+        house, server_tls(root), chosen.open, host=chosen.host, port=chosen.port
     ) as listener:
         report(
             "ready",

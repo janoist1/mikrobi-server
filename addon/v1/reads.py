@@ -21,10 +21,14 @@ STATUS_MS = 5_000
 
 
 class Reads:
-    """One per listener. It shares the ledger, never a connection's outcome."""
+    """One per listener. It shares the ledger, never a connection's outcome.
+
+    Nobody calls expire(): the ledger keeps a bounded number of reads for each of a few robots.
+    """
 
     def __init__(self, clock: Clock, is_current: Callable[[Admission], bool]) -> None:
-        self._desks: dict[Admission, Desk] = {}
+        self.desks: dict[Admission, Desk] = {}
+        """The open connections."""
         self.registry = Registry(
             Board.SIM,
             token_hex(8),
@@ -35,19 +39,18 @@ class Reads:
         )
 
     def _send(self, peer: Peer, call: str) -> bool:
-        desk = self._desks.get(peer.admission)
+        desk = self.desks.get(peer.admission)
         return desk is not None and desk.send(call)
 
     def open(
         self, session: Session, admission: Admission, sid: str, caps: frozenset[str]
     ) -> "Desk":
         desk = Desk(self, session, Peer(admission, sid, negotiated=caps, allowed=ALLOWED))
-        self._desks[admission] = desk
+        self.desks[admission] = desk
         return desk
 
     def close(self, desk: "Desk") -> None:
-        self._desks.pop(desk.peer.admission, None)
-        self.registry.expire()
+        self.desks.pop(desk.peer.admission, None)
 
 
 class Desk:

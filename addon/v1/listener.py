@@ -5,7 +5,7 @@
 
 Preconditions
     `tls` is a server context whose certificate names the authority's host.
-    `house` holds the synthetic households (house.py). `providers` is one entry of SETS.
+    `house` holds the synthetic households (house.py). `providers` opens the provider set (providers.py).
 Invariants
     It binds to 127.0.0.1 only and serves one route, `/mikrobi/v1/`.
     At most SLOTS robots are connected. One more is refused with 503 and spends nothing.

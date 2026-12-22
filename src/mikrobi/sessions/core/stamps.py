@@ -1,7 +1,5 @@
 """Metrics of a live session. An observation that cannot be taken never stops its caller."""
 
-from contextlib import suppress
-
 from mikrobi.metrics.trace import MAX_US, Trace
 
 
@@ -23,19 +21,27 @@ class LiveTrace(Trace):
             raise _Unstamped from None
 
     def mark(self, name: str, *, sample: int | None = None) -> None:
-        with suppress(_Unstamped):
+        try:
             super().mark(name, sample=sample)
+        except _Unstamped:
+            pass
 
     def dispatch(self, provider: str, sent: bool) -> None:
         # Without the first stamp of the abort there is nothing to relate this one to.
         if self.markers.get("server_abort_received") is not None:
-            with suppress(_Unstamped):
+            try:
                 super().dispatch(provider, sent)
+            except _Unstamped:
+                pass
 
     def media_written(self) -> None:
-        with suppress(_Unstamped):
+        try:
             super().media_written()
+        except _Unstamped:
+            pass
 
     def queue(self, depth: int, age: int) -> None:
-        with suppress(_Unstamped):
+        try:
             super().queue(depth, min(age, MAX_US))
+        except _Unstamped:
+            pass

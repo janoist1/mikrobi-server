@@ -197,6 +197,6 @@ async def lab(
         await settle()
         usage = listener.shared.access.inspect_usage().device_slots
         assert usage.used == usage.reserved == 0, "a slot was kept"
-        assert not listener.connections
+        assert not listener.connections and not listener.shared.reads.desks
         left = asyncio.all_tasks() - before
         assert not left, left

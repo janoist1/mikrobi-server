@@ -25,28 +25,21 @@ from secrets import token_hex
 
 from aiohttp.web import BaseRequest, Response, StreamResponse
 
-from addon.speech.path import Providers
 from addon.v1.clock import Since
 from addon.v1.link import Link, RawText
+from addon.v1.providers import Chosen
 from addon.v1.reads import Desk, Reads
+from addon.v1.talk import open_talk
 from mikrobi.adapters.v1.control import ControlError
 from mikrobi.adapters.v1.hello.admission import Handshake, native
 from mikrobi.adapters.v1.hello.negotiation import REQUIRED, Selection, Server
 from mikrobi.adapters.v1.turn.adapter import Adapter, Observed
-from mikrobi.dialogue.turn.ports import Voice
-from mikrobi.dialogue.turn.turn import Dialogue
 from mikrobi.identity.admission import SUBPROTOCOL, AccessControl, Denial, DeviceListener, Headers
 from mikrobi.identity.principals import DevicePrincipal
-from mikrobi.media.endpoint.decide import Endpointer
 from mikrobi.media.input.stream import InputStream
-from mikrobi.providers.asr.phrases import rank
-from mikrobi.providers.asr.turn import Recognition
-from mikrobi.providers.tts.ports import SpeechError
-from mikrobi.providers.tts.text import Segment, Segmenter
 from mikrobi.sessions.core.ports import Clock
 from mikrobi.sessions.core.session import Session
 from mikrobi.sessions.resume.ownership import Owner, Owners
-from mikrobi.sessions.resume.records import Context
 
 SERVER = Server(REQUIRED | {"silence", "tools", "expressions", "resume"})
 WEBSOCKET_GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"  # RFC 6455, section 1.3
@@ -62,7 +55,7 @@ class Shared:
     access: AccessControl
     owners: Owners
     reads: Reads
-    providers: Providers
+    chosen: Chosen
     new_sid: Callable[[], str] = field(default=lambda: token_hex(16))
 
 
@@ -119,14 +112,6 @@ def _switch(request: BaseRequest) -> bytes | None:
     )
 
 
-def _recall(talk: Dialogue[Segment], context: Context) -> None:
-    """A resumed conversation goes on with what the older session really said."""
-    for exchange in context:
-        spoken = talk.history.open(exchange.heard)
-        spoken.say(0, exchange.spoken, True)
-        spoken.close()
-
-
 class Connection:
     """Made for one request. run() is its whole life."""
 
@@ -176,7 +161,7 @@ class Connection:
                             await self._converse(peer, owner, Observed(owner.guard(self.link)))
                         except Exception:
                             # Before the exits around this one, which would call it normal.
-                            self.link.abort(1011)
+                            self._abort(1011)
                             raise
         return Taken()
 
@@ -223,13 +208,16 @@ class Connection:
     async def _acknowledge(
         self, peer: Handshake, socket: Observed, jobs: TaskGroup
     ) -> Selection | None:
-        """Return at the commitment. The drain goes on beside the session (hello interface 4)."""
+        """Return at the commitment. The drain goes on beside the session (hello interface 4).
+
+        A lost line ends send_ack(), and with it this.
+        """
         socket.taken = lambda _: self.link.wake()
         jobs.create_task(peer.send_ack(socket))
         while peer.check():
             if (profile := peer.opened) is not None:
                 return profile
-            if self.link.waiting or self.link.over:
+            if self.link.waiting:
                 early = await socket.receive()
                 peer.receive(early, raw_text=isinstance(early, RawText))
             else:
@@ -246,6 +234,9 @@ class Connection:
     ) -> None:
         shared, session = self._shared, peer.session
         caps = frozenset(profile.caps)
+        principal = peer.admission.principal
+        assert isinstance(principal, DevicePrincipal)
+        talk = open_talk(session, self._clock, jobs, principal.scope, shared.chosen, owner.context)
         async with session.open():
             self.desk = shared.reads.open(session, peer.admission, profile.sid, caps)
             self._sid, self.session = profile.sid, session
@@ -257,7 +248,7 @@ class Connection:
                     profile,
                     jobs,
                     owner,
-                    self._dialogue(peer, owner, session, jobs),
+                    talk,
                     self.desk.receive,
                     self._finish,
                     self._new_input,
@@ -274,31 +265,8 @@ class Connection:
             finally:
                 shared.reads.close(self.desk)
 
-    def _dialogue(
-        self, peer: Handshake, owner: Owner, session: Session, jobs: TaskGroup
-    ) -> Dialogue[Segment]:
-        """As addon/speech/path.py, whose Speech starts its turns itself and so fits no adapter."""
-        providers, clock = self._shared.providers, self._clock
-        principal = peer.admission.principal
-        assert isinstance(principal, DevicePrincipal)
-        phrases = rank(principal.scope, providers.phrases)
-        talk = Dialogue(
-            session,
-            clock,
-            jobs,
-            principal.scope,
-            providers.gateway,
-            Voice(Segmenter, providers.synthesizer, SpeechError),
-            lambda session, fence: Recognition(
-                session, clock, fence, providers.recognizer(session, clock, fence), phrases
-            ),
-            lambda manual: Endpointer(providers.policy, manual=manual),
-        )
-        _recall(talk, owner.context)
-        return talk
-
     def _new_input(self, frame_ms: int, max_payload: int) -> InputStream:
-        return InputStream(frame_ms, max_payload, vad_factory=self._shared.providers.vad)
+        return InputStream(frame_ms, max_payload, vad_factory=self._shared.chosen.providers.vad)
 
     # Ends
 

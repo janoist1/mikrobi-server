@@ -531,6 +531,8 @@ Map turn events, cues, filler, buffering, playback feedback, drain, explicit nex
 
 **Own** `addon/v1/`, `tests/integration/v1/`
 
+**Status** Implemented in W1, see [evidence](evidence/SV-063.md).
+
 Connect one v1 listener, scoped identity, turn owner, media pacing, provider doubles and bounded tool registry. Expose a private test startup with no household access or effects.
 
 - **Accept** Run 20 starts and 20 completed follow-ups with exact first and last samples and five clean cancels. Deny unsupported clients, wrong routes, forged identity and stale resume. Report handshake, packet rate and queue tails.

@@ -484,12 +484,7 @@ async def test_no_recursive_request(rig: Rig, fail: bool) -> None:
 async def test_two_devices_of_one_household_speak_at_once_and_a_third_waits(rig: Rig) -> None:
     a, b = rig.device("robot-0"), rig.device("robot-1")
     assert a.scope and b.scope and a.scope.household == b.scope.household
-    async with (
-        rig.open() as gateway,
-        a.session.open(),
-        b.session.open(),
-        rig.run.session.open(),
-    ):
+    async with rig.open() as gateway, a.session.open(), b.session.open(), rig.run.session.open():
         a.begin(gateway)
         b.begin(gateway)
         await settle()
