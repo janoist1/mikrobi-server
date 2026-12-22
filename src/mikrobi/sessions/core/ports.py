@@ -89,8 +89,8 @@ class TurnWork(Protocol):
     After cancellation allow at most two nested cancellable cleanup awaits, each
     of which ends in one ready pass: a timer, event, lock or plain future.
     Never await a gather or a TaskGroup in a cleanup. Work that is inside a
-    TaskGroup at the abort may leave it, but its children are cancelled only
-    once, so their own cleanup must not wait.
+    TaskGroup at the abort has no cleanup await at all, neither in its body nor
+    in a child: leaving the group takes those passes.
     Cleanup is interrupted at 20 ms. With up to 20 ms wake lag and 10 ms per
     ready pass, that leaves six passes for the timer's task, unwind and join.
     Use SV-052 containment for blocking or deeper teardown. Work that is still

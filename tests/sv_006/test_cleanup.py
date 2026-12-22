@@ -1,6 +1,6 @@
 """Two nested cleanup awaits end inside FEN-7's 100 ms with every supported delay together."""
 
-from asyncio import Event, gather, get_running_loop
+from asyncio import Event, TaskGroup, gather, get_running_loop
 from collections.abc import Callable
 
 import pytest
@@ -151,3 +151,28 @@ async def test_a_stalled_recognition_ends_inside_the_limit(cause: str, member: b
         marks = session.trace.markers
         start, stop = marks["server_abort_received"], marks["server_abort_local_work_stopped"]
         assert start is not None and stop == start + 70_000 and not peer.closed
+
+
+async def test_a_group_with_cleanup_awaits_is_outside_the_contract(
+    cause: str, member: bool
+) -> None:
+    """Leaving the group needs two passes more. The socket still ends in time."""
+    clock = ChargedClock()
+    peer = TimedPeer(clock)
+    session = make(peer, clock)
+    cleanup = nested_cleanup(clock, [])
+
+    async def grouped(turn: Fence) -> None:
+        async with TaskGroup() as group:
+            group.create_task(Event().wait())
+            await cleanup(turn)
+
+    async with session.open():
+        turn = session.start(1, in_turn(session.spawn, grouped, member), "stop")
+        await settle()
+        assert CAUSES[cause](session, turn)
+        await clock.advance(500_000)
+        marks = session.trace.markers
+        start, stop = marks["server_abort_received"], marks["server_abort_local_work_stopped"]
+        assert start is not None and stop == start + 120_000
+        assert peer.ended == [50_000] and peer.closed == [1011]
