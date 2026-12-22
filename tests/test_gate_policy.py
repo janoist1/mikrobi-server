@@ -1,6 +1,7 @@
 """The test gate against real pytest runs, and the completeness of the loop capability list."""
 
 import asyncio
+import re
 import sys
 
 import pytest
@@ -100,6 +101,10 @@ def accepts(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch, source: 
         "-p", "no:cacheprovider", "-p", "no:asyncio", plugins=[GateTestPolicy(output)]
     )
     assert output.exists() == (result.ret == pytest.ExitCode.OK)
+    if not output.exists():  # Only the policy may refuse the run.
+        assert re.search(
+            "passing generated examples, requires 200|incomplete tests", str(result.stdout)
+        )
     return output.exists()
 
 

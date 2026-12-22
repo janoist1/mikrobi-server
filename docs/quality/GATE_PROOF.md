@@ -83,6 +83,7 @@ A different model checked the closing pass on `23a0218`. The fourth-review findi
 | 5 | gpt-6.3-astra | 7.5/10, changes requested at `23a0218` |
 | 6 | gpt-6.3-astra | 8.5/10, changes requested at `ef83d8b`. Two High: worker threads and explicit examples escaped the H3 fix. |
 | 7 | gpt-6.3-astra | 8.5/10, changes requested at `622d4a2`. One High: a valid property that spans two phases was refused. |
+| 8 | gpt-6.3-astra | 9.5/10, approved at `2ec2ed3` |
 
 The author model of SV-049 is `gpt-6.1-sol`. Claude Opus 5.6 wrote the fifth-review fixes.
 
