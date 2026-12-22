@@ -5,16 +5,18 @@ import signal
 from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
+from unittest.mock import patch
 
 import pytest
-from hypothesis import is_hypothesis_test
+from hypothesis import core, is_hypothesis_test
 from hypothesis.internal.conjecture.engine import StatisticsDict
 from hypothesis.stateful import RuleBasedStateMachine
 from hypothesis.statistics import collector
 from hypothesis.utils.dynamicvariables import DynamicVariable
 
 MIN_EXAMPLES = 200
+EXECUTION: Any = vars(core)["StateForActualGivenExecution"]  # Created once per property run.
 REQUIRED_PROPERTIES = {
     "tests/test_gate_smoke.py::test_positive": "property",
     "tests/test_gate_smoke.py::TestSignCounter::runTest": "stateful",
@@ -83,19 +85,35 @@ class TestPolicy:
 
     @contextmanager
     def observing(self, item: pytest.Item, required: bool = False) -> Iterator[None]:
-        """Hold every property that runs in this phase to the example minimum."""
+        """Hold every property that runs in this phase, on any thread, to the example minimum."""
         stats_collector = cast(DynamicVariable[Callable[[StatisticsDict], None] | None], collector)
         prior = stats_collector.value
+        execution: Any = vars(core)[EXECUTION.__name__]
+        started: list[None] = []
         observed: list[int] = []
+
+        def start(state: Any, *args: Any, **kwargs: Any) -> None:
+            started.append(None)
+            execution.__init__(state, *args, **kwargs)
 
         def observe(stats: StatisticsDict) -> None:
             observed.append(valid_examples(stats))
             if prior is not None:
                 prior(stats)
 
-        with stats_collector.with_value(observe):
+        with (
+            patch.object(
+                core,
+                EXECUTION.__name__,
+                type(EXECUTION.__name__, (execution,), {"__init__": start}),
+            ),
+            patch.object(stats_collector, "default", observe),
+            stats_collector.with_value(observe),
+        ):
             yield
-        for count in observed or [0] * required:
+        # Explicit examples alone and an unfinished run leave no statistics and count as zero.
+        observed += [0] * max(len(started) - len(observed), int(required and not observed))
+        for count in observed:
             enforce_examples(item.nodeid, count)
             self.examples[item.nodeid] = min(count, self.examples.get(item.nodeid, count))
 

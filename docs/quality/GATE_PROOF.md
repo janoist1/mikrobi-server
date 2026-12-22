@@ -75,12 +75,13 @@ A different model checked the closing pass on `23a0218`. The fourth-review findi
 |---|---|
 | H1 · Unlisted loop methods | `getnameinfo`, `sock_sendall`, eight other network methods, reader and writer registration and the two pipe methods need an exact grant. `test_every_loop_method_is_classified` fails when a public loop method is neither a capability nor listed as harmless. |
 | H2 · Skipped subtests | A skip is final for its test ID, also when the enclosing test passes. `test_a_skipped_subtest_fails` runs both variants through pytest. |
-| H3 · Properties in fixtures | The example minimum applies during setup, call and teardown. `test_properties_count_in_every_phase` runs 2 and 200 examples in each phase. |
+| H3 · Properties in fixtures | The example minimum applies during setup, call and teardown and on every thread. A property run without generation statistics counts as zero. `test_properties_count_in_every_phase` runs 2 and 200 examples in each phase, `test_explicit_examples_alone_fail` covers runs that generate nothing. |
 
 | Round | Reviewer model | Score |
 |---|---|---|
 | 1 to 4 | gpt-6.3-astra | 6/10, 7/10, 7.5/10 and 7.5/10, changes requested |
 | 5 | gpt-6.3-astra | 7.5/10, changes requested at `23a0218` |
+| 6 | gpt-6.3-astra | 8.5/10, changes requested at `ef83d8b`. Two High: worker threads and explicit examples escaped the H3 fix. |
 
 The author model of SV-049 is `gpt-6.1-sol`. Claude Opus 5.6 wrote the fifth-review fixes.
 
