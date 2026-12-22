@@ -27,8 +27,8 @@ import subprocess
 import sys
 import tarfile
 from asyncio.subprocess import DEVNULL, PIPE, Process
-from collections.abc import Callable, Mapping, Sequence
-from contextlib import suppress
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from hashlib import sha256
 from pathlib import Path
@@ -274,8 +274,32 @@ async def listen(process: Process, hear: Callable[[dict[str, Any]], None]) -> No
             hear(json.loads(raw))
 
 
+@contextmanager
+def stopping(stop: asyncio.Event) -> Iterator[Callable[[], None]]:
+    """Signals set `stop`. The check that this gives sees one at once, not a loop pass later."""
+    loop, asked = asyncio.get_running_loop(), False
+
+    def ask(number: int, frame: object) -> None:
+        nonlocal asked
+        asked = True
+        loop.call_soon_threadsafe(stop.set)
+
+    def check() -> None:
+        if asked:
+            raise Stop("Megszakítottad. A robot el sem indult, a mikrofon zárva maradt.")
+
+    # Ctrl-Z too: the robot is in another group, so its microphone would stay open.
+    signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGTSTP)
+    before = {number: signal.signal(number, ask) for number in signals}
+    try:
+        yield check
+    finally:
+        for number, handler in before.items():
+            signal.signal(number, handler)
+
+
 async def facts_of(server: Process, stop: asyncio.Event) -> dict[str, Any]:
-    """What the server says once it is ready. A stop or a server that does not start raises."""
+    """What the server says once it is ready, or nothing after a stop. No start raises."""
     assert server.stdout is not None
     said: list[str] = []
     stopped = asyncio.create_task(stop.wait())
@@ -285,7 +309,7 @@ async def facts_of(server: Process, stop: asyncio.Event) -> dict[str, Any]:
             while True:
                 await asyncio.wait({line, stopped}, return_when="FIRST_COMPLETED")
                 if stop.is_set():
-                    raise Stop("Megszakítottad. A robot el sem indult, a mikrofon zárva maradt.")
+                    return {}
                 if not (raw := line.result()):
                     break
                 with suppress(ValueError):
@@ -340,12 +364,10 @@ async def converse(plan: Plan) -> Session:
     Raises Stop only before the robot runs. After that a failure is in the session, because what
     was said and paid until then still counts.
     """
-    session, stop, loop = Session(), asyncio.Event(), asyncio.get_running_loop()
+    session, stop = Session(), asyncio.Event()
     session.idle.set()
-    # Ctrl-Z too: the robot is in another group, so its microphone would stay open.
-    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGTSTP):
-        loop.add_signal_handler(number, stop.set)
-    with TemporaryDirectory(prefix="mikrobi-talk-", ignore_cleanup_errors=True) as name:
+    private = TemporaryDirectory(prefix="mikrobi-talk-", ignore_cleanup_errors=True)
+    with stopping(stop) as check, private as name:
         folder = Path(name)
         command = [sys.executable, "-m", "addon.v1", "--providers", plan.providers]
         env = environment() | plan.secrets | {"TMPDIR": name}
@@ -354,8 +376,10 @@ async def converse(plan: Plan) -> Session:
         readers: list[asyncio.Task[None]] = []
         try:
             facts = await facts_of(server, stop)
+            check()
             readers.append(asyncio.create_task(listen(server, session.hear_server)))
             tied = ["/bin/sh", "-c", TIED, "robot", *robot_command(plan, facts, folder)]
+            check()  # Nothing waits between this and the start, and the start opens the microphone.
             robot = await start(tied, environment() | plan.drivers)
             assert robot.stdin is not None
             readers.append(asyncio.create_task(listen(robot, session.hear_robot)))

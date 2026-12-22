@@ -15,6 +15,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from contextlib import suppress
 from hashlib import sha256
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -29,6 +30,7 @@ SECRETS = {
     "MIKROBI_TALK_GATEWAY_KEY": "synthetic-gateway-key",
     "MIKROBI_TALK_GATEWAY_MODEL": "synthetic-model",
 }
+PROC = Path("/proc")
 CAPPED = "tests.evidence.w1-dialogue.doubles:capped"
 # Longer than a test, so that only the launcher can end it.
 ENDLESS = ("wait online", "talk c3", "wait playing", "sleep 60000", "quit")
@@ -50,6 +52,23 @@ def folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return private
 
 
+def proc_rows(folder: Path) -> list[list[str]]:
+    """What ps would list, on Linux. The slim image of the add-on has no ps."""
+    rows = []
+    for path in folder.glob("[0-9]*/stat"):
+        with suppress(FileNotFoundError, ProcessLookupError):  # It ended in between.
+            # The name in parentheses may hold anything, a parenthesis too.
+            state, parent, group, *_ = path.read_text().rpartition(")")[2].split()
+            rows.append([path.parent.name, parent, group, state])
+    return rows
+
+
+def ps_rows() -> list[list[str]]:
+    columns = ["ps", "-A", "-o", "pid=,ppid=,pgid=,state="]
+    shown = subprocess.run(columns, capture_output=True, text=True, check=True)
+    return [line.split() for line in shown.stdout.splitlines()]
+
+
 class Tracked:
     """The processes of a run, by number only. The environment of a process is never read."""
 
@@ -61,9 +80,7 @@ class Tracked:
     @staticmethod
     def table() -> dict[int, tuple[int, int]]:
         """Parent and group of each process that has not ended."""
-        columns = ["ps", "-A", "-o", "pid=,ppid=,pgid=,state="]
-        shown = subprocess.run(columns, capture_output=True, text=True, check=True)
-        rows = [line.split() for line in shown.stdout.splitlines()]
+        rows = proc_rows(PROC) if sys.platform == "linux" else ps_rows()
         found = {int(row[0]): (int(row[1]), int(row[2])) for row in rows if row[3][0] != "Z"}
         assert os.getpid() in found, "the process list is not complete"
         return found
@@ -111,9 +128,7 @@ def tracked(monkeypatch: pytest.MonkeyPatch) -> Iterator[Tracked]:
             os.kill(pid, signal.SIGKILL)
 
 
-def test_the_process_check_sees_a_bare_child_and_its_own_failure(
-    tracked: Tracked, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_process_check_sees_a_bare_child(tracked: Tracked) -> None:
     """The child has no environment and no path of ours, and it outlives its parent."""
     command = ["/bin/sh", "-c", "sleep 60 & read _"]
     parent = subprocess.Popen(command, env={}, stdin=subprocess.PIPE, start_new_session=True)
@@ -127,10 +142,23 @@ def test_the_process_check_sees_a_bare_child_and_its_own_failure(
     finally:
         os.killpg(parent.pid, signal.SIGKILL)
     assert tracked.gone(10)
+
+
+def test_a_process_list_that_fails_is_no_empty_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "7").mkdir()
+    (tmp_path / "7/stat").write_text("7 (a) b) S 1 5 5 0 -1")
+    assert proc_rows(tmp_path) == [["7", "1", "5", "S"]]
+    if sys.platform == "linux":
+        monkeypatch.setattr(sys.modules[__name__], "PROC", tmp_path)
+        with pytest.raises(AssertionError, match="not complete"):
+            Tracked.table()
+        return
     with monkeypatch.context() as patch:
         patch.setenv("PATH", "")
         with pytest.raises(OSError):
-            tracked.gone()
+            Tracked.table()
     for code, error in ((1, subprocess.CalledProcessError), (0, AssertionError)):
         silent = f"import sys; sys.exit({code})"
         run = subprocess.run
@@ -142,7 +170,7 @@ def test_the_process_check_sees_a_bare_child_and_its_own_failure(
                 ),
             )
             with pytest.raises(error):
-                tracked.gone()
+                Tracked.table()
 
 
 def private_files(folder: Path) -> list[Path]:
@@ -230,6 +258,25 @@ async def test_a_stop_while_the_server_starts_starts_no_robot(
         await talk.converse(talk.Plan(robot, "doubles", ("--microphone",)))
     assert len(commands) == 1 and "addon.v1" in commands[0]
     assert tracked.gone() and not list(folder.iterdir())
+
+
+@pytest.mark.asyncio
+async def test_a_stop_beside_the_ready_line_starts_no_robot(
+    folder: Path, tmp_path: Path, tracked: Tracked, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The server is ready, and the signal comes before the loop has seen another pass."""
+    command, before = talk.robot_command, signal.getsignal(signal.SIGINT)
+
+    def stopped(plan: talk.Plan, facts: Mapping[str, Any], private: Path) -> list[str]:
+        os.kill(os.getpid(), signal.SIGINT)
+        return command(plan, facts, private)
+
+    monkeypatch.setattr(talk, "robot_command", stopped)
+    robot, opened = fake(tmp_path, f"touch {tmp_path / 'opened'}"), tmp_path / "opened"
+    with pytest.raises(talk.Stop, match="a mikrofon zárva maradt"):
+        await talk.converse(talk.Plan(robot, "doubles", ("--microphone",)))
+    assert not opened.exists() and tracked.gone() and not list(folder.iterdir())
+    assert signal.getsignal(signal.SIGINT) is before
 
 
 @pytest.mark.asyncio
