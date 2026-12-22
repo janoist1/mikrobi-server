@@ -83,6 +83,7 @@ branch_modules = [
     "src/mikrobi/identity_migration/storage.py",
     "src/mikrobi/metrics/trace.py",
     "src/mikrobi/providers/gateway/client.py",
+    "src/mikrobi/providers/gateway/resolver.py",
     "src/mikrobi/runtime/config.py",
     "src/mikrobi/runtime/lifecycle.py",
     "src/mikrobi/runtime/service.py",
@@ -112,6 +113,7 @@ critical_patterns = [
     "mikrobi.sessions.*fenc*",
     "mikrobi.providers.cancel",
     "mikrobi.providers.gateway.client",
+    "mikrobi.providers.gateway.resolver",
 ]
 
 [tool.mikrobi.quality.imports]
@@ -244,7 +246,19 @@ critical_patterns = [
     "json.dumps",
     "json.loads",
 ]
+"mikrobi.providers.gateway.resolver" = [
+    "aiohttp.ThreadedResolver",
+    "aiohttp.abc.ResolveResult",
+    "asyncio.Event",
+    "asyncio.TaskGroup",
+    "asyncio.timeout",
+    "typing.Any",
+]
 "mikrobi.providers.gateway.client" = [
+    "aiohttp.ClientHandlerType",
+    "aiohttp.ClientRequest",
+    "aiohttp.connector.Connection",
+    "asyncio.Event",
     "aiohttp.ClientResponse",
     "aiohttp.ClientSession",
     "aiohttp.ClientTimeout",
@@ -261,6 +275,7 @@ critical_patterns = [
     "mikrobi.dialogue.prompt",
     "mikrobi.identity",
     "mikrobi.providers.gateway",
+    "mikrobi.providers.gateway.resolver",
     "mikrobi.sessions.core",
 ]
 "mikrobi.dialogue.prompt" = [

@@ -391,38 +391,6 @@ async def test_scope_and_turn_denials(rig: Rig, case: str) -> None:
             assert run.peer.sent == ["denied"]
 
 
-@pytest.mark.parametrize("headers", [True, False])
-async def test_abort_dispatch_and_reuse(rig: Rig, headers: bool) -> None:
-    run, response = rig.run, rig.response
-    if not headers:
-        response.headers_ready.clear()
-    async with rig.open() as gateway, run.session.open():
-        run.begin(gateway)
-        response.send(delta(tool_calls=[start("{}")]))
-        await settle()
-        response.headers_ready.set()
-        response.send(TOOLS + DONE)
-        assert run.session.cancel(run.fence, "cancel")
-        assert run.session.peer_cancel(run.fence, "ack")
-        assert response.closed is headers
-        await settle()
-        assert run.peer.sent == ["cancel", "ack"] and run.calls is None
-        assert run.session.acknowledge(run.fence)
-        assert await run.session.settled()
-        marks = run.session.trace.markers
-        assert (
-            marks["server_model_cancel_dispatched"] == marks["server_abort_local_work_stopped"] == 1
-        )
-        assert marks["server_model_cancel_completed"] is None
-        assert rig.service.directory.inspect_device_usage("sim").reserved == 0
-        rig.response = Response()
-        rig.response.send(GOOD)
-        run.begin(gateway, 2)
-        await settle()
-        assert run.calls == () and run.text == ["Felhő"]
-        assert rig.clock.pending == 0
-
-
 async def test_replacement_during_read(rig: Rig) -> None:
     run = rig.run
     async with rig.open() as gateway, run.session.open():

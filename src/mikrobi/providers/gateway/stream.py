@@ -38,45 +38,62 @@ class Events:
     def __init__(self) -> None:
         self._line = bytearray()
         self._data: list[str] = []
-        self._cr = False
+        self._cr = self._pending_end = False
         self._first = True
         self._size = self._total = 0
 
-    def feed(self, chunk: bytes) -> Iterable[str]:
+    def feed(self, chunk: bytes, *, eof: bool = False) -> Iterable[str]:
+        """Count wire bytes before decoding. A split LF belongs to the preceding CR."""
         self._total += len(chunk)
         if self._total > STREAM_BYTES:
             raise ValueError
-        if not chunk:
+        if not chunk and not eof:
             return
-        # A CR ends its line immediately. Its optional LF may arrive on the next read.
         if self._cr:
-            chunk = chunk.removeprefix(b"\n")
+            if chunk.startswith(b"\n"):
+                if self._size:
+                    self._count(1)
+                chunk = chunk[1:]
+            elif self._size == EVENT_BYTES and self._pending_end:
+                yield from self._end()
         self._cr = chunk.endswith(b"\r")
-        lines = chunk.replace(b"\r\n", b"\n").replace(b"\r", b"\n").split(b"\n")
-        pending = lines.pop()
-        for part in lines:
-            self._append(part, terminated=True)
-            line = self._line.decode("utf-8-sig" if self._first else "utf-8")
+        self._pending_end = False
+        remaining = len(chunk)
+        for line in chunk.splitlines(keepends=True):
+            remaining -= len(line)
+            self._count(len(line))
+            self._line.extend(line)
+            if not line.endswith((b"\n", b"\r")):
+                continue
+            text = self._line.decode("utf-8-sig" if self._first else "utf-8").rstrip("\r\n")
             self._first = False
             self._line.clear()
-            if not line:
-                self._size = 0
-                if self._data:
-                    yield "\n".join(self._data)
-                    self._data.clear()
-                continue
-            field, _, value = line.partition(":")
-            if field == "data":
-                self._data.append(value.removeprefix(" "))
-            elif field == "event" and value.strip() == "error":
-                raise ValueError
-        self._append(pending, terminated=False)
+            if not text:
+                # At the cap alone, a possible LF changes acceptance. Delay publication.
+                if self._size == EVENT_BYTES and line == b"\r" and not remaining and not eof:
+                    self._pending_end = True
+                else:
+                    yield from self._end()
+            else:
+                self._field(text)
 
-    def _append(self, part: bytes, *, terminated: bool) -> None:
-        self._size += len(part) + int(terminated)
+    def _count(self, size: int) -> None:
+        self._size += size
         if self._size > EVENT_BYTES:
             raise ValueError
-        self._line.extend(part)
+
+    def _end(self) -> Iterable[str]:
+        self._size = 0
+        if self._data:
+            yield "\n".join(self._data)
+            self._data.clear()
+
+    def _field(self, line: str) -> None:
+        field, _, value = line.partition(":")
+        if field == "data":
+            self._data.append(value.removeprefix(" "))
+        elif field == "event" and value.strip() == "error":
+            raise ValueError
 
 
 def _unique(items: list[tuple[str, object]]) -> dict[str, object]:

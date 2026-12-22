@@ -16,4 +16,15 @@ Post: the sink may have seen partial text on failure. Only success returns
 tool proposals, after finish, [DONE], object validation, settlement and a
 final liveness check. SV-023 must recheck the fence, schema and authority
 before any effect. SV-015/017 mark the first finalized segment separately.
+
+On sink refusal synchronously invoke the session owner's
+failure path before any cleanup await. Bind the request to its connection
+only until aiohttp releases it. Dispatch means abort of an attached transport.
+No send means no provider dispatch or usage. Hold the household and process
+slot through connection_lost after abort, even if cleanup is interrupted.
+
+DNS belongs to the single-endpoint service. At most one native lookup may
+be outstanding. Turns only wait for its result. On a resolver timeout stop
+submitting for this service lifetime because cancellation of a native lookup
+cannot prove that its thread has exited.
 """
