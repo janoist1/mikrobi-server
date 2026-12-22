@@ -3,6 +3,9 @@
 import asyncio
 import json
 import ssl
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, suppress
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -10,8 +13,9 @@ import pytest
 
 from tests.integration.interop.disturb import Once, fields, text
 from tests.integration.interop.firmware import ROOT, Build
-from tests.integration.interop.relay import Call, Frames, Plan, relaying
+from tests.integration.interop.relay import LEAVE_S, Call, Frames, Plan, relaying
 from tests.integration.interop.rig import DENIED, Server, serving, talk
+from tests.integration.v1.robot import frame
 from tests.pr_005.model import Message
 
 pytestmark = pytest.mark.asyncio
@@ -75,6 +79,56 @@ async def test_another_version_or_profile_is_denied(sim: Build, sender: str) -> 
     async with serving() as server:
         cases = [case for case in HELLOS if case[2].sender == sender]
         await asyncio.gather(*(ask(robot, *case) for robot, case in enumerate(cases)))
+
+
+class SlowClose(Once):
+    """The robot has the error and leaves, before we read the close that the server sent after it."""
+
+    async def pass_on(self, call: Call, sender: str, m: Message, op: int, payload: bytes) -> Frames:
+        frames = await super().pass_on(call, sender, m, op, payload)
+        if m["type"] != "error":
+            return frames
+        robot = call.ends["S"]
+        robot.write(frame(op, payload, masked=False))
+        with suppress(ConnectionError):  # It leaves with a reset.
+            async with asyncio.timeout(LEAVE_S):
+                await robot.wait_closed()
+        return []
+
+
+@asynccontextmanager
+async def slow_line(server: Server) -> AsyncIterator[Server]:
+    """The records of the server arrive one by one, so its close is still on the way."""
+
+    async def forward(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        with suppress(ConnectionError, asyncio.IncompleteReadError):
+            while data := await reader.read(4_096):
+                writer.write(data)
+        writer.close()
+
+    async def serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        records, up = await asyncio.open_connection("127.0.0.1", server.port)
+        sending = asyncio.create_task(forward(reader, up))
+        with suppress(ConnectionError, asyncio.IncompleteReadError):
+            while True:
+                head = await records.readexactly(5)
+                body = await records.readexactly(int.from_bytes(head[3:]))
+                await asyncio.sleep(0.05)
+                writer.write(head + body)
+        writer.close()
+        await sending
+
+    async with await asyncio.start_server(serve, "127.0.0.1", 0) as line:
+        port = line.sockets[0].getsockname()[1]
+        yield replace(server, facts=server.facts | {"port": port})
+
+
+async def test_the_close_after_an_error_is_seen_when_the_robot_left_first(sim: Build) -> None:
+    async with serving() as server, slow_line(server) as slow:
+        for door, plan in ((server, SlowClose), (slow, Once)):
+            async with relaying(door, plan("D", "hello", fields(v=2))) as relay:
+                run = await talk(sim.sim, relay, ASK)
+            assert run.code == DENIED and relay.calls[0].closes["S"] == 1002
 
 
 async def test_the_legacy_hello_is_no_session(sim: Build) -> None:

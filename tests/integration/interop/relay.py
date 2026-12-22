@@ -132,6 +132,12 @@ class Call:
         default_factory=lambda: {side: SenderRules(side) for side in "DS"}
     )
 
+    @property
+    def server_leaves(self) -> bool:
+        """It has sent a fatal error and not yet the close that follows. The robot answers the error
+        with a close and a reset, and they can arrive before that close."""
+        return "S" not in self.closes and any(m["fatal"] for m in self.sent("S", "error"))
+
     def sent(self, sender: str, kind: str) -> list[Message]:
         return [m for who, m in self.log if who == sender and m["type"] == kind]
 
@@ -277,13 +283,18 @@ class Relay:
                     m = self._read(call, sender, op, payload)
                     frames = await self.plan.pass_on(call, sender, m, op, payload)
                     call.changed |= frames != [(op, payload)]
-                for item in frames:
-                    writer.write(frame(*item, masked=sender == "D"))
-                await writer.drain()
+                try:
+                    for item in frames:
+                        writer.write(frame(*item, masked=sender == "D"))
+                    await writer.drain()
+                except (ConnectionError, ssl.SSLError):
+                    if not call.server_leaves:  # Else its close is still to come.
+                        raise
         except (ConnectionError, ssl.SSLError, asyncio.IncompleteReadError):
             pass
         finally:
-            writer.close()
+            if sender == "S" or not call.server_leaves:  # Else `_join` ends the line.
+                writer.close()
 
     def _read(self, call: Call, sender: str, op: int, payload: bytes) -> Message:
         try:
@@ -293,6 +304,8 @@ class Relay:
             raise AssertionError(f"the {who} broke the protocol: {error!r}") from None
 
     async def end(self) -> None:
+        if self._tasks and any(call.server_leaves for call in self.calls):
+            await asyncio.wait(self._tasks, timeout=LEAVE_S)
         for task in tuple(self._tasks):
             task.cancel()
         if left := self._tasks | self._pumps:
