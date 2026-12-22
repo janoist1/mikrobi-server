@@ -483,6 +483,8 @@ Qualify ASR, gateway and TTS cancellation hooks, HTTP stream closure and bounded
 
 **Own** `src/mikrobi/adapters/v1/media/`
 
+**Status** Implemented in W1, see [evidence](evidence/SV-020.md).
+
 Implement exact 16-byte framing, directional clocks, close counts, silence and gap policy. Validate the Python binding against the pinned PR-028 schema. Keep one decoder state per stream.
 
 - **Accept** All PR-005 media cases pass. Reject invalid payload before decode. No double-counted prefix, dropped end or frame from an old turn.

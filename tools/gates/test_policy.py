@@ -23,6 +23,8 @@ REQUIRED_PROPERTIES = {
     "tests/sv_019/test_control.py::test_round_trip": "property",
     "tests/sv_019/test_negotiation.py::test_shared_limits": "property",
     "tests/sv_022/test_reference.py::test_histories_match_the_reference": "property",
+    "tests/sv_020/test_media.py::test_round_trip": "property",
+    "tests/sv_020/test_walk.py::TestWalk::runTest": "stateful",
 }
 REQUIRED_TESTS = {
     *REQUIRED_PROPERTIES,
@@ -36,6 +38,7 @@ REQUIRED_TESTS = {
     "tests/sv_022/test_ownership.py::test_replacement_fences_before_the_claim_returns",
     "tests/sv_022/test_ownership.py::test_window_equality[60000000-context]",
     "tests/sv_022/test_ownership.py::test_forged_and_future_turns[3-expired]",
+    "tests/sv_020/test_media.py::test_retired_payload_is_never_inspected",
 }
 
 

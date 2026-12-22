@@ -1,243 +1,82 @@
-"""Replay the same pinned synthetic media inputs as FW-018, in both directions."""
+"""Replay the pinned vectors that FW-018 replays, in both directions."""
 
 import json
 from pathlib import Path
-from typing import Any
+from unittest.mock import patch
 
 import pytest
 
-from mikrobi.adapters.v1.media.streams import End, Frame, Streams
-from mikrobi.adapters.v1.media.wire import MediaError, MediaGap
+from tests.pr_005 import test_vectors as reference
+from tests.pr_005.model import Message
+from tests.sv_020.owner import Mirror, outcome, seeded
 
 ROOT = Path("contracts/v1/vectors")
-type Row = dict[str, Any]
 
 
-def vectors(name: str) -> list[Row]:
-    rows: list[Row] = json.loads((ROOT / f"{name}.json").read_bytes())["vectors"]
-    return rows
+def vectors(name: str, way: str) -> list[Message]:
+    rows: list[Message] = json.loads((ROOT / f"{name}.json").read_bytes())["vectors"]
+    return [row for row in rows if row["direction"] == way]
 
 
-def start(case: Row) -> Streams:
-    pre = case["preconditions"]
-    p = pre["negotiated"]
-    session = Streams(p["up"], p["down"], p["max_payload"], silence="silence" in p["caps"])
-    state = pre.get("state", {})
-    if not state:
-        return session
-    if "stream" not in state:
-        session.open_upload(1, 1)
-        session.stop_upload(1, 1, "timeout")
-        session.open_playback(1, 2)
-        session.fence(1)
-        return session
-    turn, stream = state["turn"]["id"], state["stream"]
-    up = state["turn"]["phase"] == "capture"
-    if state["opened"]["down"] and up:
-        session.open_playback(1, 2)
-        session.fence(1)
-    if up:
-        session.open_upload(turn, stream["id"])
-    else:
-        session.open_playback(turn, stream["id"])
-    # PR-005 arithmetic probes seed the counters without touching native state.
-    track = session._up if up else session._down
-    track.packets, track.samples = stream["packets"], stream["samples"]
-    return session
-
-
-def describe(frame: Frame, raw: bytes) -> Row:
-    h = frame.header
-    assert h.encode(raw[16:], frame.fmt) == raw
-    return dict(
-        result="accept",
-        media=dict(
-            stream=h.stream,
-            seq=h.seq,
-            sample=h.sample,
-            final=h.final,
-            payload_bytes=len(raw) - 16,
-            duration_ms=frame.fmt.frame_ms,
-            samples=frame.fmt.samples,
-            end=frame.end,
-        ),
-    )
-
-
-def boundary(end: End | None) -> Row:
-    if end is None:
-        return dict(result="discard")
-    return dict(
-        result="accept", packets=end.packets, valid_samples=end.samples, trimmed_samples=end.trimmed
-    )
-
-
-def apply(session: Streams, step: Row) -> Row:
-    if "hex" in step:
-        raw = bytes.fromhex(step["hex"])
-        packet = session.receive if step["from"] == "D" else session.commit
-        frame = packet(raw)
-        return describe(frame, raw) if frame else dict(result="discard")
-    c = json.loads(step["text"])
-    t = c["turn"]
-    s = c.get("stream")
-    match c["type"]:
-        case "listen_open":
-            session.open_upload(t, s, c["pre_samples"], manual=c["mode"] == "manual")
-        case "listen_close":
-            if step["from"] == "S":
-                end = session.stop_upload(t, s, c["reason"])
-                assert end and (end.packets, end.samples) == (c["packets"], c["samples"])
-                return boundary(end)
-            return boundary(session.listen_close(t, s, c["reason"], c["packets"], c["samples"]))
-        case "media_begin":
-            session.open_playback(t, s)
-        case "media_end":
-            return boundary(session.media_end(t, s, c["packets"], c["samples"]))
-        case "silence":
-            audio = session.silence(t, s, c["sample"], c["samples"])
-            if audio is None:
-                return dict(result="discard")
-            assert (audio.start, len(audio.pcm)) == (c["sample"], 2 * c["samples"])
-        case "playout":
-            if not session.playout(
-                t, s, c["accepted"], c["played"], c["queued_ms"], c["underruns"], c["drained"]
-            ):
-                return dict(result="discard")
-        case "turn_end":
-            assert not session.busy
-            session.fence(t)
-        case _:
-            raise AssertionError(c["type"])
-    return dict(result="accept")
-
-
-def outcome(session: Streams, step: Row) -> Row:
-    try:
-        return apply(session, step)
-    except MediaError as exc:
-        return dict(result="close", code=exc.code, close=exc.close)
-    except MediaGap as gap:
-        return dict(result="cancel_turn", reason=gap.reason)
-
-
-UP, DOWN = vectors("media_up"), vectors("media_down")
-
-
-@pytest.mark.parametrize("case", UP + DOWN, ids=lambda c: c["id"])
-def test_media_vector(case: Row) -> None:
-    assert (len(UP), len(DOWN)) == (48, 23)
-    session = start(case)
-    try:
-        for step, expected in zip(case["input"], case["expected"], strict=True):
-            actual = outcome(session, step)
-            if step["from"] == case["direction"][-1]:
-                assert actual["result"] == "accept"
-                actual = dict(result="sent")
-            assert actual == expected
-    finally:
-        session.close()
-
-
-CLOSES = [
+THEMES = ("media_up", "crossings", "playback", "fencing", "endings")
+TO_SERVER = [
     case
-    for case in vectors("crossings")
-    if any("listen_close" in step.get("text", "") for step in case["input"])
+    for name in THEMES
+    for case in vectors(name, "D->S")
+    if case["preconditions"]["session"] == "open"
 ]
+TO_DEVICE = vectors("media_down", "S->D")
 
 
-@pytest.mark.parametrize("case", CLOSES, ids=lambda c: c["id"])
-def test_close_crossings(case: Row) -> None:
-    if case["direction"] == "S->D":
-        check_possible_server_closes(case)
-        return
-    session = start(case)
-    blocked = False
-    queued = []
+@pytest.mark.parametrize("case", TO_SERVER, ids=lambda case: case["id"])
+def test_server_vector(case: Message) -> None:
+    given = case["preconditions"]
+    with patch.object(reference, "Server", Mirror):
+        side = reference.Side("S", given)
+    owner = side.end
+    assert isinstance(owner, Mirror)
+    owner.attach(seeded(given))
     for step, expected in zip(case["input"], case["expected"], strict=True):
         if "event" in step:
-            blocked = step["event"] == "block"
-            assert expected == dict(result="committed", messages=queued)
-        elif step["from"] == "S":
-            assert outcome(session, step)["result"] == "accept"
-            if blocked:
-                control = json.loads(step["text"])
-                queued.append({k: v for k, v in control.items() if k not in ("v", "sid")})
-            assert expected == dict(result="queued" if blocked else "sent")
-        else:
-            assert outcome(session, step) == expected
-    session.close()
+            assert side.local(step["event"]) == expected
+            continue
+        raw = bytes.fromhex(step["hex"]) if "hex" in step else step["text"].encode()
+        if step["from"] == "S":
+            assert side.emit(raw, "text" in step) == expected
+            continue
+        if "hex" in step:
+            assert owner.media(raw) == expected
+        # Mirror compares each stream control with the model, and this with the file.
+        assert side.receive(raw, "text" in step)[0] == expected
 
 
-def check_possible_server_closes(case: Row) -> None:
-    # CLO-2. At the device a close is reachable iff some committed prefix
-    # lets the server emit it. Never deliver queued uploads to that server.
-    steps = case["input"]
-    committed = []
-    for step, expected in zip(steps, case["expected"], strict=True):
-        if "event" in step:
-            continue
-        if step["from"] == "D":
-            if expected["result"] == "sent":
-                committed.append(step)
-            continue
-        c = json.loads(step["text"])
-        if c["type"] != "listen_close":
-            continue
-        candidates = []
-        for count in range(1, len(committed) + 1):
-            session = start(case)
-            for item in committed[:count]:
-                assert apply(session, item)["result"] == "accept"
-            try:
-                end = session.stop_upload(c["turn"], c["stream"], c["reason"])
-                if end:
-                    candidates.append(boundary(end))
-            except MediaError as exc:
-                assert exc.code == "invalid_control"
-            finally:
-                session.close()
-        requested = dict(
-            result="accept", packets=c["packets"], valid_samples=c["samples"], trimmed_samples=0
-        )
-        if requested in candidates:
-            assert expected == requested
-        else:
-            assert expected == dict(result="close", code="invalid_control", close=1002)
+@pytest.mark.parametrize("case", TO_DEVICE, ids=lambda case: case["id"])
+def test_device_vector(case: Message) -> None:
+    """The committed side applies the same checks that D applies on receipt."""
+    streams = seeded(case["preconditions"])
+
+    def apply(step: Message) -> Message:
+        if "hex" in step:
+            raw = bytes.fromhex(step["hex"])
+            return outcome(lambda: streams.commit(raw), raw)
+        m = json.loads(step["text"])
+        match m["type"]:
+            case "media_begin":
+                return outcome(lambda: streams.open_playback(m["stream"]))
+            case "media_end":
+                return outcome(
+                    lambda: streams.end_playback(m["stream"], m["packets"], m["samples"])
+                )
+            case "playout":
+                names = ("stream", "accepted", "played", "queued_ms", "underruns", "drained")
+                assert streams.playout(*(m[name] for name in names))
+                return {"result": "sent"}
+        return {"result": "accept"}  # Turn controls stay with the owner.
+
+    assert [apply(step) for step in case["input"]] == case["expected"]
 
 
-@pytest.mark.parametrize("case", vectors("playback"), ids=lambda c: c["id"])
-def test_playback_boundaries(case: Row) -> None:
-    session = start(case)
-    blocked = crossed = False
-    queue: list[Row] = []
-    for step, expected in zip(case["input"], case["expected"], strict=True):
-        if "event" in step:
-            blocked = step["event"] == "block"
-            if not blocked:
-                for queued in queue:
-                    assert apply(session, queued)["result"] == "accept"
-                queue.clear()
-            continue
-        c = json.loads(step["text"]) if "text" in step else {"type": "media"}
-        name = c["type"]
-        if name in ("wake_event", "reply_begin"):
-            continue
-        if name == "cancel":
-            session.fence(c["turn"])
-            crossed |= step["from"] == "D"
-            queue.clear()
-        elif name == "cancelled":
-            valid = step["from"] == "D" and session.valid_report(
-                c["turn"], c.get("playback_stream"), c.get("played"), crossed=crossed
-            )
-            assert expected.get("code", "accept") == ("accept" if valid else "invalid_control")
-        elif blocked and step["from"] == "S":
-            queue.append(step)
-        else:
-            actual = outcome(session, step)
-            if step["from"] == "S":
-                assert actual["result"] == "accept"
-            else:
-                assert actual == expected
-    session.close()
+def test_vector_counts() -> None:
+    """A filter that drops cases would otherwise pass unnoticed."""
+    assert len(vectors("media_up", "D->S")) == 48
+    assert len(TO_DEVICE) == 23

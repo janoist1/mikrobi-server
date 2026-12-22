@@ -71,6 +71,9 @@ statement_min = 85
 branch_min = 90
 branch_modules = [
     "src/mikrobi/gate_smoke.py",
+    "src/mikrobi/adapters/v1/media/streams.py",
+    "src/mikrobi/adapters/v1/media/tracks.py",
+    "src/mikrobi/adapters/v1/media/wire.py",
     "src/mikrobi/adapters/v1/control.py",
     "src/mikrobi/adapters/v1/hello/admission.py",
     "src/mikrobi/adapters/v1/hello/negotiation.py",
@@ -103,6 +106,7 @@ branch_modules = [
 ]
 critical_patterns = [
     "mikrobi.gate_smoke",
+    "mikrobi.adapters.v1.media",
     "mikrobi.adapters.v1.control",
     "mikrobi.adapters.v1.hello",
     "mikrobi.identity",
@@ -181,6 +185,7 @@ critical_patterns = [
 "mikrobi.adapters.__init__" = []
 "mikrobi.adapters.v1" = ["dataclasses.dataclass", "enum.Enum", "json.dumps", "json.loads"]
 "mikrobi.adapters.v1.media" = [
+    "collections.abc.Callable",
     "dataclasses.dataclass",
     "mikrobi.__init__",
     "mikrobi.media.codec",

@@ -120,7 +120,7 @@ Each child imports the empty package initializer `mikrobi` once, because coverag
 | Secondary notice completeness (review 4 M3) | SV-003 rights owner | Reconcile installed `License-File` metadata and independently review bundled notices, including coverage, mypy typeshed and librt's PSF terms. |
 | Required property registry | SV-065 server quality tests owner | A change that removes a state machine together with its declaration passes. Compare the registry with the previous revision or a reviewed inventory. |
 | Critical coverage registration (review 4 M5) | SV-065 server quality tests owner | Pin implemented writer-fencing and provider cancellation modules and reject blank patterns. |
-| Task-local Opus fixtures (review 4 Low) | SV-020 media test owner | Add a narrow Git ignore exception for approved synthetic Opus files in task-local fixture directories. |
+| Task-local Opus fixtures (review 4 Low) | First task that adds one | Add a narrow Git ignore exception for approved synthetic Opus files in task-local fixture directories. SV-020 needed none, its packets are inline bytes. |
 | Action notice identity (review 4 Low) | SV-003 rights owner with SV-049 CI owner | Review declared notice text against each pinned action and consider binding approved notice digests. |
 | Same-owner cycles (review 4 Low) | SV-049 CI owner with SV-065 session owner | Refine component boundaries as modules land and review cycles within each owner. |
 | Pure standard-library imports | SV-049 CI owner with SV-004 runtime owner | Review a module-level policy for pure utilities and retain member grants for mixed-capability modules. |

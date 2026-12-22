@@ -1,16 +1,15 @@
-"""Binary v1 binding. Parse only the fixed fields until stream lookup succeeds."""
+"""The 16-byte media header (MED-1). No stream state."""
 
 from dataclasses import dataclass
 
 from mikrobi.media.codec.opus import Format, inspect_packet
 
-SCHEMA_DIGEST = "5da8255984d1b8958cba6cad7c2756659f00225efa37668fb795c3a41858f7f0"
 HEADER_BYTES = 16
 UINT32 = (1 << 32) - 1
 
 
 class MediaError(ValueError):
-    """Fatal protocol error. No wire data in diagnostics."""
+    """Fatal protocol error (ERR-1). Diagnostics never carry wire data."""
 
     def __init__(self, code: str = "invalid_control") -> None:
         super().__init__(code)
@@ -19,13 +18,9 @@ class MediaError(ValueError):
 
 
 class MediaGap(Exception):
-    """Cancel the fenced turn, keeping the socket open."""
+    """MED-4. The turn is cancelled and the session stays open."""
 
     reason = "media_gap"
-
-
-def counter(value: int) -> bool:
-    return type(value) is int and 0 <= value <= UINT32
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -36,41 +31,25 @@ class Header:
     final: bool = False
 
     @classmethod
-    def parse(cls, raw: bytes, fmt: Format) -> "Header":
-        """MED-1. Even a wrapped sequence must reach the later MED-4 check."""
-        if len(raw) > HEADER_BYTES + fmt.max_payload:
+    def parse(cls, raw: bytes, max_payload: int) -> "Header":
+        """Read the fixed fields only. Lookup and order checks follow (MED-2)."""
+        if len(raw) > HEADER_BYTES + max_payload:
             raise MediaError("too_large")
-        if (
-            type(raw) is not bytes
-            or len(raw) < HEADER_BYTES
-            or raw[:4] not in (b"\x01\x00\x00\x00", b"\x01\x01\x00\x00")
-        ):
+        if len(raw) < HEADER_BYTES or raw[0] != 1 or raw[1] > 1 or raw[2] or raw[3]:
             raise MediaError("invalid_media")
-        return cls(
-            int.from_bytes(raw[4:8]),
-            int.from_bytes(raw[8:12]),
-            int.from_bytes(raw[12:16]),
-            bool(raw[1]),
-        )
+        stream, seq, sample = (int.from_bytes(raw[at : at + 4]) for at in (4, 8, 12))
+        return cls(stream, seq, sample, raw[1] == 1)
 
     def encode(self, payload: bytes, fmt: Format) -> bytes:
-        """Prepare bytes without advancing any clock. Caller owns commit order."""
-        if not (
-            counter(self.stream)
-            and self.stream
-            and self.stream % 2 == (fmt.rate == 16000)
-            and counter(self.seq)
-            and self.seq < UINT32
-            and counter(self.sample)
-            and self.sample + fmt.samples <= UINT32
-            and type(self.final) is bool
+        """Frame one packet. Refuse what the peer would have to reject."""
+        upload = fmt.rate == 16000
+        if (
+            not 0 < self.stream <= UINT32
+            or self.stream % 2 != upload
+            or not 0 <= self.seq < UINT32
+            or not 0 <= self.sample <= UINT32 - fmt.samples
         ):
-            raise ValueError("invalid outbound header")
+            raise ValueError("invalid media header")
         inspect_packet(payload, fmt)
-        return (
-            bytes((1, self.final, 0, 0))
-            + self.stream.to_bytes(4)
-            + self.seq.to_bytes(4)
-            + self.sample.to_bytes(4)
-            + payload
-        )
+        fields = (self.stream, self.seq, self.sample)
+        return bytes((1, self.final, 0, 0)) + b"".join(n.to_bytes(4) for n in fields) + payload
