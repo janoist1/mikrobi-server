@@ -12,6 +12,9 @@ QUALITY = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["mikrobi"
 RULES: dict[str, list[str]] = QUALITY["imports"]
 GRANTS: dict[str, list[str]] = QUALITY["adapter_imports"]
 RUNTIME = Path("src/mikrobi/runtime")
+RUNTIME_GRANTS = {
+    path: names for path, names in GRANTS.items() if Path(path).is_relative_to(RUNTIME)
+}
 
 
 def check(tmp_path: Path, name: str, source: str, rules: dict[str, list[str]]) -> None:
@@ -53,11 +56,11 @@ def check_runtime(tmp_path: Path, name: str, line: str) -> None:
         (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
         added = f"\n{line}\n" if path == RUNTIME / name else ""
         (tmp_path / path).write_text((ROOT / path).read_text() + added)
-    check_edges(tmp_path, paths, RULES, GRANTS)
+    check_edges(tmp_path, paths, RULES, RUNTIME_GRANTS)
 
 
 def test_process_state_is_granted_to_one_file_each() -> None:
-    assert GRANTS == {
+    assert RUNTIME_GRANTS == {
         "src/mikrobi/runtime/diagnostics.py": [
             "logging",
             "os.O_WRONLY",

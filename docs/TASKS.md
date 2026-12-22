@@ -271,6 +271,8 @@ Split worker admission, native thread bridges, cancel dispatch and hard isolatio
 
 **Own** `src/mikrobi/identity_migration/`, `docs/ops/device_identity.md`
 
+**Status** Implemented in W1, see [evidence](evidence/SV-061.md).
+
 Inventory legacy authorization semantics by schema only. Bind the existing device to the authorized household without trusting self-claimed identifiers. Require a separate owner-injected v1 credential. Preserve the existing credential for recovery on the legacy pair only.
 
 - **Accept** Synthetic migration, rotation overlap, revocation and denial cases leave the legacy rescue credential usable. A discovery identifier or demo grant never authenticates native voice or companion HTTPS. No credential export.
