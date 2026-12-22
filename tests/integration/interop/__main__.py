@@ -22,6 +22,10 @@ from tools.gates.test_policy import TestPolicy
 
 HERE = Path(__file__).parent
 EVIDENCE = ROOT / "build/gate-evidence/interop.json"
+DIALOGUE = (  # PR-023. Its other tests start no process and run with all the others.
+    "tests/evidence/w1-dialogue/check_conversation.py",
+    "tests/evidence/w1-dialogue/check_talk.py",
+)
 PYTHON_VECTORS = (
     "tests/pr_005/test_vectors.py",
     "tests/pr_016/test_effects.py",
@@ -56,7 +60,7 @@ def absent(passed: list[str]) -> list[str]:
     """The files of the stage of which no test has passed."""
     checks = [path.relative_to(ROOT).as_posix() for path in sorted(HERE.glob("check_*.py"))]
     ran = {test.partition("::")[0] for test in passed}
-    return [name for name in (*checks, *PYTHON_VECTORS) if name not in ran]
+    return [name for name in (*checks, *DIALOGUE, *PYTHON_VECTORS) if name not in ran]
 
 
 def run(build: Build, chosen: list[str]) -> int:
@@ -73,7 +77,7 @@ def run(build: Build, chosen: list[str]) -> int:
                 "-p_hypothesis_pytestplugin",
                 "-ppytest_asyncio.plugin",
                 "--durations=5",
-                *(chosen or [str(HERE.relative_to(ROOT)), *PYTHON_VECTORS]),
+                *(chosen or [str(HERE.relative_to(ROOT)), *DIALOGUE, *PYTHON_VECTORS]),
             ],
             plugins=[TestPolicy(outcome, whole=False), Robot(build)],
         )

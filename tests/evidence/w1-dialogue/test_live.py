@@ -77,12 +77,17 @@ def test_settings_make_one_configuration_for_each_provider(lines: list[Any]) -> 
     assert not any(value in shown for value in SECRETS.values())
 
 
+@pytest.mark.asyncio
 @pytest.mark.parametrize("empty", [True, False])
 @pytest.mark.parametrize("name", SECRETS)
-def test_missing_setting_is_named(name: str, empty: bool, lines: list[Any]) -> None:
+async def test_missing_setting_is_named(
+    name: str, empty: bool, lines: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
     source = {key: value for key, value in SECRETS.items() if key != name}
+    monkeypatch.setattr(talk, "environ", source | ({name: ""} if empty else {}))
     with pytest.raises(talk.SettingsError, match=f"^missing: {name}, unusable: none$"):
-        talk.settings(source | ({name: ""} if empty else {}))
+        async with talk.live(Clock()):
+            pass
     assert lines == [{"event": "settings_rejected", "missing": name, "unusable": ""}]
 
 
@@ -99,13 +104,11 @@ def test_missing_setting_is_named(name: str, empty: bool, lines: list[Any]) -> N
         ("MIKROBI_TALK_GATEWAY_URL", "https://gateway.invalid:99999/v1", GATEWAY),
     ],
 )
-def test_unusable_setting_is_named_and_not_quoted(
-    name: str, value: str, names: str, lines: list[Any]
-) -> None:
+def test_unusable_setting_is_named_and_not_quoted(name: str, value: str, names: str) -> None:
     with pytest.raises(talk.SettingsError) as caught:
         talk.settings(SECRETS | {name: value})
     assert str(caught.value) == f"missing: none, unusable: {names}"
-    assert lines == [{"event": "settings_rejected", "missing": "", "unusable": names}]
+    assert (caught.value.missing, caught.value.unusable) == ("", names)
 
 
 @pytest.mark.parametrize("value,allowed", [("1", True), ("0", False), ("", False), ("yes", False)])

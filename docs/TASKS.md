@@ -563,6 +563,8 @@ Run the C++ sim robot against the Python v1 server in CI with independent two-wa
 
 **Own** `tests/integration/sim_load/`
 
+**Status** Moved behind the first real conversation by the owner's decision of 2026-12-22. Open.
+
 Drive the real headless C++ clients against the Python service in a reproducible local job. Feed FW-063 synthetic WAVs into the sim robot and compare received sample ranges, endpoint decisions and valid reply samples after drain with frozen expectations. Use two household scopes, shared local names, overlapping turns and strict mocked budgets.
 
 - **Accept** Run N=2 per commit and N=4 nightly with the workload and thresholds in [QUALITY](QUALITY.md#required-ci-on-every-commit). No speech events, quotas, resume state or errors cross scope. Replacements fence only the affected session and a denied fifth peer spends nothing.
@@ -573,9 +575,11 @@ Drive the real headless C++ clients against the Python service in a reproducible
 
 **M · 25 min** · **SIM-only** · **Bench** 0 min · **Owner** 20 min · **Calendar** 20 min live
 
-**Needs** SV-064, SV-053, FW-063, PR-017 · **Lane** Sim acceptance · owner-controlled live check
+**Needs** SV-053, PR-017 · **Lane** Sim acceptance · owner-controlled live check
 
-**Own** `tests/evidence/w1-dialogue/`
+**Own** `tests/evidence/w1-dialogue/`, `tools/talk/`
+
+**Status** Automatic half implemented, live half open, owner only, see [evidence](evidence/PR-023.md).
 
 First run scripted Hungarian WAV → v1 → ASR → dialogue → TTS → v1 → rendered audio and drain twice with local doubles. Then use an approved, capped provider session with live host mic and speaker for an actual Hungarian exchange and follow-up.
 
@@ -591,6 +595,8 @@ First run scripted Hungarian WAV → v1 → ASR → dialogue → TTS → v1 → 
 
 **Own** `tests/quality/`
 
+**Status** Moved behind the first real conversation by the owner's decision of 2026-12-22. Open.
+
 Implement Hypothesis properties against real framing and session/abort entry points. Supply the test and coverage reporting entry points to SV-049, which owns workflow and quality tool configuration.
 
 - **Accept** The suite meets the [statement, branch and example thresholds](QUALITY.md#required-ci-on-every-commit). Verify that malformed frames, invalid transitions and late callbacks cannot bypass bounds or cancellation fences.
@@ -604,6 +610,8 @@ Implement Hypothesis properties against real framing and session/abort entry poi
 **Needs** PR-017, SV-064, SV-065, FW-068 · **Lane** Joint quality audit
 
 **Own** `docs/quality/`
+
+**Status** Moved behind the first real conversation by the owner's decision of 2026-12-22. Open.
 
 Run the first two-wave cleanup session with both reviewers. Record the frozen interface revisions, audit findings, cross-model approvals, deliberate-break evidence and outstanding quality and release gates. Use the same evidence format in later cleanup sessions and keep approved release summaries keyed to the paired revisions.
 

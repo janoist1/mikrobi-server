@@ -108,6 +108,10 @@ LOOK_US = 1_000_000
 class SettingsError(ValueError):
     """Names variables only."""
 
+    def __init__(self, missing: str, unusable: str) -> None:
+        super().__init__(f"missing: {missing or 'none'}, unusable: {unusable or 'none'}")
+        self.missing, self.unusable = missing, unusable
+
 
 @dataclass(frozen=True, slots=True, repr=False)
 class Settings(Redacted):
@@ -147,8 +151,7 @@ def settings(source: Mapping[str, str]) -> Settings:
             unusable = f"{unusable} {' '.join(GATEWAY)}".strip()
         if not unusable:
             return Settings(*speech, gateway, source.get(UNMETERED) == "1" and here)
-    report("settings_rejected", missing=missing, unusable=unusable)
-    raise SettingsError(f"missing: {missing or 'none'}, unusable: {unusable or 'none'}")
+    raise SettingsError(missing, unusable)
 
 
 class Purse:
@@ -257,7 +260,11 @@ async def _announce(clock: Clock, trial: Trial) -> None:
 
 @asynccontextmanager
 async def live(clock: Clock) -> AsyncIterator[Chosen]:
-    chosen = settings(environ)
+    try:
+        chosen = settings(environ)
+    except SettingsError as error:
+        report("settings_rejected", missing=error.missing, unusable=error.unusable)
+        raise
     trial = Trial(
         clock,
         turns=TURNS,
