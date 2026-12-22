@@ -130,6 +130,7 @@ class Endpointer:
         self._covered = 0
         self._changed_at = 0
         self._voiced_run = 0
+        self._voiced_end = 0
         self._decided = False
 
     def vad(self, start: int, end: int, voiced: bool) -> Endpoint | None:
@@ -145,6 +146,8 @@ class Endpointer:
             return False
         self._position = end
         self._voiced_run = self._voiced_run + 1 if voiced else 0
+        if voiced:
+            self._voiced_end = end
         if self._speech_end is not None and voiced:
             self._longest_pause = max(self._longest_pause, start - self._speech_end)
             self._speech_end = end
@@ -164,7 +167,8 @@ class Endpointer:
         if spoken != words(self._open_text):
             self._changed_at = self._position
             if spoken:
-                self._speech_end = max(self._speech_end or 0, end)
+                # Words confirm voice that was too short to open the speech by itself.
+                self._speech_end = max(self._speech_end or self._voiced_end, end)
         self._open_text = result.text
         self._kind = classify(self._text, self._policy.names, self._policy.quick_phrases)
         if result.final:

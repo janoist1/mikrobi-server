@@ -266,6 +266,17 @@ def test_words_open_the_speech_without_the_vad() -> None:
     assert feed.windows(1) == Endpoint(Reason.SILENCE, Kind.QUICK, 21 * WINDOW, 6 * WINDOW)
 
 
+def test_words_confirm_a_flickering_voice() -> None:
+    """The VAD never hears three windows in a row. The late first word is not the speech end."""
+    feed = Feed()
+    for i in range(70):
+        assert feed.windows(1, voiced=i % 3 < 2) is None
+        if i == 30:
+            assert feed.endpointer.heard(Heard("Csend", 10 * WINDOW)) is None
+    result = feed.windows(40)
+    assert result is not None and result.speech_end == 70 * WINDOW
+
+
 def test_an_earlier_word_end_does_not_uncover_the_speech() -> None:
     feed = spoken("Csend a")
     assert feed.endpointer.heard(Heard("Csend", 10 * WINDOW)) is None
