@@ -1,4 +1,4 @@
-# PR-016 · services-v1.0-rc6
+# PR-016 · services-v1.0-rc7
 
 These rules supplement [Device services](../../docs/PROTOCOL.md#device-services)
 and [ENV-1 through ENV-5](../v1/lifecycle.md). Each durable transition is a
@@ -60,7 +60,10 @@ crash boundary. Use independent monotonic clocks in milliseconds.
    even at lower progress. On conflict, lower progress or a future D revision,
    S calls `job.status`. S does the same if its `job` lacks a `job_ack` on
    a live socket at the [catalog](catalog.json) deadline (5 s from send).
-   Take the maximum of S's revision and D's revision returned by `job.status`.
+   If `job.status` returns S's current revision with identical assignment
+   content, S treats its message as acknowledged, preserves the checkpoint
+   and publishes nothing. Otherwise take the higher of S's and D's revisions.
+   If D does not know the job, use S's revision alone.
    At a maximum of 4294967295 S uses a new job ID. Otherwise S publishes
    the maximum plus one and resumes normal delivery.
 3. **J3 Delivery.** Pre: at most one outstanding report per job per direction

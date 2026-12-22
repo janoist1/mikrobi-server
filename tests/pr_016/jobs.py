@@ -6,6 +6,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 
 from tests.pr_016.models import Key, Scope
+from tools.schema.validator import Object
 
 
 @dataclass(frozen=True)
@@ -64,12 +65,26 @@ class Job:
             self.intent.revision if self.intent else -1, published.revision if published else -1
         )
 
-    def resolve(self, actor: Scope, method: str, identifier: str, device_revision: int) -> str:
-        """Only authoritative status readback allows republishing after conflict."""
+    def resolve(
+        self,
+        actor: Scope,
+        method: str,
+        identifier: str,
+        device_revision: int | None,
+        device_content: Object | None = None,
+    ) -> str:
+        """A matching assignment replaces the missing ack without clearing progress."""
         if not self.key.permits(actor, identifier) or method != "job.status" or not self.conflict:
             return "ignored"
         self.next_revision = None
-        highest = max(self.server_revision(), device_revision)
+        highest = self.server_revision()
+        if device_revision is not None:
+            current = self.outbox.latest.get("S", self.intent)
+            if device_content and current == Update(device_revision, **device_content):
+                self.outbox.outstanding.pop("S", None)
+                self.conflict = False
+                return "acked"
+            highest = max(highest, device_revision)
         if highest == 2**32 - 1:
             return "new-id"
         self.next_revision = highest + 1

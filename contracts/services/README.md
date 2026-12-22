@@ -1,4 +1,4 @@
-# PR-016 · services-v1.0-rc6
+# PR-016 · services-v1.0-rc7
 
 Use [Device services](../../docs/PROTOCOL.md#device-services) and the numbered
 [lifecycle](lifecycle.md) together. Only synthetic examples are present. No
@@ -62,8 +62,10 @@ actor and message ID. Restart preserves durable state only.
   checkpoint. Higher revisions retire older reports in both directions on
   queue and on authorized receipt. Advance adds ms on the live socket while
   S waits for an ack. In `resolve`, `device_revision` is the revision read
-  from `job.status`. The `revision+1` result uses the higher revision per J2.
-  Each case uses job j.
+  from `job.status`. Its absence means D does not know job j. When supplied,
+  `device_content` gives D's stored assignment (state, progress and optional
+  reason) for comparison with S's current assignment. Only a matching revision
+  and content yield `acked`. Otherwise apply J2's revision rule.
 - [Releases](vectors/release.json) start idle, running and selecting confirmed
   slot 0 containing ASCII old, with empty slot 1 and synthetic marker 1.
   Last starts at -1 (no concluded selection). Use ASCII image bytes. Local

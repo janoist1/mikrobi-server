@@ -167,12 +167,20 @@
         {"properties":{"action":{"enum":["restart"]}},"required":[]},
         {"properties":{"action":{"enum":["job"]}},"required":["actor","message","sender","ack"]},
         {"properties":{"action":{"enum":["job_ack","queue"]}},"required":["actor","message","sender"]},
-        {"properties":{"action":{"enum":["resolve"]}},"required":["actor","message","device_revision"]},
+        {"properties":{"action":{"enum":["resolve"]}},"required":["actor","message"]},
         {"properties":{"action":{"enum":["advance"]}},"required":["ms"]}
       ],
       "properties": {
         "action": {"enum":["job","job_ack","restart","queue","resolve","advance"]},
         "device_revision": {"$ref":"#/$defs/uint"},
+        "device_content": {
+          "type":"object","additionalProperties":false,"required":["state","progress"],
+          "properties":{
+            "state":{"enum":["queued","running","waiting_idle","uploading","done","failed","cancelled"]},
+            "progress":{"type":"integer","minimum":0,"maximum":100},
+            "reason":{"type":"string","maxLength":2048}
+          }
+        },
         "ms": {"$ref":"#/$defs/uint"},
         "actor": {"$ref":"#/$defs/scope"},
         "sender": {"enum":["S","D"]},

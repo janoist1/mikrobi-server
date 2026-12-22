@@ -85,8 +85,15 @@ def test_job_vectors(case: Object) -> None:
                 assert reply.ack is step["ack"]
             case "resolve":
                 outcome = job.resolve(
-                    actor, msg["name"], msg["args"]["id"], step["device_revision"]
+                    actor,
+                    msg["name"],
+                    msg["args"]["id"],
+                    step.get("device_revision"),
+                    step.get("device_content"),
                 )
+                if outcome == "acked":
+                    assert not job.conflict and job.next_revision is None
+                    assert "S" not in job.outbox.outstanding
             case "queue":
                 outcome = job.queue(sender, update(msg))
             case "job_ack":
