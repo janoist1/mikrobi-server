@@ -1,19 +1,19 @@
 {
-  "contract_revision": "v1.0-rc3",
-  "vector_revision": "vectors-v1.0-rc3",
+  "contract_revision": "v1.0-rc4",
+  "vector_revision": "vectors-v1.0-rc4",
   "files": {
-    "lifecycle.md": "5a6da4a76b3a715b1c1cc8b36f88d32691148c8e3449f4f1924ee149f238c520",
+    "lifecycle.md": "f2038097abb64a8442dd39952b3d73696abf4e5d15acfbba0370051963be593a",
     "telemetry.json": "fd974be72822862c6c1f5892480638d7b023043896c483a3a7c695fe2b9267b7",
-    "vectors/admission.json": "2db0066488246cad4f3a63e085df94318a065069f24f69af1ac6d2ee270fd852",
-    "vectors/crossings.json": "1e0f9527d3b9ff7208ff9bcf65ba60ddbfd5c2f0dbcf370482854ee4fabae1a5",
-    "vectors/endings.json": "3ea088f660af70433e9a98bea0f84a15ed773660f0a4d4afb0493494de316b55",
-    "vectors/envelope.json": "09a51ba40be29c5ef6f588d3b852a4e86b2cf0b4ecacc928d8778faae199d235",
-    "vectors/fencing.json": "b5c797f21ff22964eb4bba7db36bb9fde116f6b1817c08957feca0b73611336c",
-    "vectors/hello.json": "3afbd636746ac061667153b4265447195c1b4da265d660099cd66c16fce3e86c",
+    "vectors/admission.json": "c8cbdb8a92c0a6a120fb010244719e6445225e55f0af734e9062db1d1882bc32",
+    "vectors/crossings.json": "febd67559757e8b94fdcd5a85f10dfcad0e7416b7693763b80e49385bcc7ef51",
+    "vectors/endings.json": "f56f8665f19936dc13d8328cf44c1c8a3ca3b9fdc3f1a39080e71376ee265dd5",
+    "vectors/envelope.json": "ea99c4e36e8549880e119300ae46e5fdfd553299bf8b8c31d92dc74dc0d822fb",
+    "vectors/fencing.json": "d73914829e9dbe786023e075bbb6020762e34fb549584c3491be5c9f3de10c5f",
+    "vectors/hello.json": "e9adeeaea0355bd6536a6111f4e9414b6a1c61c5ba20fd42c6644afc56d6b700",
     "vectors/lifecycle.json": "7403de7e297a9f8c19f85b547edd04e4bbbe4762f4693bc934d90dc148293af7",
-    "vectors/media_down.json": "1b0283e95cebc681fd54a70785225a6506f71b2920b799f35e0fd2e44cd7a9ec",
-    "vectors/media_up.json": "f030b21531edb4189f28be502400cb73abdf3a7a376f72d9ebe229a1786dd59c",
-    "vectors/playback.json": "34796dfb1eecb13a6116bb7f406ed359232c7668e317a1b650902ecfc50102b9"
+    "vectors/media_down.json": "30d343b3f9a87821fce2fcca828c131eb9d9818a227512ef2b87fc69f68fcf13",
+    "vectors/media_up.json": "3dd5361038bbc2b85f212e8c5c28f8ee64a4154883ce6fcec4408cca05567117",
+    "vectors/playback.json": "e028595bc51f4f1a9dc4aaeae4d7cb929a0c43ddef22b117ac6ee9272d7803fc"
   },
-  "digest": "1382e98fb56b83bb3195dfebfa18740ebfc14dd66b83d945934c734b59434035"
+  "digest": "cae75d34756dcdcb68d30287b4d541a3d28c6d7e751c2786ec8a05b9701298fe"
 }

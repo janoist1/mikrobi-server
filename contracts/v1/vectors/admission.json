@@ -146,6 +146,18 @@
    "preconditions": {"listener": "demo", "origin": "https://demo.test", "now_ms": 1500, "grants": {"g1": {"used": false, "until_ms": 1500}}},
    "input": [{"method": "GET", "path": "/mikrobi/v1/demo/", "headers": {"upgrade": "websocket", "sec-websocket-protocol": "mikrobi.v1", "cookie": "mikrobi_demo=g1", "origin": "https://demo.test"}}],
    "expected": [{"http": 401}]},
+  {"id": "demo-grant-foreign", "topic": "demo-grant", "direction": "D->S",
+   "description": "A grant that this listener did not issue. The listener's own grant is still usable.",
+   "rules": ["ADM-4", "ADM-5"],
+   "preconditions": {"listener": "demo", "origin": "https://demo.test", "now_ms": 1500, "grants": {"g1": {"used": false, "until_ms": 9000}}},
+   "input": [
+   {"method": "GET", "path": "/mikrobi/v1/demo/", "headers": {"upgrade": "websocket", "sec-websocket-protocol": "mikrobi.v1", "cookie": "mikrobi_demo=g-other", "origin": "https://demo.test"}},
+   {"method": "GET", "path": "/mikrobi/v1/demo/", "headers": {"upgrade": "websocket", "sec-websocket-protocol": "mikrobi.v1", "cookie": "mikrobi_demo=g1", "origin": "https://demo.test"}}
+  ],
+   "expected": [
+   {"http": 401},
+   {"http": 101}
+  ]},
   {"id": "demo-grant-missing", "topic": "demo-grant", "direction": "D->S",
    "description": "No cookie.",
    "rules": ["ADM-4"],

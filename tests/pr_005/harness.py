@@ -4,6 +4,7 @@ The harness never looks inside a subject. It replays the messages each side sent
 `View` and derives from that view which local actions the lifecycle contract allows or forbids.
 """
 
+import copy
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Protocol
@@ -22,7 +23,11 @@ from tests.pr_005.view import OPENERS, OTHER, WAY, View
 
 
 class Subject(Protocol):
-    """Everything a real implementation adapter must provide."""
+    """Everything a real implementation adapter must provide.
+
+    A message is reported as `send` when the socket takes it, and as `queue` when it has to wait
+    because the harness blocked the socket. `unblock` reports what was still waiting as `send`.
+    """
 
     def step(self, event: Event, now_ms: int = 0) -> Step: ...
 
@@ -48,15 +53,19 @@ STREAM_CALLBACKS: list[tuple[str, str, Message]] = [
 ]
 
 # Whole turns as (role, action, variant), the longest one with a filler and an answer. They bring
-# random runs quickly to every phase. Variant 1 of a media action is the padded final frame.
+# random runs quickly to every phase. Variant 1 of a media action is the padded final frame,
+# that of `render` plays without a report.
 ANSWER = [
     *[("D", "listen", 0), ("D", "frame", 0), ("D", "frame", 1), ("D", "stop", 0)],
     *[("S", "text", 0), ("S", "reply", 0)],
     *[("S", "begin", 1), ("S", "pcm", 0), ("S", "finish", 0), ("D", "render", 0)],
-    *[("S", "begin", 0), ("S", "pcm", 0), ("S", "pcm", 1)],
-    *[("D", "render", 0), ("S", "finish", 0), ("D", "render", 0), ("S", "complete", 0)],
+    *[("S", "begin", 0), ("S", "pcm", 0), ("D", "render", 1)],
+    *[("S", "pcm", 0), ("D", "render", 0), ("S", "pcm", 1)],
+    *[("S", "finish", 0), ("D", "render", 0), ("S", "complete", 0)],
 ]
 SILENT = [*ANSWER[:10], ("S", "begin", 0), ("S", "finish", 0), ("D", "render", 0)]
+SURVIVORS = {"cancel", "cancelled", "turn_end"}  # What a fence leaves of the waiting messages.
+UPLOAD = {"media", "silence", "listen_close"}
 SHORT = [
     *[("S", "reply", 0), ("S", "begin", 0), ("S", "pcm", 0), ("S", "finish", 0)],
     *[("D", "render", 0), ("S", "complete", 0)],
@@ -78,6 +87,8 @@ class World:
         self.now = 0
         self.serial = 0
         self.views = {"D": View(), "S": View()}
+        self.waiting: dict[str, list[Message]] = {"D": [], "S": []}  # Queued by a blocked side.
+        self.blocked: set[str] = set()
         self.wire: dict[str, deque[Message]] = {"D": deque(), "S": deque()}  # Keyed by sender.
         self.speaker = "idle"
         self.heard: dict[Tag, int] = {}
@@ -95,8 +106,17 @@ class World:
 
     # Local actions
 
+    def plan(self, role: str) -> View:
+        """The view of this side itself, which already counts what waits for its socket."""
+        if not self.waiting[role]:
+            return self.views[role]
+        view = copy.deepcopy(self.views[role])
+        for message in self.waiting[role]:
+            view.apply(role, message)
+        return view
+
     def allowed(self, role: str) -> list[Action]:
-        view = self.views[role]
+        view = self.plan(role)
         return self._device_actions(view) if role == "D" else self._server_actions(view)
 
     def _device_actions(self, v: View) -> list[Action]:
@@ -116,9 +136,10 @@ class World:
                     actions.append(("silence", {"samples": frame}))
             if v.position + v.sealed >= v.pre:
                 actions.append(("stop", {"reason": "stop"}))
-        if v.phase == "draining" or (v.phase == "playing" and v.played < v.position):
+        heard = self.rendered.get((v.sid, v.opened["down"]), 0)
+        if v.phase == "draining" or (v.phase == "playing" and heard < v.position):
             tag = {"sid": v.sid, "turn": v.turn, "stream": v.opened["down"]}
-            actions.append(("render", tag))
+            actions += [("render", tag), ("render", {**tag, "report": False})]
         if self.speaker == "tail":
             actions.append(("tail_clear", {}))
         return [("D", name, args) for name, args in actions]
@@ -187,7 +208,12 @@ class World:
 
     def act(self, action: Action) -> None:
         role, name, args = action
+        if name == "cancel":
+            self._withdraw(role, SURVIVORS)
+        playable = self.plan(role).position
         self._observe(role, Do(name, args), self._subject(role).step(Do(name, args), self.now))
+        if name == "render" and self.rendered.get((args["sid"], args["stream"]), 0) == 0:
+            assert not playable, "MED-9: nothing reached the speaker"
         if name == "tail_clear":
             self.speaker = "idle"
 
@@ -209,15 +235,27 @@ class World:
             self.settle()
             self.act([action for action in self.allowed(role) if action[1] == name][variant])
 
-    def cross_close(self) -> None:
-        """Both sides close the upload while its last packet is still in flight."""
+    def cross_close(self, blocked: str, forged: int) -> None:
+        """Both sides close the upload, and what the blocked one still sent is not yet written."""
         self.start_turn("answer", 2)
-        for role, name in [("D", "stop"), ("S", "endpoint")]:
+        if blocked:
+            self.settle()
+            self.block(blocked)
+        for role, name in [("D", "frame"), ("D", "stop"), ("S", "endpoint")]:
             for action in [action for action in self.allowed(role) if action[1] == name][:1]:
                 self.act(action)
+        if blocked and forged:
+            self.forge(blocked, forged)
+        elif blocked:
+            self.deliver(OTHER[blocked])
 
-    def cancel(self, role: str) -> None:
-        if self.views[role].turn:
+    def cancel(self, role: str, heard: bool = False) -> None:
+        """Cancel the active turn, maybe right after the speaker played a frame unreported."""
+        if heard:
+            quiet = [a for a in self.allowed("D") if a[1] == "render" and "report" in a[2]]
+            for action in quiet:
+                self.act(action)
+        if self.plan(role).turn:
             self.act((role, "cancel", {"reason": "button" if role == "D" else "timeout"}))
 
     def deliver(self, sender: str) -> None:
@@ -228,6 +266,99 @@ class World:
             self._observe(receiver, Receive(message), step)
             if receiver == "S" and self.unconfirmed:
                 self.spent, self.unconfirmed = self.unconfirmed, None
+
+    # Blocked writer
+
+    def block(self, role: str) -> None:
+        self.act((role, "block", {}))
+        self.blocked.add(role)
+
+    def unblock(self, role: str) -> None:
+        """The socket takes exactly what still waits, in order."""
+        step = self._subject(role).step(Do("unblock"), self.now)
+        due, self.waiting[role] = self.waiting[role], []
+        written = [e["message"] for e in step.effects if e["effect"] == "send"]
+        assert written == due, f"FEN-1: {role} wrote {written} after the block, due {due}"
+        assert len(step.effects) == len(due), "FEN-1: unblocking does nothing else"
+        self.blocked.discard(role)
+        for message in due:
+            self._commit(role, message)
+
+    def stall(
+        self, role: str, script: str, steps: int, count: int, cancel: bool, forged: int
+    ) -> None:
+        """Block one side inside a turn and let it work on. Then maybe cancel or send a forgery."""
+        self.start_turn(script, steps)
+        self.settle()
+        self.block(role)
+        for step_role, name, variant in TURNS[script][steps:][:count]:
+            due = [action for action in self.allowed(role) if action[1] == name]
+            if step_role == role and len(due) > variant:
+                self.act(due[variant])
+        if cancel:
+            self.cancel(role)
+        if forged:
+            self.forge(role, forged)
+
+    # Messages that the peer cannot have sent
+
+    def forgeries(self, role: str) -> list[Message]:
+        """What is fatal at this side now. It rests only on what its socket took and received."""
+        view = self.views[role]
+        return self._forged_to_device(view) if role == "D" else self._forged_to_server(view)
+
+    def _forged_to_device(self, v: View) -> list[Message]:
+        plan, forged = self.plan("D"), list[Message]()
+        turn = {"turn": plan.high}
+        phase = v.phase if v.turn and v.interrupted != "?" else v.interrupted
+        if plan.high > v.high:
+            forged.append({"type": "transcript", **turn, "text": "a", "final": False})
+        elif plan.turn or "D" in plan.unacknowledged:
+            following = {"stream": v.opened["down"] + 2, "role": plan.kind or "answer"}
+            if phase not in {"", "?", "reply"}:
+                forged.append({"type": "media_begin", **turn, **following})
+        if plan.turn == v.turn and plan.upload and v.phase == "capture":
+            beyond = max(plan.packets, v.packets + 1)
+            counts = {"packets": beyond, "samples": beyond * v.frame["up"]}
+            close = {"type": "listen_close", **turn, "stream": plan.upload, "reason": "timeout"}
+            forged.append(close | counts)
+            forged.append({"type": "reply_begin", **turn, "kind": "answer"})
+        return forged
+
+    def _forged_to_server(self, v: View) -> list[Message]:
+        plan, forged = self.plan("S"), list[Message]()
+        following: Message = {"type": "wake_event", "source": "button", "greeting": True}
+        if v.turn or v.unacknowledged:
+            forged.append(following | {"turn": v.high + 1})
+        if v.phase in {"playing", "draining"} and plan.turn:
+            beyond = max(plan.packets, v.packets + 1)
+            report = {"type": "playout", "turn": v.turn, "stream": v.opened["down"], "played": 0}
+            report |= {"queued_ms": 0, "underruns": v.underruns, "drained": False}
+            forged.append(report | {"accepted": beyond, "played": v.played})
+            forged.append(report | {"accepted": v.packets, "played": v.position + 1})
+        return forged
+
+    def forge(self, role: str, choice: int) -> None:
+        """Deliver one of them. It ends the session, so a new one follows."""
+        if forged := self.forgeries(role):
+            message = forged[choice % len(forged)]
+            step = self._subject(role).step(Receive(message), self.now)
+            assert step.verdict == "fatal", f"ERR-1: {role} took {message} as {step.verdict}"
+            due = role == "D" and self.speaker == "playing"
+            assert len(step.effects) == due, "FEN-1: no mute at a fatal error"
+            self.reached.add(f"{role} rejects {message['type']}")
+            self.speaker = "tail" if self.speaker == "playing" else self.speaker
+            self.reconnect("resume")
+
+    def _withdraw(self, role: str, kept: set[str]) -> None:
+        for message in self.waiting[role]:
+            if message["type"] not in kept:
+                self.reached.add(f"{role} withdraws {message['type']}")
+        self.waiting[role] = [m for m in self.waiting[role] if m["type"] in kept]
+
+    def _commit(self, role: str, message: Message) -> None:
+        self.views[role].apply(role, message)
+        self.wire[role].append(message)
 
     # Judgement
 
@@ -247,38 +378,47 @@ class World:
             assert step.verdict == "accept", f"{step.rule}: {role} refused legal {event}"
         else:
             m, sender = event.message, OTHER[role]
-            stale = view.is_stale(sender, m)
+            stale = self.plan(role).is_stale(sender, m)
             assert stale == (step.verdict == "discard"), f"FEN-5: {role} {step.verdict} {m}"
             assert not stale or not step.effects, f"FEN-5: {role} acted on {m}: {step.effects}"
             if not stale:
+                if m["type"] in {"cancel", "turn_end"}:
+                    self._withdraw(role, SURVIVORS)
+                if m["type"] == "listen_close" and role == "D":
+                    self._withdraw(role, {m["type"] for m in self.waiting[role]} - UPLOAD)
                 view.apply(sender, m)
-                sent = [e["message"]["type"] for e in step.effects if e["effect"] == "send"]
+                sent = [e["message"]["type"] for e in step.effects if "message" in e]
                 prompt = m["type"] != "cancel" or sent == ["cancelled"]
                 assert prompt, "TRN-2/FEN-3: `cancelled` was not committed before the next event"
-                if len(view.unacknowledged) == 2:
+                if len(self.plan(role).unacknowledged) == 2:
                     self.reached.add("crossed cancel")
             elif m["type"] in {"listen_open", "media_begin"}:
                 view.opened[WAY[sender]] = m["stream"]
             if stale:
+                view.interrupted = "?"
                 self.reached.add(f"{role} discards {m['type']}")
         for effect in step.effects:
             self._judge(role, effect)
         if role == "D":
-            assert view.turn or self.speaker != "playing", "FEN-1: no mute at the fence"
+            fenced = not self.plan(role).turn
+            assert not fenced or self.speaker != "playing", "FEN-1: no mute at the fence"
         if isinstance(event, Receive) and event.message["type"] == "listen_close":
             self._check_boundary(role)
 
     def _judge(self, role: str, effect: Message) -> None:
-        view, kind = self.views[role], effect["effect"]
-        if kind == "send":
+        view, kind = self.plan(role), effect["effect"]
+        if kind in {"send", "queue"}:
+            assert (kind == "queue") == (role in self.blocked), f"FEN-1: {kind} at a blocked socket"
             message = effect["message"]
             view.check_emission(role, message)
             if role == "D" and message["type"] in {"listen_open", "media", "silence"}:
                 assert self.speaker == "idle", "HDX-1: capture during playback or its tail"
             if message["type"] == "turn_end" and message["outcome"] == "ok":
                 self.reached.add(f"spoken {view.opener}")
-            view.apply(role, message)
-            self.wire[role].append(message)
+            if kind == "send":
+                self._commit(role, message)
+            else:
+                self.waiting[role].append(message)
             if message["type"] == "playout" and message["drained"] and self.speaker == "playing":
                 self.speaker = "tail"
             if message["type"] == "playout":
@@ -316,27 +456,29 @@ class World:
             self.heard[tag] = self.heard.get(tag, 0) + effect["samples"]
 
     def _check_boundary(self, role: str) -> None:
-        view = self.views[role]
+        view = self.plan(role)
         if role == "S" and view.phase == "thinking":
             heard = self.heard.get((view.sid, view.turn), 0)
             _, _, samples = self.boundary["S"]
             assert heard == samples, "CLO-3: recognized samples differ from the boundary"
 
     def check(self) -> None:
-        """At rest both sides hold the same facts, whatever crossed on the way."""
-        if any(self.wire.values()):
+        """At rest both sides hold the same facts, whatever crossed or waited on the way."""
+        if any(self.wire.values()) or any(self.waiting.values()):
             return
         device, server = self.views["D"], self.views["S"]
         assert not device.unacknowledged and not server.unacknowledged, "FEN-4: cancel unsettled"
         assert sorted(device.acks) == sorted(server.acks), "FEN-4: acknowledgements differ"
-        for name in vars(device).keys() - {"acks", "playback"}:
+        for name in vars(device).keys() - {"acks", "playback", "interrupted"}:
             ours, theirs = getattr(device, name), getattr(server, name)
             assert ours == theirs, f"FEN-4: {name} did not converge: {ours} != {theirs}"
         if device.upload and device.phase != "capture":
-            ends = self.boundary["D"], self.boundary["S"]
+            ends = self.boundary.get("D"), self.boundary.get("S")
             assert ends[0] == ends[1], f"CLO-3: device and server kept different ends {ends}"
 
     def settle(self) -> None:
+        for role in sorted(self.blocked):
+            self.unblock(role)
         while any(self.wire.values()):
             self.deliver("D")
             self.deliver("S")
@@ -346,7 +488,7 @@ class World:
 
     def reconnect(self, kind: str) -> None:
         """Lose the connection, try the offer that `kind` names, then resume the real one."""
-        device, server = self.views["D"], self.views["S"]
+        device, server = self.plan("D"), self.plan("S")
         ahead = {"sid": server.sid, "turn": server.high - (server.turn > 0) + 1, "jobs": []}
         if kind == "future" and server.turn:
             self.reached.add("future offer names an unfinished turn")
@@ -401,7 +543,12 @@ class World:
             due = role == "D" and self.speaker == "playing"
             assert len(step.effects) >= due, "FEN-1: no mute at the end of the session"
             assert all(e["effect"] == "mute" for e in step.effects), "SES-3: effect after the end"
+            late = self._subject(role).step(Do("unblock"), self.now)
+            assert not late.effects, f"SES-3: {role} wrote {late.effects} after the end"
             self.wire[role].clear()
+            self.reached |= {f"{role} ends with {m['type']} waiting" for m in self.waiting[role]}
+            self.waiting[role].clear()
+        self.blocked.clear()
         self.speaker = "tail" if self.speaker == "playing" else self.speaker
 
     def _handshake(

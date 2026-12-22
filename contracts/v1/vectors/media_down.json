@@ -105,7 +105,7 @@
    {"result": "cancel_turn", "reason": "media_gap"}
   ]},
   {"id": "down-sample-wrap", "topic": "wrap", "direction": "S->D",
-   "description": "4294966817 + 480 = 4294967297 does not fit uint32.",
+   "description": "Arithmetic probe with injected counters. 4294966817 + 480 = 4294967297 does not fit uint32.",
    "rules": ["IDS-4", "MED-4"],
    "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}, "state": {"opened": {"turn": 1, "up": 0, "down": 2}, "turn": {"id": 1, "phase": "playing"}, "stream": {"id": 2, "packets": 9, "samples": 4294966817}}},
    "input": [{"from": "S", "hex": "010000000000000200000009fffffe21d8010203"}],

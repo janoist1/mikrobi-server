@@ -12,9 +12,10 @@ from hypothesis import event, settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, initialize, invariant, precondition, rule
 
-from tests.pr_005 import mutants
 from tests.pr_005.harness import ANSWER, TURNS, World
+from tests.pr_005.mutants import ALL, Mutant
 from tests.pr_005.roles import Device, Server
+from tests.pr_005.writer_mutants import WRITER
 
 DURATIONS = [(20, 20), (60, 60), (60, 20), (20, 60)]
 RECONNECTS = [
@@ -54,13 +55,37 @@ class Lifecycle(RuleBasedStateMachine):
     def attempt_illegal(self) -> None:
         self.world.attempt_illegal()
 
-    @rule()
-    def cross_close(self) -> None:
-        self.world.cross_close()
+    @rule(blocked=st.sampled_from(["", "D", "S"]), forged=st.integers(0, 3))
+    def cross_close(self, blocked: str, forged: int) -> None:
+        self.world.cross_close(blocked, forged)
 
     @rule(role=st.sampled_from("DS"))
-    def cancel(self, role: str) -> None:
-        self.world.cancel(role)
+    def block(self, role: str) -> None:
+        if role in self.world.blocked:
+            self.world.unblock(role)
+        else:
+            self.world.block(role)
+
+    @rule(
+        role=st.sampled_from("DS"),
+        script=st.sampled_from([*TURNS]),
+        steps=st.integers(0, len(ANSWER) - 1),
+        count=st.integers(1, 4),
+        cancel=st.booleans(),
+        forged=st.integers(0, 3),
+    )
+    def stall(
+        self, role: str, script: str, steps: int, count: int, cancel: bool, forged: int
+    ) -> None:
+        self.world.stall(role, script, steps, count, cancel, forged)
+
+    @rule(role=st.sampled_from("DS"), choice=st.integers(0, 3))
+    def forge(self, role: str, choice: int) -> None:
+        self.world.forge(role, choice)
+
+    @rule(role=st.sampled_from("DS"), heard=st.booleans())
+    def cancel(self, role: str, heard: bool) -> None:
+        self.world.cancel(role, heard)
 
     @rule(kind=st.sampled_from(RECONNECTS), chance=st.integers(0, 3))
     def reconnect(self, kind: str, chance: int) -> None:
@@ -92,16 +117,24 @@ def walk(seed: int, make_device: Callable[..., Device], make_server: Callable[[]
     world = World(make_device((up,), (down,)), make_server())
     for _ in range(120):
         role, choice = rng.choice("DS"), rng.random()
-        if choice < 0.3:
+        if choice < 0.25:
             world.deliver(role)
+        elif choice < 0.32:
+            (world.unblock if role in world.blocked else world.block)(role)
+        elif choice < 0.4:
+            script = rng.choice([*TURNS])
+            steps, count = rng.randrange(len(TURNS[script])), rng.randint(1, 4)
+            world.stall(role, script, steps, count, rng.random() < 0.3, rng.randrange(4))
+        elif choice < 0.42:
+            world.forge(role, rng.randrange(4))
         elif choice < 0.65 and (actions := world.allowed(role)):
             world.act(rng.choice(actions))
         elif choice < 0.75:
             world.attempt_illegal()
-        elif choice < 0.78:
-            world.cross_close()
+        elif choice < 0.8:
+            world.cross_close(rng.choice(["", "D", "S"]), rng.randrange(4))
         elif choice < 0.88:
-            world.cancel(role)
+            world.cancel(role, rng.random() < 0.5)
         elif choice < 0.98:
             script = rng.choice([*TURNS])
             world.start_turn(script, rng.randint(1, len(TURNS[script])))
@@ -126,6 +159,11 @@ SITUATIONS = {
     "D discards call",
     "future offer names an unfinished turn",
     "spent offer",
+    *(f"D withdraws {kind}" for kind in ("wake_event", "listen_open", "media", "listen_close")),
+    *("D withdraws playout", "D ends with cancel waiting", "S ends with cancelled waiting"),
+    *(f"S withdraws {kind}" for kind in ("listen_close", "media_begin", "media", "media_end")),
+    *(f"D rejects {kind}" for kind in ("listen_close", "media_begin", "reply_begin")),
+    *("D rejects transcript", "S rejects playout", "S rejects wake_event"),
     *(f"reconnect {kind}" for kind in RECONNECTS),
 }
 
@@ -135,8 +173,8 @@ def test_reference_passes_the_walks_and_they_reach_every_crossing() -> None:
     assert reached >= SITUATIONS
 
 
-@pytest.mark.parametrize("mutant", mutants.ALL, ids=lambda mutant: mutant.name)
-def test_mutant_is_caught_by_its_rule(mutant: mutants.Mutant) -> None:
+@pytest.mark.parametrize("mutant", ALL + WRITER, ids=lambda mutant: mutant.name)
+def test_mutant_is_caught_by_its_rule(mutant: Mutant) -> None:
     with pytest.raises(AssertionError, match=mutant.rule):
         for seed in SEEDS:
             walk(seed, mutant.device, mutant.server)

@@ -18,6 +18,7 @@ from tests.pr_005.model import (
     Message,
     Outcome,
     Policy,
+    Prefix,
     Receive,
     Step,
     Stream,
@@ -72,14 +73,15 @@ class Side:
         self.end.turn = Turn(opened["turn"])
         if turn := state.get("turn"):
             kind = "answer" if opened["up"] else "greeting"
-            self.end.turn = Turn(turn["id"], turn["phase"], opener=kind, kind=kind)
+            self.end.turn = Turn(turn["id"], turn["phase"], turn["phase"], opener=kind, kind=kind)
             self.end.active = True
         if live := state.get("stream"):
             way = "up" if live["id"] % 2 else "down"
             stream = Stream(live["id"], self.end.frame[way], live["packets"], live["samples"])
             stream.ended, stream.role = turn["phase"] == "draining", self.end.turn.kind
-            stream.path = [(live["packets"], live["samples"])]
-            self.end.streams[way] = stream
+            counts = live["packets"], live["samples"]
+            stream.sent = Prefix(*counts, ended=stream.ended, path=[counts])
+            self.end.streams[way], self.end.turn.streams = stream, {stream.id}
             if way == "down":
                 self.end.turn.outputs = [stream]
             else:
@@ -112,6 +114,7 @@ class Side:
         """Something that happens to the side under test without a message."""
         if event in {"block", "unblock"}:
             effects = self.end.step(Do(event)).effects
+            assert {e["effect"] for e in effects} <= {"send"}
             return {"result": "committed", "messages": [e["message"] for e in effects]}
         assert event == "reconnect" and isinstance(self.end, Server)
         step = self.end.step(Do("admit", {"scope": self.end.scope}), 100_000)
@@ -141,7 +144,7 @@ class Side:
 
     def _describe(self, m: Message, step: Step, raw: bytes) -> Message:
         sent = [e["message"] for e in step.effects if e["effect"] == "send"]
-        shown = {e["effect"]: e for e in step.effects if e["effect"] != "send"}
+        shown = {e["effect"]: e for e in step.effects if "message" not in e}
         match step.verdict:
             case "discard":
                 assert not step.effects, f"a discard had effects: {step.effects}"
@@ -178,9 +181,8 @@ class Side:
         step = self.end.step(self._decision(m), 0)
         assert step.verdict == "accept", f"{step.rule}: cannot emit {m}"
         sent = [e["message"] for e in step.effects if e["effect"] == "send"]
-        if waiting := self.end.blocked:
-            assert not sent, "FEN-1: written to a blocked socket"
-            sent = self.end.queue[-1:]
+        if waiting := not sent:
+            sent = [e["message"] for e in step.effects if e["effect"] == "queue"]
         assert len(sent) == 1
         chosen_freely = {"text", "source", "origin", "ref", "args", "name"}
         for name, value in sent[0].items():

@@ -48,8 +48,9 @@ class LateAudio(Unchecked, Server):
 
     def do_pcm(self, sid: str, turn: int, stream: int, valid: int, payload: str) -> None:
         if not self.active and self.opened["down"]:
-            self._send("media", stream=self.opened["down"], payload=payload, seq=0, sample=0)
-            self.effects[-1]["message"]["final"] = False
+            self._send(
+                "media", stream=self.opened["down"], payload=payload, seq=0, sample=0, final=False
+            )
             return
         super().do_pcm(sid, turn, stream, valid, payload)
 
@@ -277,11 +278,11 @@ class LatePlayback(Unchecked, Device):
             self.stale = self.turn, stream
         super()._fence()
 
-    def do_render(self, sid: str, turn: int, stream: int) -> None:
+    def do_render(self, sid: str, turn: int, stream: int, report: bool = True) -> None:
         if not self.active and self.stale and self.stale[1].position:
             self._effect("play", stream=stream, samples=1)
             return
-        super().do_render(sid, turn, stream)
+        super().do_render(sid, turn, stream, report)
 
 
 Restored = tuple[str, tuple[tuple[str, int], ...]]
@@ -409,7 +410,7 @@ ALL = [
     Mutant("playback_after_fence", "FEN-1", device=LatePlayback),
     Mutant("fence_without_mute", "FEN-1", device=MissingMute),
     Mutant("discard_has_effect", "FEN-5: D acted", device=DiscardWithEffect),
-    Mutant("wrong_played_report", "FEN-3: reported", device=WrongPlayed),
+    Mutant("wrong_played_report", "FEN-3: played", device=WrongPlayed),
     Mutant("second_cancelled", "FEN-3", server=SecondAck),
     Mutant("crossed_cancel_unanswered", "FEN-3", server=SilentCrossing),
     Mutant("fenced_open_forgotten", "ERR-2", device=ForgottenOpen),
@@ -449,7 +450,7 @@ ALL = [
         "RES-1",
         server=lying(Server, "hello_ack", lambda m: {"sid": "s1"}),
     ),
-    Mutant("speaker_stays_silent", "MED-9: played differs", device=silent(Device, "play")),
+    Mutant("speaker_stays_silent", "MED-9: (played|nothing)", device=silent(Device, "play")),
     Mutant(
         "speaker_plays_padding",
         "MED-9: the speaker",

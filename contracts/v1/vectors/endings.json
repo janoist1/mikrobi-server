@@ -377,6 +377,46 @@
    {"result": "accept"},
    {"result": "accept"},
    {"result": "close", "code": "invalid_control", "close": 1002}
+  ]},
+  {"id": "queued-cancel-at-session-end", "topic": "session-end", "direction": "D->S",
+   "description": "S's `cancel` waits when the session is replaced. The new socket starts with an empty writer.",
+   "rules": ["SES-3", "ADM-5"],
+   "preconditions": {"session": "negotiating", "server": {"board": "t25s", "minor": 0, "durations": [20, 60], "max_payload": 512, "caps": ["half_duplex", "cancel", "playout", "silence", "tools", "expressions", "resume"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"hello\",\"v\":1,\"minor\":0,\"board\":\"t25s\",\"build\":\"b1\",\"up\":[20,60],\"down\":[20,60],\"max_payload\":512,\"caps\":[\"half_duplex\",\"cancel\",\"playout\"]}"},
+   {"from": "D", "text": "{\"type\":\"wake_event\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"source\":\"button\",\"greeting\":true}"},
+   {"event": "block"},
+   {"from": "S", "text": "{\"type\":\"cancel\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"reason\":\"timeout\"}"},
+   {"event": "reconnect"},
+   {"from": "D", "text": "{\"type\":\"hello\",\"v\":1,\"minor\":0,\"board\":\"t25s\",\"build\":\"b1\",\"up\":[20,60],\"down\":[20,60],\"max_payload\":512,\"caps\":[\"half_duplex\",\"cancel\",\"playout\"]}"},
+   {"event": "unblock"}
+  ],
+   "expected": [
+   {"result": "accept", "restored_turns": [], "selected": {"minor": 0, "up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"], "resume_state": "fresh"}},
+   {"result": "accept"},
+   {"result": "committed", "messages": []},
+   {"result": "queued"},
+   {"result": "close", "code": "policy", "close": 1008},
+   {"result": "accept", "restored_turns": [], "selected": {"minor": 0, "up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"], "resume_state": "fresh"}},
+   {"result": "committed", "messages": []}
+  ]},
+  {"id": "queued-cancel-at-goodbye", "topic": "session-end", "direction": "S->D",
+   "description": "D's `cancel` waits when S ends the session. It is never written.",
+   "rules": ["SES-2", "SES-3"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"wake_event\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"source\":\"button\",\"greeting\":true}"},
+   {"event": "block"},
+   {"from": "D", "text": "{\"type\":\"cancel\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"reason\":\"button\"}"},
+   {"from": "S", "text": "{\"type\":\"goodbye\",\"v\":1,\"sid\":\"s1\",\"reason\":\"shutdown\"}"},
+   {"event": "unblock"}
+  ],
+   "expected": [
+   {"result": "sent"},
+   {"result": "committed", "messages": []},
+   {"result": "queued"},
+   {"result": "accept"},
+   {"result": "committed", "messages": []}
   ]}
  ]
 }

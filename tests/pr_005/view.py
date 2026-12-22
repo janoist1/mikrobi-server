@@ -36,7 +36,9 @@ class View:
     role: str = ""  # Of the latest playback stream.
     spoke: bool = False  # The stream that carries the reply was heard.
     underruns: int = 0
-    playback: tuple[int, int] | None = None  # Latest (stream, played), also after a fence.
+    playback: int | None = None  # Latest accepted playback stream, also after a fence.
+    # The phase that a cancel ended, or "?" once a late message may have moved it.
+    interrupted: str = ""
 
     def retire(self) -> None:
         self.turn, self.phase, self.upload, self.mode, self.pre = 0, "idle", 0, "auto", 0
@@ -54,7 +56,7 @@ class View:
         kind = m["type"]
         if kind in OPENERS and m["turn"] > self.high:
             self.turn = self.high = m["turn"]
-            self.playback, self.opener = None, "answer"
+            self.playback, self.opener, self.interrupted = None, "answer", ""
         match kind:
             case "wake_event":
                 self.phase = "thinking" if m["greeting"] else "reserved"
@@ -79,10 +81,10 @@ class View:
                 self.phase, self.kind = "reply", m["kind"]
             case "media_begin":
                 self._stream("down", m["stream"])
-                self.phase, self.role, self.playback = "playing", m["role"], (m["stream"], 0)
+                self.phase, self.role, self.playback = "playing", m["role"], m["stream"]
             case "playout":
                 self.accepted, self.played = m["accepted"], m["played"]
-                self.playback, self.underruns = (m["stream"], m["played"]), m["underruns"]
+                self.underruns = m["underruns"]
                 if m["drained"]:
                     self.phase = "reply"
                     self.spoke = self.role != "filler" and m["played"] > 0
@@ -91,6 +93,7 @@ class View:
             case "cancel":
                 self.unacknowledged.add(sender)
                 if m["turn"] == self.turn:
+                    self.interrupted = self.interrupted or self.phase
                     self.retire()
             case "cancelled":
                 self.unacknowledged.discard(OTHER[sender])
@@ -138,9 +141,8 @@ class View:
         if kind == "cancelled":
             assert turn == self.high and OTHER[role] in self.unacknowledged, "FEN-3: no cancel due"
             assert (role, turn) not in self.acks, "FEN-3: cancelled sent twice"
-            report = (m["playback_stream"], m["played"]) if "playback_stream" in m else None
-            latest = self.playback if role == "D" else None
-            assert report == latest, f"FEN-3: reported {report}, last playback {latest}"
+            report, latest = m.get("playback_stream"), self.playback if role == "D" else None
+            assert report == latest, f"FEN-3: reported stream {report}, latest {latest}"
         elif kind in OPENERS and turn != self.turn:
             assert turn == self.high + 1, "IDS-1: turn IDs are consecutive and never reused"
             assert not self.turn and not self.unacknowledged, "TRN-2: previous turn unsettled"

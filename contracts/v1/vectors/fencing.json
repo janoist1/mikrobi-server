@@ -387,6 +387,36 @@
    {"result": "queued"},
    {"result": "accept", "replies": []},
    {"result": "committed", "messages": [{"type": "cancelled", "turn": 1}]}
+  ]},
+  {"id": "playback-open-after-queued-drain", "topic": "cancelled-writer", "direction": "S->D",
+   "description": "The drain of the filler still waited when D cancelled, so S never saw it and cannot open the answer.",
+   "rules": ["FEN-1", "FEN-5"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"listen_open\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":1,\"origin\":\"button\",\"mode\":\"auto\",\"pre_samples\":0}"},
+   {"from": "D", "text": "{\"type\":\"listen_close\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":1,\"reason\":\"stop\",\"packets\":0,\"samples\":0}"},
+   {"from": "S", "text": "{\"type\":\"reply_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"kind\":\"answer\"}"},
+   {"from": "S", "text": "{\"type\":\"media_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"role\":\"filler\"}"},
+   {"from": "S", "hex": "01000000000000020000000000000000d8010203"},
+   {"from": "S", "text": "{\"type\":\"media_end\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"packets\":1,\"samples\":480}"},
+   {"event": "block"},
+   {"from": "D", "text": "{\"type\":\"playout\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"accepted\":1,\"played\":480,\"queued_ms\":0,\"underruns\":0,\"drained\":true}"},
+   {"from": "D", "text": "{\"type\":\"cancel\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"reason\":\"button\"}"},
+   {"event": "unblock"},
+   {"from": "S", "text": "{\"type\":\"media_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":4,\"role\":\"answer\"}"}
+  ],
+   "expected": [
+   {"result": "sent"},
+   {"result": "sent"},
+   {"result": "accept"},
+   {"result": "accept"},
+   {"result": "accept", "media": {"stream": 2, "seq": 0, "sample": 0, "final": false, "payload_bytes": 4, "duration_ms": 20, "samples": 480, "end": 480}},
+   {"result": "accept", "packets": 1, "valid_samples": 480, "trimmed_samples": 0},
+   {"result": "committed", "messages": []},
+   {"result": "queued"},
+   {"result": "queued"},
+   {"result": "committed", "messages": [{"type": "cancel", "turn": 1, "reason": "button"}]},
+   {"result": "close", "code": "invalid_control", "close": 1002}
   ]}
  ]
 }

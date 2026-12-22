@@ -469,6 +469,98 @@
    {"result": "sent"},
    {"result": "sent"},
    {"result": "close", "code": "invalid_control", "close": 1002}
+  ]},
+  {"id": "playout-of-queued-packet", "topic": "playback-report", "direction": "D->S",
+   "description": "The second packet still waits, so D cannot have accepted it.",
+   "rules": ["MED-9"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"wake_event\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"source\":\"button\",\"greeting\":true}"},
+   {"from": "S", "text": "{\"type\":\"reply_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"kind\":\"greeting\"}"},
+   {"from": "S", "text": "{\"type\":\"media_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"role\":\"greeting\"}"},
+   {"from": "S", "hex": "01000000000000020000000000000000d8010203"},
+   {"event": "block"},
+   {"from": "S", "hex": "010000000000000200000001000001e0d8010203"},
+   {"from": "D", "text": "{\"type\":\"playout\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"accepted\":2,\"played\":480,\"queued_ms\":0,\"underruns\":0,\"drained\":false}"}
+  ],
+   "expected": [
+   {"result": "accept"},
+   {"result": "sent"},
+   {"result": "sent"},
+   {"result": "sent"},
+   {"result": "committed", "messages": []},
+   {"result": "queued"},
+   {"result": "close", "code": "invalid_control", "close": 1002}
+  ]},
+  {"id": "playout-drained-before-queued-end", "topic": "playback-report", "direction": "D->S",
+   "description": "`media_end` still waits, so D cannot have drained the stream.",
+   "rules": ["MED-9"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"wake_event\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"source\":\"button\",\"greeting\":true}"},
+   {"from": "S", "text": "{\"type\":\"reply_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"kind\":\"greeting\"}"},
+   {"from": "S", "text": "{\"type\":\"media_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"role\":\"greeting\"}"},
+   {"from": "S", "hex": "01000000000000020000000000000000d8010203"},
+   {"event": "block"},
+   {"from": "S", "text": "{\"type\":\"media_end\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"packets\":1,\"samples\":480}"},
+   {"from": "D", "text": "{\"type\":\"playout\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"accepted\":1,\"played\":480,\"queued_ms\":0,\"underruns\":0,\"drained\":true}"}
+  ],
+   "expected": [
+   {"result": "accept"},
+   {"result": "sent"},
+   {"result": "sent"},
+   {"result": "sent"},
+   {"result": "committed", "messages": []},
+   {"result": "queued"},
+   {"result": "close", "code": "invalid_control", "close": 1002}
+  ]},
+  {"id": "playout-after-unblock", "topic": "playback-report", "direction": "D->S",
+   "description": "The same report is fine once the socket took both messages.",
+   "rules": ["MED-9"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"wake_event\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"source\":\"button\",\"greeting\":true}"},
+   {"from": "S", "text": "{\"type\":\"reply_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"kind\":\"greeting\"}"},
+   {"from": "S", "text": "{\"type\":\"media_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"role\":\"greeting\"}"},
+   {"from": "S", "hex": "01000000000000020000000000000000d8010203"},
+   {"event": "block"},
+   {"from": "S", "hex": "010000000000000200000001000001e0d8010203"},
+   {"from": "S", "text": "{\"type\":\"media_end\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"packets\":2,\"samples\":960}"},
+   {"event": "unblock"},
+   {"from": "D", "text": "{\"type\":\"playout\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"accepted\":2,\"played\":960,\"queued_ms\":0,\"underruns\":0,\"drained\":true}"}
+  ],
+   "expected": [
+   {"result": "accept"},
+   {"result": "sent"},
+   {"result": "sent"},
+   {"result": "sent"},
+   {"result": "committed", "messages": []},
+   {"result": "queued"},
+   {"result": "queued"},
+   {"result": "committed", "messages": [{"type": "media", "stream": 2, "seq": 1, "sample": 480, "final": false, "payload": "d8010203"}, {"type": "media_end", "turn": 1, "stream": 2, "packets": 2, "samples": 960}]},
+   {"result": "accept"}
+  ]},
+  {"id": "report-before-first-playout", "topic": "playback-report", "direction": "D->S",
+   "description": "D had played one frame but not reported it yet.",
+   "rules": ["FEN-3"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"wake_event\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"source\":\"button\",\"greeting\":true}"},
+   {"from": "S", "text": "{\"type\":\"reply_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"kind\":\"greeting\"}"},
+   {"from": "S", "text": "{\"type\":\"media_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"role\":\"greeting\"}"},
+   {"from": "S", "hex": "01000000000000020000000000000000d8010203"},
+   {"from": "S", "hex": "010000000000000200000001000001e0d8010203"},
+   {"from": "S", "text": "{\"type\":\"cancel\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"reason\":\"timeout\"}"},
+   {"from": "D", "text": "{\"type\":\"cancelled\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"playback_stream\":2,\"played\":480}"}
+  ],
+   "expected": [
+   {"result": "accept"},
+   {"result": "sent"},
+   {"result": "sent"},
+   {"result": "sent"},
+   {"result": "sent"},
+   {"result": "sent"},
+   {"result": "accept"}
   ]}
  ]
 }
