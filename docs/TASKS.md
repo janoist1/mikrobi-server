@@ -363,6 +363,8 @@ Port sentence splitting, pronunciation and robot timbre to Azure streaming SSML.
 
 **Own** `src/mikrobi/media/output/`
 
+**Status** Implemented in W1, see [evidence](evidence/SV-016.md).
+
 Frame at 24 kHz, enforce Opus cap and age, pace v1 startup and playback by the negotiated clock. Fence abandoned playback.
 
 - **Accept** 20/60 ms packets validate on independent decode. Queue ≤400 ms and ≤20 packets. Cancellation purges stale audio including partial final segments and interrupts a blocked output within the 100 ms local abort budget.

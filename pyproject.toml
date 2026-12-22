@@ -81,6 +81,7 @@ branch_modules = [
     "src/mikrobi/identity_migration/directory.py",
     "src/mikrobi/identity_migration/file.py",
     "src/mikrobi/identity_migration/storage.py",
+    "src/mikrobi/media/output/stream.py",
     "src/mikrobi/metrics/trace.py",
     "src/mikrobi/providers/gateway/client.py",
     "src/mikrobi/providers/gateway/resolver.py",
@@ -242,6 +243,16 @@ critical_patterns = [
     "mikrobi.__init__",
     "mikrobi.media.codec",
     "typing.Protocol",
+]
+"mikrobi.media.output" = [
+    "asyncio.Event",
+    "asyncio.sleep",
+    "collections.abc.AsyncIterator",
+    "collections.abc.Callable",
+    "dataclasses.dataclass",
+    "mikrobi.__init__",
+    "mikrobi.media.codec",
+    "mikrobi.sessions.core",
 ]
 "mikrobi.providers" = ["asyncio.CancelledError", "asyncio.timeout", "typing.Protocol"]
 "mikrobi.providers.gateway" = [
