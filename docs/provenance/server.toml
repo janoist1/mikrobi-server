@@ -888,7 +888,7 @@ notice_duty = "Confirm account terms and applicable conditions for catalog and a
 disposition = "hold"
 consumers = ["SV-037", "SV-059"]
 evidence = [
-    "/Users/i/Dev/ai-robot/docs/BAG_CLOUD_PLAN.md:12-39",
+    "ai-robot/docs/BAG_CLOUD_PLAN.md:12-39",
     "docs/TASKS.md:885-897",
 ]
 verified = false
@@ -908,7 +908,7 @@ notice_duty = "Confirm input rights and output delivery, reuse, redistribution a
 disposition = "hold"
 consumers = ["SV-038", "SV-059"]
 evidence = [
-    "/Users/i/Dev/ai-robot/docs/BAG_CLOUD_PLAN.md:38-39",
+    "ai-robot/docs/BAG_CLOUD_PLAN.md:38-39",
     "docs/TASKS.md:899-911",
 ]
 verified = false
