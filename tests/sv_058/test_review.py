@@ -23,13 +23,16 @@ async def test_timeout_denominator() -> None:
         ("cancelled", 1, 1, 3001),
         ("timed-out", 50001, 50001, 50001),
         ("disconnected", 1, 1, 1),
-        ("backpressured", 25001, 25001, 25001),
+        ("backpressured", 0, 0, 0),
     ],
 )
 async def test_abort_times(scenario: str, received: int, fenced: int, stopped: int) -> None:
     run = Run(scenario, seed=1)
     await exchange(run)
     marks = run.trace.server
+    if scenario == "backpressured":
+        assert 0 < run.trace.blocked_us <= 250_000
+        received = fenced = stopped = marks["server_first_opus"] + run.trace.blocked_us
     assert marks["server_abort_received"] == received
     assert marks["server_abort_turn_fenced"] == fenced
     assert marks["server_abort_output_dropped"] == fenced
@@ -43,7 +46,7 @@ async def test_abort_times(scenario: str, received: int, fenced: int, stopped: i
         )
         assert marks["server_asr_cancel_completed"] == stopped
     if scenario != "disconnected":
-        when = 26001 if scenario == "backpressured" else received
+        when = received
         assert run.trace.ack_at == when
         for key in ("received", "turn_fenced", "output_dropped", "local_work_stopped"):
             assert run.trace.device[f"device_abort_{key}"] == when
@@ -89,3 +92,54 @@ async def test_nested_asr_still_finishes() -> None:
     run.asr = Nested(run.clock, 3000)
     await exchange(run)
     assert run.trace.outcome == "ok" and run.trace.server["server_asr_final"] == 3001
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("missing", ["_ready", "_callback"])
+async def test_unsupported_loop(monkeypatch: pytest.MonkeyPatch, missing: str) -> None:
+    from unittest.mock import Mock
+
+    from tests.harness.clock import settle
+
+    loop = asyncio.get_running_loop()
+    fake = Mock(spec=["create_future", "call_soon"])
+    fake.create_future = loop.create_future
+    if missing == "_callback":
+        fake._ready = []
+
+    def schedule(callback: object, target: object, idle: asyncio.Future[None]) -> object:
+        idle.set_result(None)
+        return Mock(spec=["cancel"])
+
+    fake.call_soon.side_effect = schedule
+    monkeypatch.setattr(asyncio, "get_running_loop", lambda: fake)
+    with pytest.raises(RuntimeError, match=missing):
+        await settle()
+
+
+@pytest.mark.asyncio
+async def test_executor_denied_and_restored(monkeypatch: pytest.MonkeyPatch) -> None:
+    from unittest.mock import Mock
+
+    from tests.harness.contracts import Port, Scheduler, Services
+    from tests.sv_058.other import Other
+
+    class Offload(Other):
+        async def serve(self, port: Port, services: Services, clock: Scheduler) -> None:
+            await asyncio.to_thread(int)
+            await super().serve(port, services, clock)
+
+    loop = asyncio.get_running_loop()
+    result = loop.create_future()
+    result.set_result(0)
+    submit = Mock(return_value=result)
+    monkeypatch.setattr(loop, "run_in_executor", submit)
+    results = await asyncio.gather(
+        exchange(Run("normal", seed=1)),
+        exchange(Run("normal", seed=2), Offload()),
+        return_exceptions=True,
+    )
+    assert results[0] is None
+    assert isinstance(results[1], AssertionError) and "executor" in str(results[1])
+    submit.assert_not_called()
+    assert loop.run_in_executor is submit

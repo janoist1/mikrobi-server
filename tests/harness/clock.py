@@ -1,7 +1,9 @@
 """One virtual-time pump per exchange, using CPython 3.12's ready queue."""
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from heapq import heappop, heappush
 from typing import Any
 
@@ -10,7 +12,9 @@ def _poll(loop: Any, idle: asyncio.Future[None]) -> None:
     """A poll from another independent run must not keep this run awake."""
     if idle.done():
         return
-    if any(h._callback is not _poll and not h.cancelled() for h in loop._ready):
+    if any(not hasattr(h, "_callback") for h in loop._ready):
+        idle.set_exception(RuntimeError("virtual clock needs asyncio Handle._callback"))
+    elif any(h._callback is not _poll and not h.cancelled() for h in loop._ready):
         loop.call_soon(_poll, loop, idle)
     else:
         idle.set_result(None)
@@ -18,9 +22,50 @@ def _poll(loop: Any, idle: asyncio.Future[None]) -> None:
 
 async def settle() -> None:
     loop = asyncio.get_running_loop()
+    if not hasattr(loop, "_ready"):
+        raise RuntimeError("virtual clock needs asyncio loop._ready")
     idle: asyncio.Future[None] = loop.create_future()
-    loop.call_soon(_poll, loop, idle)
+    handle = loop.call_soon(_poll, loop, idle)
+    if not hasattr(handle, "_callback"):
+        handle.cancel()
+        raise RuntimeError("virtual clock needs asyncio Handle._callback")
     await idle
+
+
+class _ExecutorGuard:
+    """One loop hook shared only while exchanges overlap. Other contexts pass through."""
+
+    def __init__(self, loop: Any):
+        self.original = loop.run_in_executor
+        self.shadowed = "run_in_executor" in vars(loop)
+        self.active = ContextVar("virtual exchange", default=False)
+        self.users = 0
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        if self.active.get():
+            raise AssertionError("executor work is outside virtual time")
+        return self.original(*args, **kwargs)
+
+
+@contextmanager
+def virtual_only() -> Iterator[None]:
+    loop: Any = asyncio.get_running_loop()
+    guard = loop.run_in_executor
+    if not isinstance(guard, _ExecutorGuard):
+        guard = _ExecutorGuard(loop)
+        loop.run_in_executor = guard
+    guard.users += 1
+    token = guard.active.set(True)
+    try:
+        yield
+    finally:
+        guard.active.reset(token)
+        guard.users -= 1
+        if not guard.users:
+            if guard.shadowed:
+                loop.run_in_executor = guard.original
+            else:
+                del loop.run_in_executor
 
 
 class Clock:

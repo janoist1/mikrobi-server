@@ -21,7 +21,12 @@ PROBE = "D.listen_open D.media D.listen_close " + ANSWER + " D.goodbye"
 CASES = {
     "normal": (ANSWER + " D.goodbye", 5, 11, "ok"),
     "timed-out": ("S.cancel D.cancelled " + PROBE, 7, 10, "expired"),
-    "backpressured": ("S.cancel D.cancelled " + PROBE, 7, 13, "busy"),
+    "backpressured": (
+        "S.transcript S.reply_begin S.media_begin S.cancel D.cancelled " + PROBE,
+        7,
+        13,
+        "busy",
+    ),
     "cancelled": ("D.cancel S.cancelled " + PROBE, 7, 10, "cancelled"),
     "ambiguous-ha": (ANSWER + " D.goodbye", 5, 11, "failed"),
     "disconnected": ("", 3, 10, "failed"),
@@ -47,7 +52,7 @@ async def test_exact_turn(scenario: str) -> None:
     assert run.ha.attempts == run.storage.attempts == expected
     assert run.ha.committed == run.storage.committed == expected
     assert run.trace.played == (480 if delivered else 0)
-    assert run.trace.shown == (2 if delivered else 0)
+    assert run.trace.shown == (2 if delivered or scenario == "backpressured" else 0)
 
 
 @pytest.mark.asyncio

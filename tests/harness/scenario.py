@@ -1,8 +1,9 @@
 """One device script, independent of the transport and the server under test."""
 
 import asyncio
-from contextvars import ContextVar
+from dataclasses import replace
 
+from tests.harness.clock import settle, virtual_only
 from tests.harness.contracts import Port, ServerSide
 from tests.harness.fixtures import Run
 from tests.harness.observe import Observation, ObservedPort
@@ -70,6 +71,19 @@ async def followup(peer: Peer, run: Run, watch: Observation) -> None:
     assert run.followup.outcome == "ok", "TRN-2: follow-up failed"
 
 
+async def stall(run: Run, watch: Observation) -> None:
+    """Hold media until a cancel attempt, with a fallback beyond the 250 ms limit."""
+    deadline = asyncio.create_task(run.clock.delay(300_000))
+    released = asyncio.create_task(watch.down.ready.wait())
+    try:
+        await asyncio.wait((deadline, released), return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        watch.down.ready.set()
+        deadline.cancel()
+        released.cancel()
+        await asyncio.gather(deadline, released, return_exceptions=True)
+
+
 async def drive(port: Port, run: Run, watch: Observation) -> None:
     """Pre: upgraded sim socket. Post: observe peer EOF, including after goodbye."""
     device = Device((20,), (20,))
@@ -90,8 +104,7 @@ async def drive(port: Port, run: Run, watch: Observation) -> None:
         await peer.act("cancel", reason="button")
         assert peer.view.unacknowledged == {"D"}, "FEN-2: cancel was dropped"
     if run.scenario == "backpressured":
-        await run.clock.delay(26_000)
-        watch.down.ready.set()
+        await stall(run, watch)
     await playback(peer, run)
     assert not device.active and not device.awaiting and not peer.view.unacknowledged
     if run.trace.ack_at:
@@ -116,7 +129,7 @@ def check(run: Run, watch: Observation) -> None:
         assert trace.loss and "server_abort_local_work_stopped" in trace.server, "loss unobserved"
         trace.outcome = "failed"
     if run.scenario == "backpressured":
-        assert trace.queued == 1 and trace.blocked_us == 10_000, "writer bound"
+        assert trace.queued == 1 and 0 < trace.blocked_us <= 250_000, "writer bound"
     assert 0 < trace.high_water <= 8
     for (number, stage), value in run.reports.items():
         observed = {1: run.trace, 2: run.followup}.get(number)
@@ -135,6 +148,63 @@ def check(run: Run, watch: Observation) -> None:
         assert run.followup.outcome == "ok"
 
 
+async def reap(watch: Observation) -> None:
+    """Cancel descendants and drive late providers for at most 100 ms of virtual time."""
+    owned = watch.tasks()
+    if not owned:
+        return
+    for task in owned:
+        task.cancel()
+    clock = watch.run.clock
+    # Bound zero-delay rescheduling too.
+    steps = 0
+
+    def finished() -> bool:
+        nonlocal steps
+        steps += 1
+        return not watch.tasks() or steps > 1000
+
+    await clock.pump(finished, target=clock.now + 100_000)
+    if pending := watch.tasks():
+        for task in pending:
+            task.cancel()
+        await settle()
+        raise AssertionError("teardown exceeded virtual budget")
+    await asyncio.gather(*owned, return_exceptions=True)
+    raise AssertionError("leaked task")
+
+
+async def supervise(
+    watch: Observation, serving: asyncio.Task[None], driving: asyncio.Task[None]
+) -> None:
+    def done() -> bool:
+        # A driver EOF can precede the server's diagnostic, especially on WSS.
+        return serving.done() and (
+            driving.done() or serving.cancelled() or serving.exception() is not None
+        )
+
+    tasks = (serving, driving)
+    try:
+        await watch.run.clock.pump(done, io=watch.io)
+        errors = [t.exception() for t in tasks if t.done() and not t.cancelled()]
+        for error in errors:
+            if isinstance(error, AssertionError):
+                raise error
+        for error in errors:
+            if error is not None:
+                raise error
+        if any(t.cancelled() for t in tasks):
+            raise EOFError
+    except BaseException as error:
+        try:
+            await reap(watch)
+        except AssertionError as cleanup:
+            error.add_note(str(cleanup))
+        raise
+    else:
+        await reap(watch)
+
+
 async def session(run: Run, device: Port, server: Port, subject: ServerSide) -> None:
     """The harness owns the pump and both endpoint lifetimes, including descendants."""
     watch = Observation(run)
@@ -142,40 +212,24 @@ async def session(run: Run, device: Port, server: Port, subject: ServerSide) -> 
     host = ObservedPort(server, watch, "S")
 
     async def device_side() -> None:
+        watch.owner.set("D")
         try:
             await drive(client, run, watch)
         finally:
             await client.close()
 
-    owner: ContextVar[bool] = ContextVar("harness owner")
-    token = owner.set(True)
-    try:
-        serving = asyncio.create_task(subject.serve(host, run.services(), run.clock))
+    async def server_side() -> None:
+        watch.owner.set("S")
+        services = replace(run.services(), report=watch.report)
+        await subject.serve(host, services, run.clock)
+
+    with virtual_only():
+        serving = asyncio.create_task(server_side())
         driving = asyncio.create_task(device_side())
-    finally:
-        owner.reset(token)
-    tasks = (serving, driving)
-
-    def done() -> bool:
-        # A driver EOF can precede the server's diagnostic, especially on WSS.
-        return serving.done() and (
-            driving.done() or serving.cancelled() or serving.exception() is not None
-        )
-
-    try:
-        await run.clock.pump(done, io=watch.io)
-        for task in tasks:
-            if task.done() and not task.cancelled() and (error := task.exception()):
-                raise error
-        if serving.cancelled() or driving.cancelled():
-            raise EOFError
-    finally:
-        owned = [t for t in asyncio.all_tasks() if t.get_context().get(owner)]
-        for t in owned:
-            t.cancel()
-        await asyncio.gather(*tasks, *owned, return_exceptions=True)
-        await asyncio.gather(client.close(), host.close())
-    assert not owned, "leaked task"
+        try:
+            await supervise(watch, serving, driving)
+        finally:
+            await asyncio.gather(client.close(), host.close())
     check(run, watch)
 
 

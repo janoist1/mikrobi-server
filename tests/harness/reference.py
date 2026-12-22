@@ -59,14 +59,16 @@ class Reference:
                 await peer.expect("media")
                 close = await peer.expect("listen_close")
                 turn = Turn((server.sid, close["turn"]))
-                await self.respond(peer, turn, services, clock, close["samples"])
+                aborted = await self.respond(peer, turn, services, clock, close["samples"])
+                if aborted:
+                    services.report(close["turn"], "server_abort_local_work_stopped", clock.now + 1)
                 assert turn.stage == "retired" and not server.awaiting and not server.queue
         finally:
             await port.close()
 
     async def respond(
         self, peer: Peer, turn: Turn, services: Services, clock: Scheduler, samples: int
-    ) -> None:
+    ) -> bool:
         work = asyncio.create_task(generate(turn, services, samples))
         incoming = asyncio.create_task(peer.read())
         timeout = asyncio.create_task(clock.delay(50_000))
@@ -81,14 +83,14 @@ class Reference:
                     assert message["type"] == "cancel"
                 except EOFError:
                     await peer.act("disconnect")
-                return
+                return True
             if work not in completed:
                 turn.fence()
                 work.cancel()
                 await peer.act("cancel", reason="timeout")
                 answer = await incoming
                 assert answer["type"] == "cancelled"
-                return
+                return True
             await cancel_task(timeout)
             try:
                 packet = work.result()
@@ -97,9 +99,9 @@ class Reference:
                 await peer.act(
                     "complete", sid=turn.ticket[0], turn=turn.ticket[1], outcome="failed"
                 )
-                return
+                return False
             assert packet is not None
-            await self.deliver(peer, turn, services, clock, packet, incoming)
+            return await self.deliver(peer, turn, services, clock, packet, incoming)
         finally:
             turn.fence()
             await cancel_task(work)
@@ -114,7 +116,7 @@ class Reference:
         clock: Scheduler,
         packet: bytes,
         incoming: asyncio.Task[dict[str, object]],
-    ) -> None:
+    ) -> bool:
         writer = asyncio.create_task(send_answer(peer, turn, packet))
         timeout = asyncio.create_task(clock.delay(10_000))
         try:
@@ -125,7 +127,7 @@ class Reference:
                 await peer.act("cancel", reason="backpressure")
                 ack = await incoming
                 assert ack["type"] == "cancelled"
-                return
+                return True
             writer.result()
         finally:
             await cancel_task(writer)
@@ -141,3 +143,4 @@ class Reference:
             outcome = "failed"
         turn.fence()
         await peer.act("complete", sid=sid, turn=number, outcome=outcome)
+        return False

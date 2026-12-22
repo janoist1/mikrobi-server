@@ -50,7 +50,14 @@ class Other:
                 assert close["type"] == "listen_close" and close["samples"] == 320
                 if self.fault == "ignore loss":
                     return
-                if not await self.answer():
+                self.aborted = False
+                keep = await self.answer()
+                if self.aborted and self.fault not in ("missing stop", "live stop"):
+                    stamp = self.clock.now + 1
+                    if self.fault == "backdated stop":
+                        stamp -= 2000
+                    services.report(self.turn, "server_abort_local_work_stopped", stamp)
+                if not keep:
                     return
         finally:
             await port.close()
@@ -69,10 +76,14 @@ class Other:
 
     async def speech(self) -> bytes:
         s = self.services
-        heard = await s.asr.recognize(320)
+        nested = self.fault in ("slow cleanup", "live stop", "backdated stop")
+        if nested:
+            heard = await asyncio.create_task(s.asr.recognize(320))
+        else:
+            heard = await s.asr.recognize(320)
         task = asyncio.current_task()
         if task and task.cancelling():
-            if self.fault == "slow cleanup":
+            if nested:
                 await self.clock.delay(2000)
             raise asyncio.CancelledError
         offset = self.clock.now + 1 + int(self.fault == "wrong stage")
@@ -84,7 +95,8 @@ class Other:
         await self.send("reply_begin", turn=self.turn, kind="answer")
         await self.send("media_begin", turn=self.turn, stream=self.stream, role="answer")
         count = 12 if self.outbox is not None else 2
-        for seq in range(count):
+        for index in range(count):
+            seq = 0 if self.fault == "duplicate" else index
             await self.emit(struct.pack(">BBHIII", 1, 0, 0, self.stream, seq, 480 * seq) + packet)
         await self.send(
             "media_end", turn=self.turn, stream=self.stream, packets=count, samples=480 * count
@@ -94,9 +106,14 @@ class Other:
         work = asyncio.create_task(self.speech())
         reader = asyncio.create_task(self.read())
         timeout = asyncio.create_task(self.clock.delay(50_000))
+        if self.fault == "cancel failure":
+            assert (await reader)["type"] == "cancel"
+            timeout.cancel()
+            raise AssertionError("server failed with ASR pending")
         try:
             await asyncio.wait([work, reader, timeout], return_when=asyncio.FIRST_COMPLETED)
             if reader.done():
+                self.aborted = True
                 try:
                     cancel = reader.result()
                 except EOFError:
@@ -105,6 +122,13 @@ class Other:
                 if self.fault == "slow cleanup":
                     await self.clock.delay(100)
                 await self.send("cancelled", turn=self.turn)
+                if self.fault == "live stop":
+                    work.cancel()
+                    timeout.cancel()
+                    await self.clock.delay(3500)
+                    self.services.report(
+                        self.turn, "server_abort_local_work_stopped", self.clock.now + 1
+                    )
                 if self.fault == "no fence":
                     await work
                 if self.fault == "late text":
@@ -112,6 +136,7 @@ class Other:
                 if self.fault == "late media":
                     await self.emit(b"stale")
             elif timeout.done():
+                self.aborted = True
                 work.cancel()
                 await self.send("cancel", turn=self.turn, reason="timeout")
                 assert (await reader)["type"] == "cancelled"
@@ -138,17 +163,21 @@ class Other:
             await self.send("turn_end", turn=self.turn, outcome=self.dispatch(), next="idle")
             return
         writer = asyncio.create_task(self.write(packet))
-        timeout = asyncio.create_task(self.clock.delay(10_000))
+        bound = 251_000 if self.fault == "late abort" else 250_000
+        timeout = asyncio.create_task(self.clock.delay(bound))
         try:
             if self.fault == "concurrent writes":
                 await self.clock.delay(1)
                 await self.write(packet)
             await asyncio.wait([writer, timeout], return_when=asyncio.FIRST_COMPLETED)
             if timeout.done():
+                self.aborted = True
                 writer.cancel()
                 await asyncio.gather(writer, return_exceptions=True)
                 await self.send("cancel", turn=self.turn, reason="backpressure")
-                assert (await reader)["type"] == "cancelled"
+                ack = await reader
+                assert ack["type"] == "cancelled" and ack["played"] == 0
+                self.stream += 2
                 return
             writer.result()
         finally:

@@ -41,11 +41,18 @@ def check_other(run: Run) -> None:
         }[run.scenario]
     )
     if run.scenario == "backpressured":
-        assert run.trace.queued == 1 and run.trace.blocked_us == 10000
+        assert run.trace.queued == 1 and 0 < run.trace.blocked_us <= 250_000
+        assert run.trace.ack_at == run.trace.server["server_abort_received"]
     assert run.trace.high_water <= 8
 
 
 FAULTS = [
+    ("backpressured", "late abort", "writer bound"),
+    ("cancelled", "cancel failure", "server failed with ASR pending"),
+    ("cancelled", "live stop", "turn task still alive"),
+    ("cancelled", "backdated stop", "stop stamp"),
+    ("cancelled", "missing stop", "missing stop"),
+    ("normal", "duplicate", "MED-5"),
     ("cancelled", "no fence", "FEN-6"),
     ("cancelled", "late text", "FEN-1"),
     ("cancelled", "late media", "FEN-1"),
@@ -71,7 +78,9 @@ async def test_reject_fault(scenario: str, fault: str, reason: str) -> None:
     before = asyncio.all_tasks()
     with pytest.raises(AssertionError, match=reason):
         await exchange(run, Other(fault))
-    assert asyncio.all_tasks() == before and not run.active
+    assert asyncio.all_tasks() == before and not run.active and not run.clock.pending
+    if fault == "cancel failure":
+        assert run.trace.late == 1
 
 
 type TLS = tuple[ssl.SSLContext, ssl.SSLContext]
@@ -122,6 +131,7 @@ async def test_verified_wss(loopback_tls: TLS, scenario: str, second: bool) -> N
     [
         *(row for row in FAULTS if row[0] in ("cancelled", "backpressured", "disconnected")),
         ("normal", "server failure", "server rejected"),
+        ("normal", "duplicate", "MED-5"),
     ],
 )
 async def test_wss_fault(loopback_tls: TLS, scenario: str, fault: str, reason: str) -> None:
@@ -138,3 +148,15 @@ async def test_abort_boundaries_are_independent() -> None:
     assert marks["server_abort_turn_fenced"] == run.trace.ack_at == 101
     assert marks["server_asr_cancel_completed"] == 3001
     assert marks["server_abort_local_work_stopped"] == 5001
+
+
+@pytest.mark.asyncio
+async def test_teardown_budget_preserves_failure() -> None:
+    run = Run("cancelled", seed=3)
+    run.asr.latency = 100_001
+    before = asyncio.all_tasks()
+    with pytest.raises(AssertionError, match="server failed with ASR pending") as error:
+        await exchange(run, Other("cancel failure"))
+    assert "teardown exceeded virtual budget" in error.value.__notes__
+    assert run.clock.now == 100_000
+    assert asyncio.all_tasks() == before and not run.active and not run.clock.pending

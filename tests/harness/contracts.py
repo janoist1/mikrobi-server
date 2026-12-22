@@ -73,6 +73,10 @@ class ServerSide(Protocol):
 
     Inv: one writer, no concurrent sends or receives. On cancellation fence
     before ack, never publish late results. Serve until loss or goodbye.
+    Use the injected clock and ports only. No executors, real timers or
+    server-owned sockets. Join all turn tasks, including nested work, before
+    reporting server_abort_local_work_stopped at clock.now + 1 on each abort.
+    The session owner outlives the turn. No turn work survives this report.
     """
 
     async def serve(self, port: Port, services: Services, clock: Scheduler) -> None: ...

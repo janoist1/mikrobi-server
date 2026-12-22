@@ -69,9 +69,6 @@ class Provider:
                 if trace.loss:
                     trace.first("server_abort_turn_fenced")
                 trace.mark(f"server_{stage}_cancel_dispatched", "server_cancel_dispatch_complete")
-                worker = asyncio.current_task()
-                assert worker
-                worker.add_done_callback(lambda _: trace.mark("server_abort_local_work_stopped"))
             try:
                 if self.fault != Fault.LATE:
                     raise

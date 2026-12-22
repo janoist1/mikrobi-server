@@ -3,6 +3,7 @@
 import asyncio
 import json
 from collections.abc import Awaitable
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 
 from tests.harness.contracts import Frame, Port
@@ -44,6 +45,27 @@ class Observation:
         self.fenced = False
         self.goodbye = False
         self.violation = ""
+        self.owner: ContextVar[str] = ContextVar("harness endpoint")
+        self.session_tasks: set[asyncio.Task[object]] = set()
+
+    def tasks(self, role: str | None = None) -> set[asyncio.Task[object]]:
+        return {
+            task
+            for task in asyncio.all_tasks()
+            if (owner := task.get_context().get(self.owner)) and (role is None or role == owner)
+        }
+
+    def report(self, turn: int, stage: str, value: int) -> None:
+        """A stop report is synchronous. Only pre-turn session tasks may remain."""
+        if stage == "server_abort_local_work_stopped":
+            assert not self.tasks("S") - self.session_tasks, "turn task still alive"
+            marks = self.trace.server
+            assert "server_abort_received" in marks and not self.run.active
+            assert marks["server_workers_reclaimed"] <= value == self.run.clock.now + 1, (
+                "invalid stop stamp"
+            )
+            self.trace.mark(stage)
+        self.run.report(turn, stage, value)
 
     def io(self) -> Awaitable[object] | None:
         """A socket delivery already in progress precedes the next virtual timer."""
@@ -74,7 +96,9 @@ class Observation:
                 self.trace.first("server_workers_reclaimed")
 
     def received(self, name: str) -> None:
-        if name == "media":
+        if name == "listen_open":
+            self.session_tasks = self.tasks("S")
+        elif name == "media":
             self.trace.first("server_packet_received")
         elif name == "listen_close":
             self.trace.mark("server_endpoint_decided")
@@ -104,7 +128,9 @@ class ObservedPort:
             trace = self.watch.trace
             if self.role == "S" and name in ("cancel", "cancelled"):
                 trace.first("server_abort_turn_fenced")
-            if not lane.ready.is_set():
+            if self.role == "S" and name == "cancel":
+                lane.ready.set()
+            if name == "media" and not lane.ready.is_set():
                 await self._blocked(trace)
             await lane.credit.acquire()
             lane.pending += 1
@@ -131,9 +157,7 @@ class ObservedPort:
             trace.mark("server_abort_received", "server_abort_output_dropped")
             writer = asyncio.current_task()
             assert writer
-            writer.add_done_callback(
-                lambda _: trace.mark("server_abort_local_work_stopped", "server_workers_reclaimed")
-            )
+            writer.add_done_callback(lambda _: trace.mark("server_workers_reclaimed"))
             raise
 
     async def receive(self) -> Frame:
