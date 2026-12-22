@@ -9,7 +9,7 @@ from collections import Counter
 from collections.abc import Iterable, Mapping
 from concurrent.futures.thread import _worker
 from types import FrameType
-from typing import Any, Protocol, cast
+from typing import Any, Protocol
 
 import pytest
 
@@ -98,8 +98,9 @@ class Counting:
         """The one job of a shared resolver, for the endpoint that it is configured for."""
         if job.host is None or self._resolvers.get(job.asker) != job.host:
             return False
-        lookup = cast(Any, job.asker)._lookup
-        return getattr(job.owner and job.owner.get_coro(), "cr_code", None) is lookup.__code__
+        # The slot of the gateway's resolver is `_task`, that of the speech one `_job`.
+        slots = [getattr(job.asker, name, None) for name in ("_task", "_job")]
+        return job.owner is not None and job.owner in slots
 
     def _busy_threads(self, resolving: set[int | None]) -> int:
         """A thread is idle if it waits for the next job, or exactly where it did before."""

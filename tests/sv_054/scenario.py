@@ -23,7 +23,7 @@ from mikrobi.providers.asr.worker import AzureConfig, WorkerRecognizer
 from mikrobi.providers.cancel.qualify import Census, Qualification, Traffic, Witness
 from mikrobi.providers.cancel.report import Report
 from mikrobi.providers.gateway.client import Config, Gateway, open_gateway
-from mikrobi.providers.gateway.resolver import Resolver
+from mikrobi.providers.gateway.resolver import Resolver, _Lookup
 from mikrobi.providers.tts.azure import AzureSynthesizer, open_azure
 from mikrobi.runtime_workers import pool
 from mikrobi.runtime_workers.process import Child, prewarm
@@ -58,6 +58,7 @@ class Fault(Enum):
     CHILD = "the hook leaves a child process behind"
     LOOKUP = "the hook looks up an endpoint of the service past its resolver"
     BYPASS = "the hook runs a lookup on the shared resolver past its one job"
+    UNOWNED = "the hook starts the lookup of the shared resolver outside its slot"
     RESOLVER = "the hook looks up an endpoint with a resolver of its own"
     ASTRAY = "the hook has the shared resolver look up a host that is no endpoint"
     CLEANUP = "the work needs three nested cleanup awaits"
@@ -230,12 +231,15 @@ class World:
             self.hang_lookups()
             host = next(iter(self.resolvers.values()))
             loop.run_in_executor(None, socket.getaddrinfo, host, 443)
-        elif fault in (Fault.BYPASS, Fault.RESOLVER, Fault.ASTRAY):
+        elif fault in (Fault.BYPASS, Fault.UNOWNED, Fault.RESOLVER, Fault.ASTRAY):
             self.hang_lookups()
             resolver, host = next(iter(self.resolvers.items()))
             look_up = resolver.resolve
             if fault is Fault.BYPASS:
                 look_up = partial(ThreadedResolver.resolve, resolver)
+            elif fault is Fault.UNOWNED:
+                own = {"job": _Lookup()} if isinstance(resolver, Resolver) else {}
+                look_up = partial(cast(Any, resolver)._lookup, family=0, **own)
             elif fault is Fault.RESOLVER:
                 look_up = Resolver(cast(asyncio.TaskGroup, loop)).resolve
             else:

@@ -5,6 +5,10 @@ from asyncio import CancelledError, get_running_loop
 from mikrobi.sessions.core.ports import Effect, Fence, WorkerAdmission, WorkerLease
 from mikrobi.sessions.core.session import CancelHook, Session, WorkerError
 
+# The pool kills a cancelled child this long after its first signal. A test holds the
+# value equal to the one of the pool, which this package may not import.
+KILL_GRACE_US = 5_000
+
 
 class ContainmentError(Exception):
     """No child was started for this call. The turn stays usable if it was live."""
@@ -30,6 +34,8 @@ async def contained(
     the pool has not seen. If there is nothing to cancel, the marker is null, and an
     abort before the provider class was taken leaves none. An exit that the pool has
     still to observe counts as running, because the pool sends its kill then too.
+    A cancelled caller has its child killed after the grace of the pool. An abort from
+    then on sends no cancel of its own, so its marker is null as well.
     """
     loop = get_running_loop()
     call = _Call(session, fence, provider, deadline_us)
@@ -61,6 +67,7 @@ class _Call:
         self._session, self._fence, self._provider = session, fence, provider
         self._deadline_us = deadline_us
         self._started = self._fenced = False
+        self._kill_due_us: int | None = None
         self.lease: WorkerLease | None = None
         self.hook: CancelHook | None = None
 
@@ -80,11 +87,14 @@ class _Call:
         # The fence cancels the workers of the turn before it runs any hook, so nothing is
         # left to do. The session drops a worker in the step that sees its exit.
         self._fenced = True
-        if not self._started or self.lease not in self._session._workers:
+        now, due = self._session._clock.now, self._kill_due_us
+        killed = due is not None and now >= due
+        if killed or not self._started or self.lease not in self._session._workers:
             raise RuntimeError("nothing to cancel")
 
     async def stop(self, lease: WorkerLease) -> None:
         """Hold on to the child until it has exited or the turn has taken it over."""
+        self._kill_due_us = self._session._clock.now + KILL_GRACE_US
         lease.cancel(self._deadline_us)
         while not self._fenced:
             try:

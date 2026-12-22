@@ -40,6 +40,7 @@ EXPECTED = {
     Fault.WOKEN: FOREVER,
     Fault.LOOKUP: FOREVER,
     Fault.BYPASS: FOREVER,
+    Fault.UNOWNED: FOREVER,
     Fault.RESOLVER: FOREVER,
     Fault.ASTRAY: FOREVER,
     Fault.CLEANUP: ["turn join after 1[12]0000 us"],

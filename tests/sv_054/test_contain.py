@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from mikrobi.providers.cancel.contain import ContainmentError, contained
+from mikrobi.providers.cancel.contain import KILL_GRACE_US, ContainmentError, contained
 from mikrobi.runtime_workers import pool
 from mikrobi.sessions.core.ports import Effect, Fence
 from mikrobi.sessions.core.session import JOIN_MARGIN_US, WorkerFailed, WorkerTimeout
@@ -263,7 +263,8 @@ def test_cancelled_caller_under_full_load_ends_the_turn() -> None:
             await call(world, workers, fence)
 
     world, _, live = in_turn(limited)
-    assert not live and world.session.trace.markers["server_asr_cancel_dispatched"] is not None
+    # The pool killed for the caller. The later abort sent no cancel of its own.
+    assert not live and world.session.trace.markers["server_asr_cancel_dispatched"] is None
 
 
 def test_repeated_cancellation_does_not_leave_the_child() -> None:
@@ -305,7 +306,25 @@ def test_caller_leaves_a_child_that_stays_to_the_turn() -> None:
             await call(world, workers, fence)
 
     world, _, live = in_turn(limited, Kept)
-    assert not live and world.session.trace.markers["server_asr_cancel_dispatched"] is not None
+    # The kill was sent for the caller, before the turn ended. The abort sent none.
+    assert not live and world.session.trace.markers["server_asr_cancel_dispatched"] is None
+
+
+@pytest.mark.parametrize(("after_us", "marked"), [(4_000, True), (8_000, False)])
+def test_abort_marks_only_the_kill_that_it_sends(after_us: int, marked: bool) -> None:
+    """The caller gives up at 92 ms, and the pool kills its child 5 ms later."""
+    assert KILL_GRACE_US == pool.TERM_GRACE_US
+
+    async def limited(world: World, workers: pool.Workers, fence: Fence) -> None:
+        at = 0.092 + after_us / 1e6
+        world.loop.call_later(at, world.session.peer_cancel, fence, "ack")
+        async with asyncio.timeout(0.092):
+            await call(world, workers, fence)
+
+    world, _, live = in_turn(limited, Kept, loaded=False)
+    markers = world.session.trace.markers
+    assert not live and "server_asr_cancel_dispatched" in markers
+    assert (markers["server_asr_cancel_dispatched"] is not None) is marked
 
 
 def test_provider_class_taken_during_the_start_is_refused() -> None:
