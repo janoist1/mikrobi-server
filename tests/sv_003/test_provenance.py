@@ -21,7 +21,7 @@ REQUIRED_CANDIDATES = set(
     speaker-embedding-weights speaker-training-provenance azure-asr-service-terms
     gateway-llm-service-terms azure-tts-service-terms robot-prompt demo-prompt audio-media fonts
     admin-ui-assets transit-service-terms vision-service-terms bag-cloud-service-terms
-    paid-generation-service-terms
+    paid-generation-service-terms onnxruntime-eigen numpy-libgfortran
     """.split()
 )
 # A held wheel must stay visible to the runtime gate under its distribution name.
@@ -85,7 +85,7 @@ def validate_inventory(candidates: list[dict[str, Any]], seen: set[str]) -> None
     wheels = {
         entry["id"]: entry.get("distribution")
         for entry in candidates
-        if "distribution" in entry or entry["id"] in WHEEL_CANDIDATES
+        if entry.get("distribution") != "" or entry["id"] in WHEEL_CANDIDATES
     }
     assert wheels == WHEEL_CANDIDATES, "wheel candidates and distribution names differ"
     task_cards = (dependencies.ROOT / "docs/TASKS.md").read_text(encoding="utf-8")
@@ -297,6 +297,19 @@ def test_package_gate_checks_locked_transitives(
             dependencies.main()
     else:
         dependencies.main()
+
+
+@pytest.mark.parametrize("field", [{}, {"distributon": "attrs"}, {"distribution": ""}])
+def test_hold_without_its_distribution_is_rejected(field: dict[str, str]) -> None:
+    # attrs is a permissive transitive wheel, so an invisible hold would let it pass.
+    hold = {"id": "attrs", "disposition": "hold", "verified": False} | field
+    with pytest.raises(ValueError, match="runtime provenance for attrs: missing distribution"):
+        dependencies.validate_runtime_provenance(
+            dependencies.load(dependencies.PROJECT)["project"],
+            [*dependencies.load(LEDGER)["candidate"], hold],
+            dependencies.load("docs/quality/dependencies.toml")["packages"],
+            dependencies.load("uv.lock")["package"],
+        )
 
 
 @pytest.mark.parametrize("direct", [True, False])

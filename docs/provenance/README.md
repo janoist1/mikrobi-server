@@ -48,7 +48,8 @@ lock across platforms. Each direct runtime distribution needs a verified
 `use` record at the locked version with matching canonical SPDX terms.
 A transitive distribution can use the [wheel policy](../quality/dependencies.toml)
 when its entire license expression is permissive and it has no ledger record.
-An explicit hold blocks that fallback.
+An explicit hold blocks that fallback, so every record states its
+`distribution`, or an empty value when it is not a Python wheel.
 
 `policy` covers MIT, BSD-2-Clause, BSD-3-Clause, 0BSD, Apache-2.0, ISC,
 Zlib, CC0-1.0 and PSF-2.0, including expressions made entirely of those

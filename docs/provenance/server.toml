@@ -16,6 +16,7 @@ consumers = ["SV-013", "SV-053"]
 evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/asr/turn_end.py:68"]
 verified = true
 approval = "policy"
+distribution = ""
 
 [[candidate]]
 id = "asr-phrase-rules"
@@ -31,6 +32,7 @@ consumers = ["SV-012", "SV-060"]
 evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/asr/phrases.py:30"]
 verified = true
 approval = "policy"
+distribution = ""
 
 [[candidate]]
 id = "phrase-learning"
@@ -46,6 +48,7 @@ consumers = ["SV-060"]
 evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/core/utils/phrase_learning.py:38"]
 verified = true
 approval = "policy"
+distribution = ""
 
 [[candidate]]
 id = "tts-segmentation"
@@ -61,6 +64,7 @@ consumers = ["SV-015", "SV-053"]
 evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/tts/base.py:33"]
 verified = true
 approval = "policy"
+distribution = ""
 
 [[candidate]]
 id = "tts-robot-effects"
@@ -76,6 +80,7 @@ consumers = ["SV-015"]
 evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/tts/robot_fx.py:12"]
 verified = true
 approval = "policy"
+distribution = ""
 
 [[candidate]]
 id = "tts-ssml"
@@ -91,6 +96,7 @@ consumers = ["SV-015", "SV-054"]
 evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/tts/azure.py:64"]
 verified = true
 approval = "policy"
+distribution = ""
 
 [[candidate]]
 id = "story-policy"
@@ -106,6 +112,7 @@ consumers = ["SV-031"]
 evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/core/utils/story_mode.py:49"]
 verified = true
 approval = "policy"
+distribution = ""
 
 [[candidate]]
 id = "dialogue-exit-rules"
@@ -121,6 +128,7 @@ consumers = ["SV-017"]
 evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/core/utils/exit_phrases.py:7"]
 verified = true
 approval = "policy"
+distribution = ""
 
 [[candidate]]
 id = "home-control-formatting"
@@ -136,6 +144,7 @@ consumers = ["SV-032"]
 evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/plugins_func/functions/home_control_core.py:44"]
 verified = true
 approval = "policy"
+distribution = ""
 
 [[candidate]]
 id = "departures-formatting"
@@ -151,6 +160,7 @@ consumers = ["SV-035"]
 evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/plugins_func/functions/departures_core.py:24"]
 verified = true
 approval = "policy"
+distribution = ""
 
 [[candidate]]
 id = "speaker-decisions"
@@ -170,6 +180,7 @@ evidence = [
 ]
 verified = true
 approval = "policy"
+distribution = ""
 
 [[candidate]]
 id = "speaker-enrollment-decisions"
@@ -189,6 +200,7 @@ evidence = [
 ]
 verified = true
 approval = "policy"
+distribution = ""
 
 [[candidate]]
 id = "legacy-runtime"
@@ -213,6 +225,7 @@ evidence = [
 ]
 verified = true
 approval = "policy"
+distribution = ""
 
 [[candidate]]
 id = "legacy-timing"
@@ -228,6 +241,7 @@ consumers = ["SV-001", "SV-006", "SV-058"]
 evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/core/utils/turn_timing.py:20"]
 verified = true
 approval = "policy"
+distribution = ""
 
 [[candidate]]
 id = "legacy-asr-adapter"
@@ -243,6 +257,7 @@ consumers = ["SV-012", "SV-054"]
 evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/asr/azure_stream.py:61"]
 verified = true
 approval = "policy"
+distribution = ""
 
 [[candidate]]
 id = "legacy-gateway-adapter"
@@ -263,6 +278,7 @@ evidence = [
 ]
 verified = true
 approval = "policy"
+distribution = ""
 
 [[candidate]]
 id = "legacy-storage"
@@ -284,6 +300,7 @@ evidence = [
 ]
 verified = true
 approval = "policy"
+distribution = ""
 
 [[candidate]]
 id = "legacy-admin-service"
@@ -304,6 +321,7 @@ evidence = [
 ]
 verified = true
 approval = "policy"
+distribution = ""
 
 [[candidate]]
 id = "endpoint-tests"
@@ -319,6 +337,7 @@ consumers = ["SV-013", "SV-053"]
 evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_asr_turn_end.py:12"]
 verified = true
 approval = "policy"
+distribution = ""
 
 [[candidate]]
 id = "asr-stream-tests"
@@ -334,6 +353,7 @@ consumers = ["SV-012", "SV-054"]
 evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_azure_stream_turns.py:18"]
 verified = true
 approval = "policy"
+distribution = ""
 
 [[candidate]]
 id = "phrase-learning-tests"
@@ -349,6 +369,7 @@ consumers = ["SV-060"]
 evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_phrase_learning.py:24"]
 verified = true
 approval = "policy"
+distribution = ""
 
 [[candidate]]
 id = "tts-tests"
@@ -369,6 +390,7 @@ evidence = [
 ]
 verified = true
 approval = "policy"
+distribution = ""
 
 [[candidate]]
 id = "story-tests"
@@ -384,6 +406,7 @@ consumers = ["SV-031"]
 evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_story_mode.py:14"]
 verified = true
 approval = "policy"
+distribution = ""
 
 [[candidate]]
 id = "turn-timing-tests"
@@ -399,6 +422,7 @@ consumers = ["SV-001", "SV-058", "SV-046"]
 evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_turn_timing.py:17"]
 verified = true
 approval = "policy"
+distribution = ""
 
 [[candidate]]
 id = "home-control-tests"
@@ -414,6 +438,7 @@ consumers = ["SV-032"]
 evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_home_control.py:34"]
 verified = true
 approval = "policy"
+distribution = ""
 
 [[candidate]]
 id = "departures-tests"
@@ -429,6 +454,7 @@ consumers = ["SV-035"]
 evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_departures.py:23"]
 verified = true
 approval = "policy"
+distribution = ""
 
 [[candidate]]
 id = "speaker-tests"
@@ -448,6 +474,7 @@ evidence = [
 ]
 verified = true
 approval = "policy"
+distribution = ""
 
 [[candidate]]
 id = "redaction-tests"
@@ -463,6 +490,7 @@ consumers = ["SV-005", "SV-058"]
 evidence = ["server/xiaozhi-esp32-server@d1aba69bfca30668470611f6495ef3b90a7ada32:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/tests/test_log_redact.py:11"]
 verified = true
 approval = "policy"
+distribution = ""
 
 [[candidate]]
 id = "demo-admission"
@@ -484,6 +512,7 @@ verified = false
 approval = "pending-owner"
 replacement = "Implement v1 anonymous admission and budget policy from the protocol."
 verification_step = "Confirm rights for branch-specific contributions and embedded material. SV-002 confirms deployment separately."
+distribution = ""
 
 [[candidate]]
 id = "demo-session"
@@ -505,6 +534,7 @@ verified = false
 approval = "pending-owner"
 replacement = "Build a fresh isolated session and headless client with fake providers."
 verification_step = "Confirm rights for branch-specific contributions and embedded material. SV-002 confirms deployment separately."
+distribution = ""
 
 [[candidate]]
 id = "demo-tests"
@@ -529,6 +559,7 @@ verified = false
 approval = "pending-owner"
 replacement = "Write synthetic denial and media cases against the v1 contract."
 verification_step = "Confirm rights for branch-specific contributions and embedded material. SV-002 confirms deployment separately."
+distribution = ""
 
 [[candidate]]
 id = "azure-speech-sdk"
@@ -618,6 +649,7 @@ verified = true
 approval = "policy"
 replacement = "Use a codec double while qualifying a pinned libopus from an approved release source."
 verification_step = "Done for Debian libopus0 1.5.2-2 arm64, copyright file sha256 7c9b923fe330bd98d4736866d6a0b8ca99a971c09d4a300dbfb20566a5707c60. Repeat on a version change. SV-047 reviews the separately applicable patent terms."
+distribution = ""
 
 [[candidate]]
 id = "onnxruntime"
@@ -658,6 +690,7 @@ evidence = ["onnxruntime/ThirdPartyNotices.txt:373-754 in the wheel", "docs/evid
 verified = true
 approval = "pending-owner"
 replacement = "Build onnxruntime without Eigen kernels, or select another inference runtime."
+distribution = ""
 
 [[candidate]]
 id = "numpy"
@@ -698,6 +731,7 @@ evidence = ["licenses/LICENSE.txt:131-135 in the wheel", "docs/evidence/SV-004.m
 verified = true
 approval = "pending-owner"
 replacement = "Build numpy without a Fortran BLAS."
+distribution = ""
 
 [[candidate]]
 id = "sqlite"
@@ -715,6 +749,7 @@ verified = false
 approval = "pending-owner"
 replacement = "Use a synthetic storage double while qualifying the image-linked SQLite library."
 verification_step = "Bind the image SQLite build to its upstream blessing and check extensions, CPython and base-image notices."
+distribution = ""
 
 [[candidate]]
 id = "silero-vad-weights"
@@ -732,6 +767,7 @@ verified = false
 approval = "pending-owner"
 replacement = "Use synthetic VAD decisions or select explicitly redistributable pinned weights."
 verification_step = "Obtain artifact digest, weight-specific license and notices, upstream release provenance and approved delivery method."
+distribution = ""
 
 [[candidate]]
 id = "speaker-backend"
@@ -767,6 +803,7 @@ verified = false
 approval = "pending-owner"
 replacement = "Use synthetic embeddings and neutral unknown-speaker behavior."
 verification_step = "Verify weight author, redistribution grant, exporter, checksum and the training provenance record before approval."
+distribution = ""
 
 [[candidate]]
 id = "speaker-training-provenance"
@@ -784,6 +821,7 @@ verified = false
 approval = "pending-owner"
 replacement = "Select a model with documented training inputs and permitted intended use, or leave speaker matching disabled."
 verification_step = "Verify original model card, exact dataset editions and terms, source and consent basis, consent limits and derived-weight rights."
+distribution = ""
 
 [[candidate]]
 id = "azure-asr-service-terms"
@@ -801,6 +839,7 @@ verified = false
 approval = "pending-owner"
 replacement = "Use offline recognition doubles."
 verification_step = "Owner confirms speech and phrase-hint processing, retention, region, account limits and any anonymous use."
+distribution = ""
 
 [[candidate]]
 id = "gateway-llm-service-terms"
@@ -818,6 +857,7 @@ verified = false
 approval = "pending-owner"
 replacement = "Use a synthetic streaming gateway double or an owner-approved provider."
 verification_step = "Owner records gateway and upstream model terms, input/output rights, routing, retention, child and anonymous use, quotas and spend."
+distribution = ""
 
 [[candidate]]
 id = "azure-tts-service-terms"
@@ -835,6 +875,7 @@ verified = false
 approval = "pending-owner"
 replacement = "Use deterministic generated tones or a voice with verified delivery and output rights."
 verification_step = "Owner confirms voice, SSML, output playback, storage and redistribution, retention, public demo terms and spending."
+distribution = ""
 
 [[candidate]]
 id = "transit-service-terms"
@@ -855,6 +896,7 @@ verified = false
 approval = "pending-owner"
 replacement = "Use a synthetic transit feed or select a feed with verified usage and display rights."
 verification_step = "Confirm API terms, upstream feed licenses, spoken and displayed output rights, caching, attribution, quotas and permitted data redistribution."
+distribution = ""
 
 [[candidate]]
 id = "vision-service-terms"
@@ -875,6 +917,7 @@ verified = false
 approval = "pending-owner"
 replacement = "Use deterministic local descriptions and simulated timeout and cancellation."
 verification_step = "Confirm the operator and model, permitted image processing, region, retention, deletion, training use, output rights and the owner's approved purpose and audience."
+distribution = ""
 
 [[candidate]]
 id = "bag-cloud-service-terms"
@@ -895,6 +938,7 @@ verified = false
 approval = "pending-owner"
 replacement = "Use a local synthetic catalog and storage double."
 verification_step = "Confirm the actual API operator and deployed services with the owner. Verify storage region, access and deletion, retention, API quotas, delivery rights and egress charges."
+distribution = ""
 
 [[candidate]]
 id = "paid-generation-service-terms"
@@ -915,6 +959,7 @@ verified = false
 approval = "pending-owner"
 replacement = "Use a deterministic paid-job double with simulated callbacks, cancellation and charging."
 verification_step = "Confirm model and service terms for text and photos, retention, training use and output rights. Agree on spend, retries, cancellation and charge reconciliation before enabling paid jobs."
+distribution = ""
 
 [[candidate]]
 id = "robot-prompt"
@@ -932,6 +977,7 @@ verified = false
 approval = "pending-owner"
 replacement = "Author a fresh persona prompt and inject owner-managed context at runtime."
 verification_step = "Confirm author permission and audit embedded wording before any reuse. This audit used path metadata only."
+distribution = ""
 
 [[candidate]]
 id = "demo-prompt"
@@ -949,6 +995,7 @@ verified = false
 approval = "pending-owner"
 replacement = "Write an original synthetic demo persona with no household context."
 verification_step = "Owner confirms original authorship, public audience usage and provider terms before selecting prompt content."
+distribution = ""
 
 [[candidate]]
 id = "audio-media"
@@ -970,6 +1017,7 @@ verified = false
 approval = "pending-owner"
 replacement = "Generate synthetic tones or use newly commissioned audio with documented rights."
 verification_step = "For any candidate sound, require source, creator, recording and performance grants plus notice and delivery terms."
+distribution = ""
 
 [[candidate]]
 id = "fonts"
@@ -987,6 +1035,7 @@ verified = false
 approval = "pending-owner"
 replacement = "Use a client system font stack with no font file redistribution."
 verification_step = "If a font is shipped later, record its exact release, license, notice, reserved font names and subsetting terms."
+distribution = ""
 
 [[candidate]]
 id = "admin-ui-assets"
@@ -1004,3 +1053,4 @@ verified = false
 approval = "pending-owner"
 replacement = "Build original private ingress HTML, CSS and JavaScript with synthetic fixtures."
 verification_step = "Verify third-party client assets, attribution and distribution terms separately before reuse."
+distribution = ""

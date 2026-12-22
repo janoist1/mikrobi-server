@@ -188,16 +188,22 @@ def validate_runtime_provenance(
     from packaging.licenses import InvalidLicenseExpression, canonicalize_license_expression
     from packaging.utils import canonicalize_name
 
+    roots, versions = locked_runtime_graph(project, locked)
     by_name: dict[str, dict[str, Any]] = {}
     for candidate in candidates:
-        if "distribution" not in candidate:
+        # Every record states its wheel, or "" for anything else, so that a missing or misspelled
+        # field cannot hide a hold from the permissive path below.
+        name = candidate.get("distribution")
+        record_id = str(candidate.get("id", ""))
+        if not isinstance(name, str) or (not name and canonicalize_name(record_id) in versions):
+            raise ValueError(f"runtime provenance for {record_id}: missing distribution")
+        if not name:
             continue
-        distribution = canonicalize_name(candidate["distribution"], validate=True)
+        distribution = canonicalize_name(name, validate=True)
         if distribution in by_name:
             raise ValueError(f"runtime provenance for {distribution}: duplicate distribution")
         by_name[distribution] = candidate
 
-    roots, versions = locked_runtime_graph(project, locked)
     for name, version in versions.items():
         package = packages.get(name)
         if not package or package["version"] != version:
