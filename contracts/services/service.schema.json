@@ -1,90 +1,292 @@
 {
-  "$schema":"https://json-schema.org/draft/2020-12/schema",
-  "anyOf":[
-    {"$ref":"#/$defs/scope"}, {"$ref":"#/$defs/grant"}, {"$ref":"#/$defs/manifest"},
-    {"$ref":"#/$defs/http"}, {"$ref":"#/$defs/effect_step"}, {"$ref":"#/$defs/job_step"},
-    {"$ref":"#/$defs/result"}
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {"$ref":"#/$defs/scope"},
+    {"$ref":"#/$defs/grant"},
+    {"$ref":"#/$defs/manifest"},
+    {"$ref":"#/$defs/http"},
+    {"$ref":"#/$defs/effect_step"},
+    {"$ref":"#/$defs/job_step"},
+    {"$ref":"#/$defs/result"},
+    {"$ref":"#/$defs/notify"},
+    {"$ref":"#/$defs/notify_step"},
+    {"$ref":"#/$defs/release_step"}
   ],
-  "$defs":{
-    "opaque":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,64}(?![\\s\\S])"},
-    "uint":{"type":"integer","minimum":0,"maximum":4294967295},
-    "scope":{
-      "type":"object","additionalProperties":false,
-      "required":["household","device","mode"],
-      "properties":{
-        "household":{"$ref":"#/$defs/opaque"}, "device":{"$ref":"#/$defs/opaque"},
-        "mode":{"enum":["robot","sim"]}
+  "$defs": {
+    "opaque": {"type":"string","pattern":"^[A-Za-z0-9_-]{1,64}(?![\\s\\S])"},
+    "uint": {"type":"integer","minimum":0,"maximum":4294967295},
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["household","device","mode"],
+      "properties": {"household":{"$ref":"#/$defs/opaque"},"device":{"$ref":"#/$defs/opaque"},"mode":{"enum":["robot","sim"]}}
+    },
+    "grant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["owner","generation","resource","purpose","expires_ms","used"],
+      "properties": {
+        "owner": {"$ref":"#/$defs/scope"},
+        "generation": {"$ref":"#/$defs/uint"},
+        "resource": {"$ref":"#/$defs/opaque"},
+        "purpose": {"enum":["vision","bag","asset","artifact"]},
+        "expires_ms": {"type":"integer","minimum":0,"maximum":9007199254740991},
+        "used": {"type":"boolean"}
       }
     },
-    "grant":{
-      "type":"object","additionalProperties":false,
-      "required":["owner","generation","resource","purpose","expires_ms","used"],
-      "properties":{
-        "owner":{"$ref":"#/$defs/scope"}, "generation":{"$ref":"#/$defs/uint"},
-        "resource":{"$ref":"#/$defs/opaque"}, "purpose":{"enum":["vision","bag","asset","artifact"]},
-        "expires_ms":{"type":"integer","minimum":0,"maximum":9007199254740991},
-        "used":{"type":"boolean"}
-      }
-    },
-    "result":{
-      "type":"object","required":["type","status"],
-      "properties":{"type":{"const":"result"}},
-      "anyOf":[
+    "result": {
+      "type": "object",
+      "required": ["type","status"],
+      "properties": {"type":{"const":"result"}},
+      "anyOf": [
         {"not":{"properties":{"status":{"const":"accepted"}}}},
-        {"required":["data"],"properties":{"data":{"type":"object","required":["job_id"],"properties":{"job_id":{"$ref":"#/$defs/opaque"}}}}}
+        {
+          "required": ["data"],
+          "properties": {"data":{"type":"object","required":["job_id"],"properties":{"job_id":{"$ref":"#/$defs/opaque"}}}}
+        }
       ]
     },
-    "manifest":{
-      "type":"object","additionalProperties":false,
-      "required":["id","board","layout","build_id","size","sha256","image_format","bootloader","app","pack","store","range"],
-      "properties":{
-        "id":{"$ref":"#/$defs/opaque"}, "board":{"const":"t25s"},
-        "layout":{"$ref":"#/$defs/opaque"}, "build_id":{"$ref":"#/$defs/opaque"},
-        "size":{"type":"integer","minimum":1,"maximum":3670016},
-        "sha256":{"type":"string","pattern":"^[0-9a-f]{64}(?![\\s\\S])"},
-        "image_format":{"const":"esp-app"}, "bootloader":{"$ref":"#/$defs/opaque"},
-        "app":{"$ref":"#/$defs/opaque"}, "pack":{"$ref":"#/$defs/opaque"},
-        "store":{"$ref":"#/$defs/opaque"}, "range":{"const":false}
+    "manifest": {
+      "type": "object",
+      "required": [
+        "id",
+        "board",
+        "layout",
+        "build_id",
+        "size",
+        "sha256",
+        "image_format",
+        "bootloader",
+        "app",
+        "pack",
+        "store",
+        "range",
+        "selection"
+      ],
+      "properties": {
+        "id": {"$ref":"#/$defs/opaque"},
+        "board": {"const":"t25s"},
+        "layout": {"$ref":"#/$defs/opaque"},
+        "build_id": {"$ref":"#/$defs/opaque"},
+        "size": {"type":"integer","minimum":1,"maximum":3670016},
+        "sha256": {"type":"string","pattern":"^[0-9a-f]{64}(?![\\s\\S])"},
+        "image_format": {"const":"esp-app"},
+        "bootloader": {"$ref":"#/$defs/opaque"},
+        "app": {"$ref":"#/$defs/opaque"},
+        "pack": {"$ref":"#/$defs/opaque"},
+        "store": {"$ref":"#/$defs/opaque"},
+        "range": {"const":false},
+        "selection": {"$ref":"#/$defs/uint"}
       }
     },
-    "http":{
-      "type":"object","additionalProperties":false,
-      "required":["profile","origin","method","path","content_type","bytes","response_bytes","elapsed_ms"],
-      "properties":{
-        "profile":{"enum":["robot","sim","demo"]}, "origin":{"enum":["robot","sim","demo","other"]},
-        "method":{"enum":["GET","POST","PUT"]}, "path":{"type":"string","maxLength":160},
-        "content_type":{"type":"string","maxLength":64}, "bytes":{"$ref":"#/$defs/uint"},
-        "response_bytes":{"$ref":"#/$defs/uint"}, "elapsed_ms":{"$ref":"#/$defs/uint"},
-        "grant":{"$ref":"#/$defs/grant"}, "range":{"type":"boolean"},
-        "auth":{"enum":["invalid","revoked","missing"]}, "maintenance":{"type":"boolean"},
-        "challenge":{"type":"boolean"}, "purpose":{"enum":["vision","bag"]},
-        "condition":{"enum":["queued","empty","conflict","version","quota","full","wrong_target","bad_digest","size_mismatch"]}
+    "http": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["profile","origin","method","path","content_type","bytes","response_bytes","elapsed_ms"],
+      "properties": {
+        "profile": {"enum":["robot","sim","demo"]},
+        "origin": {"enum":["robot","sim","demo","other"]},
+        "method": {"enum":["GET","POST","PUT"]},
+        "path": {"type":"string","maxLength":160},
+        "content_type": {"type":"string","maxLength":64},
+        "bytes": {"$ref":"#/$defs/uint"},
+        "response_bytes": {"$ref":"#/$defs/uint"},
+        "elapsed_ms": {"$ref":"#/$defs/uint"},
+        "grant": {"$ref":"#/$defs/grant"},
+        "range": {"type":"boolean"},
+        "auth": {"enum":["invalid","revoked","missing"]},
+        "maintenance": {"type":"boolean"},
+        "challenge": {"type":"boolean"},
+        "purpose": {"enum":["vision","bag"]},
+        "condition": {"enum":["queued","empty","conflict","wrong_target","bad_digest","size_mismatch"]},
+        "schema_error": {"type":"boolean"},
+        "malformed": {"type":"boolean"},
+        "quota": {"type":"boolean"},
+        "full": {"type":"boolean"},
+        "lost": {"type":"boolean"},
+        "declared_bytes": {"$ref":"#/$defs/uint"},
+        "stall_ms": {"$ref":"#/$defs/uint"}
       }
     },
-    "effect_step":{
-      "type":"object","additionalProperties":false,"required":["action","expect"],
-      "anyOf":[
+    "effect_step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action","expect"],
+      "anyOf": [
         {"properties":{"action":{"const":"call"}},"required":["actor","message"]},
         {"properties":{"action":{"const":"finish"}},"required":["message"]},
-        {"properties":{"action":{"enum":["claim","restart","cancel","expire"]}}}
+        {"properties":{"action":{"enum":["send"]}},"required":["id","new","readback"]},
+        {"properties":{"action":{"enum":["claim","cancel"]}},"required":["id"]},
+        {"properties":{"action":{"enum":["loss","restart"]}},"required":[]},
+        {"properties":{"action":{"enum":["fill"]}},"required":["message"]},
+        {"properties":{"action":{"enum":["advance"]}},"required":["ms"]}
       ],
-      "properties":{
-        "action":{"enum":["call","claim","finish","restart","cancel","expire"]},
-        "actor":{"$ref":"#/$defs/scope"}, "message":{"type":"object"},
-        "expect":{"enum":["reserved","dispatch","blocked","pending","ok","accepted","unknown","invalid","failed","denied","restarted","interrupted"]}
+      "properties": {
+        "action": {"enum":["call","finish","send","claim","restart","loss","cancel","advance","fill"]},
+        "actor": {"$ref":"#/$defs/scope"},
+        "message": {"type":"object"},
+        "expect": {
+          "enum": [
+            "reserved",
+            "dispatch",
+            "blocked",
+            "pending",
+            "ok",
+            "accepted",
+            "unknown",
+            "invalid",
+            "failed",
+            "denied",
+            "restarted",
+            "ignored",
+            "busy",
+            "read",
+            "advanced",
+            "sent"
+          ]
+        },
+        "ms": {"$ref":"#/$defs/uint"},
+        "count": {"type":"integer","minimum":0,"maximum":64},
+        "id": {"$ref":"#/$defs/opaque"},
+        "refusal": {"enum":["busy","invalid","denied"]},
+        "new": {"type":"boolean"},
+        "readback": {"type":"boolean"}
       }
     },
-    "job_step":{
-      "type":"object","additionalProperties":false,"required":["action","expect"],
-      "anyOf":[
-        {"properties":{"action":{"const":"restart"}}},
-        {"required":["actor","message","sender"]}
+    "job_step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action","expect"],
+      "anyOf": [
+        {"properties":{"action":{"enum":["restart"]}},"required":[]},
+        {"properties":{"action":{"enum":["job"]}},"required":["actor","message","sender","ack"]},
+        {"properties":{"action":{"enum":["job_ack","queue"]}},"required":["actor","message","sender"]},
+        {"properties":{"action":{"enum":["resolve"]}},"required":["actor","message"]}
       ],
-      "properties":{
-        "action":{"enum":["job","job_ack","restart"]}, "actor":{"$ref":"#/$defs/scope"},
-        "sender":{"enum":["S","D"]}, "message":{"type":"object"},
-        "expect":{"enum":["stored","acked","stale","duplicate","readback","denied","restarted"]}
+      "properties": {
+        "action": {"enum":["job","job_ack","restart","queue","resolve"]},
+        "actor": {"$ref":"#/$defs/scope"},
+        "sender": {"enum":["S","D"]},
+        "message": {"type":"object"},
+        "expect": {
+          "enum": [
+            "stored",
+            "acked",
+            "stale",
+            "duplicate",
+            "readback",
+            "denied",
+            "restarted",
+            "conflict",
+            "sent",
+            "waiting",
+            "ignored",
+            "revision+1",
+            "new-id"
+          ]
+        },
+        "ack": {"type":"boolean"},
+        "progress": {"$ref":"#/$defs/uint"},
+        "resend": {"type":"object"}
       }
+    },
+    "notify": {
+      "anyOf": [
+        {
+          "type": "object",
+          "required": ["kind","args"],
+          "properties": {
+            "kind": {"const":"job_done"},
+            "args": {"type":"object","required":["id"],"properties":{"id":{"$ref":"#/$defs/opaque"}}}
+          }
+        },
+        {
+          "type": "object",
+          "required": ["kind","args"],
+          "properties": {
+            "kind": {"const":"departure"},
+            "args": {
+              "type": "object",
+              "required": ["stop","route"],
+              "properties": {"stop":{"$ref":"#/$defs/opaque"},"route":{"$ref":"#/$defs/opaque"}}
+            }
+          }
+        }
+      ]
+    },
+    "notify_step": {
+      "type": "object",
+      "required": ["action","expect"],
+      "properties": {
+        "action": {"enum":["notify","advance","end"]},
+        "expect": {"enum":["reply","skip","blocked","advanced","ended"]},
+        "actor": {"$ref":"#/$defs/scope"},
+        "message": {"type":"object"},
+        "ms": {"$ref":"#/$defs/uint"}
+      },
+      "additionalProperties": false,
+      "anyOf": [
+        {"properties":{"action":{"enum":["advance"]}},"required":["ms"]},
+        {"properties":{"action":{"enum":["end"]}},"required":[]},
+        {"properties":{"action":{"enum":["notify"]}},"required":["actor","message"]}
+      ]
+    },
+    "release_step": {
+      "type": "object",
+      "required": ["action","expect","running","selected"],
+      "properties": {
+        "action": {
+          "enum": [
+            "offer",
+            "download",
+            "finish",
+            "select",
+            "reset",
+            "timeout",
+            "stall",
+            "healthy",
+            "fail",
+            "artifact-error",
+            "withdraw",
+            "replace",
+            "server-down"
+          ]
+        },
+        "expect": {"enum":["idle","offered","downloading","verified","selected","pending-boot"]},
+        "manifest": {"$ref":"#/$defs/manifest"},
+        "image": {"type":"string","maxLength":16},
+        "attempts": {"type":"integer","minimum":0,"maximum":3},
+        "last": {"type":"integer","minimum":-1,"maximum":4294967295},
+        "outcome": {"enum":["confirmed","failed","rolled-back"]},
+        "selected": {"enum":[0,1]},
+        "running": {"enum":[0,1]},
+        "elapsed_ms": {"$ref":"#/$defs/uint"}
+      },
+      "additionalProperties": false,
+      "anyOf": [
+        {"properties":{"action":{"enum":["offer"]}},"required":["manifest"]},
+        {"properties":{"action":{"enum":["finish"]}},"required":["image"]},
+        {
+          "properties": {
+            "action": {
+              "enum": [
+                "download",
+                "select",
+                "reset",
+                "timeout",
+                "stall",
+                "healthy",
+                "fail",
+                "artifact-error",
+                "withdraw",
+                "replace",
+                "server-down"
+              ]
+            }
+          },
+          "required": []
+        }
+      ]
     }
   }
 }

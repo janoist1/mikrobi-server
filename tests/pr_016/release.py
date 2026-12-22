@@ -8,43 +8,6 @@ from hashlib import sha256
 from tools.schema.validator import Object
 
 
-@dataclass(frozen=True)
-class Release:
-    phase: str = "idle"
-    fallback_valid: bool = True
-    verified: bool = False
-    running_candidate: bool = False
-    erased: bool = False
-
-    def step(self, event: str) -> Release:
-        """Only verified bytes can enter trial boot. No transition writes fallback or NVS."""
-        match self.phase, event:
-            case "idle", "offer":
-                return replace(self, phase="offered")
-            case "offered", "download":
-                return replace(self, phase="downloading")
-            case "downloading", "reset":
-                return replace(self, phase="offered")
-            case "downloading", "verify":
-                return replace(self, phase="verified", verified=True)
-            case "verified", "activate" if self.verified and self.fallback_valid:
-                return replace(self, phase="pending-boot", running_candidate=True)
-            case "pending-boot", "healthy":
-                return replace(self, phase="confirmed")
-            case "pending-boot", "reset" | "fail" | "timeout":
-                return replace(self, phase="rolled-back", running_candidate=False)
-            case _:
-                return self
-
-    def verify(self, manifest: Object, image: bytes) -> Release:
-        return self.step("verify" if verified(manifest, image) else "corrupt")
-
-    def health(self, local_ok: bool, elapsed_ms: int) -> Release:
-        if elapsed_ms > 30000:
-            return self.step("timeout")
-        return self.step("healthy" if local_ok else "fail")
-
-
 def compatible(manifest: Object) -> bool:
     """Synthetic local reader set. The manifest shape is checked before use."""
     local = dict(
@@ -65,3 +28,87 @@ def verified(manifest: Object, image: bytes) -> bool:
         and len(image) == manifest["size"]
         and sha256(image).hexdigest() == manifest["sha256"]
     )
+
+
+@dataclass(frozen=True)
+class Slot:
+    content: bytes = b""
+    valid: bool = False
+    confirmed: bool = False
+
+
+@dataclass(frozen=True)
+class Release:
+    """Only the inactive slot is writable. Selection and trial boot are separate commits."""
+
+    phase: str = "idle"
+    slots: tuple[Slot, Slot] = (Slot(b"old", True, True), Slot())
+    running: int = 0
+    selected: int = 0
+    marker: int = 1
+    last: int = -1
+    outcome: str | None = None
+    manifest: Object | None = None
+    attempt_selection: int = -1
+    attempts: int = 0
+
+    def write(self, index: int, slot: Slot) -> Release:
+        slots = (slot, self.slots[1]) if index == 0 else (self.slots[0], slot)
+        return replace(self, slots=slots)
+
+    def conclude(self, outcome: str) -> Release:
+        assert self.manifest
+        return replace(
+            self, phase="idle", manifest=None, last=self.manifest["selection"], outcome=outcome
+        )
+
+    def offer(self, manifest: Object) -> Release:
+        selection = manifest["selection"]
+        if selection <= self.last or not compatible(manifest):
+            return self
+        attempts = self.attempts if selection == self.attempt_selection else 0
+        offered = replace(
+            self, phase="offered", manifest=manifest, attempt_selection=selection, attempts=attempts
+        )
+        current = self.slots[self.running]
+        if current.confirmed and sha256(current.content).hexdigest() == manifest["sha256"]:
+            return offered.conclude("confirmed")
+        return offered
+
+    def transfer(self, event: str, image: bytes) -> Release:
+        assert self.manifest
+        if event == "finish" and verified(self.manifest, image):
+            staged = self.write(1 - self.running, Slot(image, True))
+            return replace(staged, phase="verified")
+        retry = replace(self, phase="offered", attempts=self.attempts + 1)
+        return retry.conclude("failed") if retry.attempts == 3 else retry
+
+    def health(self, local_ok: bool, elapsed_ms: int) -> Release:
+        if self.phase != "pending-boot":
+            return self
+        if local_ok and elapsed_ms <= 30000:
+            valid = self.write(self.running, replace(self.slots[self.running], confirmed=True))
+            return valid.conclude("confirmed")
+        invalid = self.write(self.running, replace(self.slots[self.running], valid=False))
+        return replace(invalid, running=1 - self.running, selected=1 - self.running).conclude(
+            "rolled-back"
+        )
+
+    def step(self, event: str, manifest: Object | None = None, image: bytes = b"") -> Release:
+        match self.phase, event:
+            case "idle", "offer" if manifest:
+                return self.offer(manifest)
+            case (("offered" | "downloading" | "verified"), ("withdraw" | "replace")):
+                return replace(self, phase="idle", manifest=None)
+            case "offered", "download":
+                return replace(self.write(1 - self.running, Slot()), phase="downloading")
+            case "downloading", ("finish" | "reset" | "timeout" | "stall" | "artifact-error"):
+                return self.transfer(event, image)
+            case "verified", "select" if self.slots[1 - self.running].valid:
+                return replace(self, phase="selected", selected=1 - self.running)
+            case "selected", "reset":
+                return replace(self, phase="pending-boot", running=self.selected)
+            case "pending-boot", ("healthy" | "reset" | "fail" | "timeout"):
+                return self.health(event == "healthy", 30000)
+            case _:
+                return self

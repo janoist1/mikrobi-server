@@ -1,64 +1,100 @@
-# PR-016 · services-v1.0-rc3
+# PR-016 · services-v1.0-rc4
 
 These rules supplement [Device services](../../docs/PROTOCOL.md#device-services)
-and [ENV-1 through ENV-5](../v1/lifecycle.md). Each transition is a durable
-commit boundary. Crash tests include both sides of dispatch and publication.
+and [ENV-1 through ENV-5](../v1/lifecycle.md). Each durable transition is a
+crash boundary. Use independent monotonic clocks in milliseconds.
 
 ## Effect ledger
 
-1. **E1 Scope.** Pre: resolve household, device and mode from current admission,
-   check the resource owner, negotiated capability, method and typed arguments.
-   Post: deny missing, demo, foreign or unauthorized scope before lookup.
-   Invariant: key by (household, device, mode, operation ID), independent of sid
-   and turn. Sim uses separate synthetic state and doubles only.
-2. **E2 Reserve.** Pre: first authorized call within deadline. Post: atomically
-   reserve the key with canonical validated name, args and ttl_ms before work.
-   Invariant: persist throughout the retry window across disconnect and restart.
-   Reject changed bodies as invalid even while pending. Reordering keys or
-   changing correlation fields cannot create another operation or extend TTL.
-3. **E3 Dispatch.** Pre: live unclaimed reservation before its receipt deadline.
-   Post: durably claim once before the external handoff. Invariant: at most one
-   dispatch per key. A repeat while live returns pending without dispatch.
-   Cancellation, expiry or restart before claim settles failed. After claim,
-   loss of certainty (including a crash in the handoff gap) settles unknown.
-4. **E4 Complete.** Pre: live claimed work with a definitive response or
-   ambiguous outcome. Post: persist status and data before answering. Invariant:
-   identical retries return that exact outcome. Terminal results never change.
-   Fence late callbacks. Never auto-retry unknown. Reconcile via separate
-   authoritative readback before any new action.
+1. **E1 Scope and class.** Pre: check current admission, household, device,
+   mode, capability and typed arguments. Deny missing, demo or foreign scope
+   before lookup. Post: each [registered](catalog.json) read executes anew
+   without persistence. E2–E5 govern mutations. Invariant: key by authenticated
+   (household, device, mode, ID) across sessions. Sim uses separate doubles.
+2. **E2 Sender.** Pre: S assigns a never-reused ID and retains first-send time.
+   Post: send the same operation again only at elapsed time below 600 s. At
+   600 s settle unresolved work unknown and use readback. Invariant: neither
+   reconnect nor retry renews that window. Never auto-retry unknown.
+3. **E3 Reserve.** Pre: validate name, args and ttl_ms. All numbers anywhere
+   in args must be digit-only integers per ENV-4. Compare parsed values by
+   type and value, ignoring object order, sid and turn. Post: busy, denied and
+   invalid store nothing and permit a later valid reservation. Otherwise
+   reserve durably before dispatch. Invariant: reject changed bodies as
+   invalid. Identical retries return pending or the exact saved result and
+   data. They never renew the original receipt deadline.
+4. **E4 Claim.** Pre: live unclaimed reservation before deadline. Post: commit
+   the sole dispatch right before handoff. Cancellation before claim settles
+   failed. After claim ignore cancellation and await definitive completion or
+   deadline. Expiry or restart settles unclaimed work failed and claimed work
+   unknown. Invariant: only ok, accepted, failed and unknown can finish a
+   claim. Persist before reply. Ignore late completions and reconcile unknown
+   by separate readback.
+5. **E5 Retention.** Pre: D has 64 slots. Post: retain each terminal record
+   for at least 900 s of D uptime from completion, restarting that count on
+   reboot. Never evict an open or younger record. If none can be freed, refuse
+   new mutations as busy. Lost or unreadable ledger means busy for every
+   mutation during the first 600 s of uptime, then start empty. Invariant:
+   with E2, at most one external dispatch per key.
 
 ## Jobs
 
-1. **J1 Assign.** Pre: authenticated matching scope and job ID. Only S can
-   publish a new uint32 revision. Post: atomically persist intent, state and
-   progress, retire the previous checkpoint and acknowledgement. Invariant:
-   revision never decreases or wraps. Foreign access changes nothing.
-2. **J2 Report.** Pre: D quotes the current assignment for a BLE checkpoint.
-   Post: store the report separately from S intent. Invariant: neither a report
-   nor an ack advances the revision. Ignore stale messages. Require readback
-   on future device revisions or differing content at the same revision from
-   the same sender. An identical duplicate has no further effect.
-3. **J3 Acknowledge.** Pre: receiver durably processed that sender's message.
-   Post: confirm its exact revision with job_ack. Invariant: preserve assignment,
-   checkpoint and ack across restart. A lost ack may be repeated without a
-   second write or external effect. Recheck ownership on rediscovery.
+1. **J1 Assignment.** Pre: matching scope and job ID. Only S advances durable
+   intent. Post: a higher uint32 revision replaces the assignment and retires
+   its checkpoint. Ignore stale revisions. D retains its assignment without
+   ack on different S content at the same revision. Invariant: never wrap.
+2. **J2 Progress.** Pre: D quotes the assigned revision. Post: store the
+   checkpoint separately. Accept equal or higher progress and allow nonterminal
+   states to alternate. Ignore lower progress. Invariant: identical reports are
+   duplicates. After done, failed or cancelled every other report conflicts,
+   even at lower progress. On conflict or a future D revision S calls
+   job.status, then publishes revision + 1 or uses a new job ID at 4294967295.
+3. **J3 Delivery.** Pre: at most one outstanding report per job per direction
+   on this socket. Post: replace any waiting checkpoint with the latest,
+   send it when the outstanding report is acknowledged. A job_ack confirms
+   only that socket's outstanding report at that revision. On reconnect
+   discard the old flight and resend the latest durable state. Invariant:
+   acknowledge every durably accepted report and identical duplicate, never
+   stale or conflicting reports. An ack never advances a revision.
 
 ## App release
 
-1. **R1 Offer.** Pre: idle with a confirmed compatible app and scoped,
-   owner-selected manifest. Post: offered only for matching board, layout,
-   image format, bootloader requirement and app/pack/store readers. Invariant:
-   at least one bootable compatible app at every step. Never erase NVS or
-   change the fallback app or its assets.
-2. **R2 Stage.** Pre: offered and in maintenance with recovery available.
-   Post: downloading into the inactive slot. Only exact size and SHA-256 with
-   compatible metadata permit verified. Invariant: never boot unverified
-   bytes. Reset while downloading discards partial progress and returns to
-   offered. Reset in idle, offered or verified preserves that state.
-3. **R3 Activate.** Pre: verified and quiescent with rollback support.
-   Post: atomic selection and first trial boot enter pending-boot. Invariant:
-   a reset before confirmation rolls back to the previous confirmed app.
+1. **R1 Offer.** Pre: S increases uint32 selection on each owner choice,
+   including reselection of a build. D accepts only a selection above its
+   persisted last conclusion and checks board, layout, format, bootloader
+   and app/pack/store compatibility. Ignore unknown manifest members.
+   Post: idle becomes offered, or immediately confirmed for the running
+   confirmed digest. Withdrawal or replacement before selected returns to
+   idle without concluding. Invariant: confirmed, rolled-back and failed
+   persist the selection and outcome before accepting another offer.
+2. **R2 Stage.** Pre: offered, in maintenance with recovery available. Post:
+   download only to the inactive slot. Exact size, SHA-256 and compatibility
+   permit verified. A bad size or digest, timeout, reset during download or
+   other artifact failure spends one persisted attempt. Return to offered
+   after failures one and two, conclude failed on the third. Invariant:
+   withdrawals and reboots cannot replenish a selection's attempts.
+3. **R3 Select.** Pre: verified, quiescent and rollback available. Post:
+   write the boot slot (selected). Reset there starts the first trial boot
+   (pending-boot). Invariant: never boot unverified bytes. At every boundary
+   retain a bootable compatible confirmed slot and its assets. Never erase NVS.
 4. **R4 Decide.** Pre: pending-boot. Post: healthy local checks within 30 s
-   confirm the candidate, local failure or timeout gives rolled-back.
+   confirm. Local failure, reset or 30 s without local health rolls back.
    Invariant: server failure alone never invalidates local health. Reset
-   preserves confirmed and rolled-back outcomes.
+   preserves all other phases except the R2 and R3 cases.
+
+## HTTPS and notifications
+
+1. **H1 Order.** Pre: match method and path on the exact origin. Post: stop
+   at the first failure in the [ordered list](README.md#https). Invariant:
+   another listener's route gives 404. Count from the first request byte
+   after TLS. Asset and artifact have a 10 s receive stall limit and total
+   budgets of 30 s and 300 s respectively.
+2. **H2 Capture.** Pre: check live unused grant, generation, scope, ID and
+   purpose. Post: consume atomically after all header checks and before
+   receiving any body. Earlier rejection leaves it usable until expiry.
+   Invariant: no later failure restores it. D never repeats an upload on the
+   same grant. Definite errors settle failed and lost responses unknown.
+3. **N1 Notify.** Pre: validate job_done args.id or departure args.stop and
+   args.route, scope, quiet hours and expiry. Post: S retains each ref per
+   device for at least 24 h. Skip repeats without a second effect or spoken
+   reply. Invariant: D repeats only an unfinished turn's request, at most once
+   per reconnect with a newly allocated turn.

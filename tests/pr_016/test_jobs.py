@@ -1,17 +1,21 @@
-"""J1–J3. The sender of an ack is the receiver of the durable message."""
+"""J1–J3. Receiver decisions and sender flights are separate observations."""
 
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from hypothesis import settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, rule
 
-from tests.pr_016.models import Job, Key, Scope, Update
+from contracts.services.check import read
+from tests.pr_016.jobs import Job, Outbox, Update
+from tests.pr_016.models import Key, Scope
+from tools.schema.validator import Object
 
 OWNER = Scope("h1", "d1", "robot")
 KEY = Key(OWNER, "j")
-ASSIGN = Update(1, "running", 0)
+ASSIGN = Update(1, "queued", 0)
 REPORT = Update(1, "uploading", 20)
 
 
@@ -19,12 +23,17 @@ def check_revision(job: Job, high: int) -> None:
     assert (job.intent.revision if job.intent else -1) == high, "lost assignment"
     if job.checkpoint:
         assert job.checkpoint.revision == high, "stale checkpoint"
-    if "S" in job.acks:
-        assert job.checkpoint
 
 
 def test_job_mutant() -> None:
-    job = Job(KEY, replace(ASSIGN, revision=2), REPORT)
+    class KeepCheckpoint(Job):
+        def assign(self, update: Update) -> None:
+            self.intent = update
+
+    job = KeepCheckpoint(KEY)
+    job.receive(OWNER, "j", "S", ASSIGN)
+    job.receive(OWNER, "j", "D", REPORT)
+    job.receive(OWNER, "j", "S", replace(ASSIGN, revision=2))
     with pytest.raises(AssertionError, match="stale checkpoint"):
         check_revision(job, 2)
 
@@ -37,36 +46,69 @@ def test_job_ownership() -> None:
         replace(OWNER, mode="sim"),
     ]:
         for sender in ("S", "D"):
-            assert job.receive(actor, "j", sender, ASSIGN) == "denied"
-            assert job.ack(actor, "j", sender, 1) == "denied"
-    assert job.receive(OWNER, "other", "S", ASSIGN) == "denied"
-    assert job.receive(OWNER, "j", "D", REPORT) == "readback"
-    assert job.ack(OWNER, "j", "D", 1) == "readback"
+            assert job.receive(actor, "j", sender, ASSIGN).outcome == "denied"
+            assert Outbox(KEY).ack(actor, "j", sender, 1, "s1") == "denied"
+    assert job.receive(OWNER, "other", "S", ASSIGN).outcome == "denied"
+    assert job.receive(OWNER, "j", "S", replace(ASSIGN, revision=2**32)).outcome == "invalid"
     assert job == Job(KEY)
 
 
+def update(msg: Object) -> Update:
+    return Update(msg["revision"], msg["state"], msg["progress"], msg.get("reason"))
+
+
+@pytest.mark.parametrize(
+    "case", read(Path("contracts/services/vectors/jobs.json"))["cases"], ids=lambda c: c["id"]
+)
+def test_job_vectors(case: Object) -> None:
+    key = Key(Scope(**case["owner"]), "j")
+    job = Job(key)
+    box = Outbox(key)
+    socket = 1
+    for step in case["steps"]:
+        if step["action"] == "restart":
+            job = job.restart()
+            socket += 1
+            assert box.reconnect(f"s{socket}") == step.get("resend", {})
+            assert step["expect"] == "restarted"
+            continue
+        actor = Scope(**step["actor"])
+        msg = step["message"]
+        sender = step.get("sender", "S")
+        match step["action"]:
+            case "job":
+                reply = job.receive(actor, msg["id"], sender, update(msg))
+                outcome = reply.outcome
+                assert reply.ack is step["ack"]
+            case "resolve":
+                outcome = job.resolve(actor, msg["name"], msg["args"]["id"])
+            case "queue":
+                outcome = box.queue(sender, update(msg))
+            case "job_ack":
+                outcome = box.ack(actor, msg["id"], sender, msg["revision"], msg["sid"])
+                if "progress" in step:
+                    assert outcome == "sent" and "D" in box.outstanding
+                    assert box.outstanding["D"].progress == step["progress"]
+            case _:
+                pytest.fail("unknown job event")
+        assert outcome == step["expect"]
+
+
 def test_job_restart() -> None:
-    job = Job(KEY).restart()
+    job = Job(KEY)
     for sender, update in [("S", ASSIGN), ("D", REPORT)]:
-        peer = "D" if sender == "S" else "S"
-        assert job.receive(OWNER, "j", sender, update) == "stored"
+        assert job.receive(OWNER, "j", sender, update).ack
         job = job.restart()
-        before = job.restart()
-        assert job.receive(OWNER, "j", sender, update) == "duplicate"
-        assert job.receive(OWNER, "j", sender, replace(update, reason="change")) == "readback"
-        assert job == before
-        assert job.ack(OWNER, "j", peer, 1) == "acked"
-        job = job.restart()
-        assert job.ack(OWNER, "j", peer, 1) == "duplicate"
+        duplicate = job.receive(OWNER, "j", sender, update)
+        assert duplicate.ack and duplicate.outcome == "duplicate"
     assert job.intent == ASSIGN and job.checkpoint == REPORT
-    assert job.receive(OWNER, "j", "D", replace(REPORT, revision=2)) == "readback"
-    assert job.receive(OWNER, "j", "S", replace(ASSIGN, revision=2**32 - 1)) == "stored"
-    job = job.restart()
-    assert not job.acks and job.checkpoint is None
-    for sender in ("D", "S"):
-        assert job.receive(OWNER, "j", sender, ASSIGN) == "stale"
-        assert job.ack(OWNER, "j", sender, 1) == "stale"
-    assert job.receive(OWNER, "j", "S", replace(ASSIGN, revision=2**32)) == "invalid"
+    assert job.resolve(OWNER, "job.status", "j") == "ignored"
+    assert not job.receive(OWNER, "j", "D", replace(REPORT, revision=2)).ack
+    assert job.restart().resolve(OWNER, "job.status", "j") == "revision+1"
+    assert not job.receive(OWNER, "j", "S", replace(ASSIGN, revision=3)).ack
+    assert job.resolve(OWNER, "job.status", "j") == "revision+1"
+    assert job.receive(OWNER, "j", "S", replace(ASSIGN, revision=2)).ack
+    assert job.restart().checkpoint is None
 
 
 class Jobs(RuleBasedStateMachine):
@@ -80,41 +122,46 @@ class Jobs(RuleBasedStateMachine):
         revision=st.integers(0, 5),
         progress=st.sampled_from([0, 50, 100]),
         foreign=st.booleans(),
-        ack=st.booleans(),
+        state=st.sampled_from(["running", "uploading", "done", "cancelled", "failed"]),
     )
-    def message(self, sender: str, revision: int, progress: int, foreign: bool, ack: bool) -> None:
+    def message(self, sender: str, revision: int, progress: int, foreign: bool, state: str) -> None:
         actor = replace(OWNER, device="foreign") if foreign else OWNER
         before = self.job.restart()
-        update = Update(revision, "running", progress)
-        if ack:
-            outcome = self.job.ack(actor, "j", sender, revision)
-        else:
-            outcome = self.job.receive(actor, "j", sender, update)
+        update = Update(revision, state, progress)
+        reply = self.job.receive(actor, "j", sender, update)
         if foreign or revision < self.high:
-            assert outcome == ("denied" if foreign else "stale")
+            assert reply.outcome == ("denied" if foreign else "stale")
+            assert self.job == before
         elif revision > self.high:
-            if sender == "S" and not ack:
+            if sender == "S" and (not before.conflict or not before.intent):
                 self.high = revision
-                assert outcome == "stored" and self.job.intent == update
-            else:
-                assert outcome == "readback"
-        elif ack:
-            if sender == "S" and not before.checkpoint:
-                assert outcome == "readback"
-            else:
-                assert outcome == ("duplicate" if sender in before.acks else "acked")
+                assert reply.ack and self.job.intent == update
+            elif sender == "D":
+                assert reply.outcome == "readback"
         else:
             prior = before.intent if sender == "S" else before.checkpoint
-            if prior:
-                assert outcome == ("duplicate" if prior == update else "readback")
+            if prior == update:
+                assert reply.outcome == "duplicate" and reply.ack
+            elif sender == "S":
+                assert reply.outcome == "conflict"
+            elif prior and prior.state in ("done", "cancelled", "failed"):
+                assert reply.outcome == "readback"
+            elif prior and progress < prior.progress:
+                assert reply.outcome == "stale"
             else:
-                assert outcome == "stored" and self.job.checkpoint == update
-        if outcome not in ("stored", "acked"):
-            assert before == self.job
+                assert reply.ack and self.job.checkpoint == update
+        if not reply.ack:
+            assert before.intent == self.job.intent and before.checkpoint == self.job.checkpoint
 
     @rule()
     def restart(self) -> None:
         self.job = self.job.restart()
+
+    @rule()
+    def readback(self) -> None:
+        if self.job.resolve(OWNER, "job.status", "j") == "revision+1":
+            self.high += 1
+            assert self.job.receive(OWNER, "j", "S", replace(ASSIGN, revision=self.high)).ack
 
     @invariant()
     def durable_high_water(self) -> None:

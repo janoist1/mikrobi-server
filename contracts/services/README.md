@@ -1,4 +1,4 @@
-# PR-016 · services-v1.0-rc3
+# PR-016 · services-v1.0-rc4
 
 Use [Device services](../../docs/PROTOCOL.md#device-services) and the numbered
 [lifecycle](lifecycle.md) together. Only synthetic examples are present. No
@@ -21,39 +21,80 @@ For one-way messages the timeout limits processing, with no reply timer.
 - For the six WSS controls, validate the original bytes per ENV and select
   the sender and matching message definition in the [voice schema](../schema/control.schema.json).
   Apply the catalog capability from the negotiated set. For notify, select
-  by kind. Additionally apply the result rule below for accepted job IDs.
+  by kind. Apply the result and notify refinements below. Require digit-only
+  uint32 number tokens throughout args before converting to native numbers.
 - Otherwise select the catalog key under `$defs` in [service.schema.json](service.schema.json).
-  Always select the named definition. The result definition is a refinement
-  only. The scope, grant, HTTP and trace records describe test context.
+  Always select the named definition. The scope, grant, HTTP and trace records describe test context.
   Never derive admission from the payload. A manifest is a response body.
-  Compatibility tags denote exact supported readers. The example image is
-  the three ASCII bytes abc. Check length and digest before activation.
+  Compatibility tags denote exact supported readers. Ignore unknown manifest
+  members and validate all declared ones.
 - [Shapes](vectors/shapes.json) declare acceptance by schema and sender.
-  [Effects](vectors/effects.json) and [jobs](vectors/jobs.json) start empty
-  for each case. Use the declared owner and message ID. Each step has one
-  expected outcome. Claim means acquire the exclusive dispatch right.
-  Expire advances from receipt at 0 to the call deadline. Restart preserves
-  durable state only. The status of a replay includes the original data.
+  Keep number spellings when loading the negative cases.
+
+## Replaying shared traces
+
+Start each case independently with empty state and clocks at zero. Compare
+each step's expect and every stated observation. Use the declared owner,
+actor and message ID. Restart preserves durable state only.
+
+- [Effects](vectors/effects.json) separate S send decisions from D receipt.
+  A new send allocates the ID. Later sends with new false concern the same
+  unresolved operation (prior responses lost). Readback signals S settlement.
+  Call injects receipt independently, including malformed retry scenarios.
+  Refusal injects a pre-reservation decision. Claim acquires the only
+  dispatch right. Finish offers a handler result. Replays include saved data.
+  Advance adds ms to both clocks. Restart and loss reset only D uptime.
+  Loss simulates unreadable storage. Fill reserves 63 copies of its message,
+  appending decimal 0 through 62 to its ID. Count observes ledger occupancy
+  with reclamation at the first eligible instant. Other implementations may
+  retain longer if they reclaim eligible slots under pressure.
+- [Jobs](vectors/jobs.json) distinguish receiver input (job, with ack indicating
+  the required reply) from sender input (queue, with job_ack delivered back).
+  Restart increments the socket from s1 to s2 and so on. Resend lists latest
+  progress by direction. Progress on an ack step identifies the newly sent
+  checkpoint. Resolve completes the indicated status readback and gives S's
+  next publication rule. Each case uses job j.
+- [Releases](vectors/release.json) start idle, running and selecting confirmed
+  slot 0 containing ASCII old, with empty slot 1 and synthetic marker 1.
+  Last starts at -1 (no concluded selection). Use ASCII image bytes. Local
+  compatibility is t25s, dual, esp-app, rollback, app2, pack1 and store1.
+  Compare running and selected slot indexes after each step. Preserve the
+  marker and confirmed fallback. Expect names a phase, outcome a durable
+  conclusion. Timeout in pending-boot supplies no healthy local observation.
+- [Notifications](vectors/notify.json) begin with an unfinished turn. A new
+  sid means reconnect. Blocked suppresses D's send. Skip suppresses S's
+  effect and spoken response. End records receipt of turn_end. Advance adds ms.
 
 ## HTTPS
 
-[Routes](routes.json) list method, exact path template, admitted profiles,
-request media type and byte cap, deadline, success status to response type
-and response cap. Substitute one opaque ID per placeholder. Use TLS and the
-profile's own allowlisted origin only. Sim runs isolated doubles. Demo has
-only its challenge POST. Never follow redirects. Range is denied for this
-revision. Discard partial downloads and start from byte zero.
+[Routes](routes.json) list per-origin methods and paths, allowed principals,
+request and response media types and caps, deadlines and success codes.
+Substitute one opaque ID per placeholder. Sim uses isolated doubles. Demo
+has only its challenge POST. Never follow redirects. Range is denied.
+Restart partial downloads from byte zero within the R2 attempt budget.
 
 For each [case](vectors/http.json), copy the named request, shallowly replace
 fields with change and remove null fields. The base name grants no authority.
 Use synthetic h1/d1 in the admitted mode, generation 1 and time 50 ms.
-A grant must match scope, generation, path ID and purpose and be unused
-and unexpired. Consume a capture grant once upon admission. No secrets,
-actual headers or payloads are required. Conditions inject admission,
-capacity, job and integrity outcomes. Compare the numeric status or local
-timeout/reject outcome. Reject means the recipient refuses inconsistent
-bytes or target. A 413 case covers either declared cap before streaming.
-Honor Retry-After on 429 and 503. Check the cap throughout transfer too.
+Stop at the first failure in this order.
+
+1. Origin allowlist, path and method (404).
+2. Query, Range or malformed headers (400).
+3. Credential (401), scope or grant (403), quota (429), overload (503).
+4. Media type (415), declared length (413).
+5. Atomically consume a capture grant before the first body byte.
+6. Actual bytes or response_bytes over cap (413), timeout, body schema (400),
+   revision conflict (409).
+
+Use elapsed_ms from first request byte after TLS and stall_ms for the longest
+gap without received bytes. Asset and artifact stall at 10 s. Artifact
+failures spend one download attempt. Reject means local integrity or target
+failure. Honor Retry-After on 429 and 503. Check caps throughout transfer.
+
+Compare the first status with expect. Lost simulates a lost response. Client
+is D's terminal result, with no second upload. Probe is an independent
+server test at 51 ms using the clean vision base and the same grant state.
+A 200 proves the first refusal left it usable. A 403 proves consumption.
 
 ## Version and extension rule
 

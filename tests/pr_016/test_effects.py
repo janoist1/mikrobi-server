@@ -2,14 +2,16 @@
 
 from collections import Counter
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from hypothesis import settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, rule
 
-from tests.pr_016.models import Key, Ledger, Result, Scope
-from tools.schema.validator import canonical
+from contracts.services.check import read
+from tests.pr_016.models import Key, Ledger, Result, Scope, Sender
+from tools.schema.validator import Object, canonical
 
 HOME = Scope("h1", "d1", "robot")
 OTHERS = [replace(HOME, household="h2"), replace(HOME, device="d2"), replace(HOME, mode="sim")]
@@ -47,7 +49,12 @@ def test_unknown_and_mutant() -> None:
     check_unknown(ledger)
     recovered = ledger.restart()
     check_unknown(recovered)
-    recovered.records.clear()
+
+    class Forgetful(Ledger):
+        def restart(self, lost: bool = False) -> Ledger:
+            return Ledger()
+
+    recovered = Forgetful(ledger.records).restart()
     with pytest.raises(AssertionError, match="lost uncertainty"):
         check_unknown(recovered)
 
@@ -81,9 +88,9 @@ def test_deadline_and_cancel() -> None:
         ledger.call(HOME, KEY, BODY, 0)
         if claimed:
             assert ledger.claim(KEY, 1)
-        ledger.interrupt(KEY)
+        assert ledger.cancel(KEY) == ("ignored" if claimed else "failed")
         ledger.finish(KEY, Result("ok"))
-        assert ledger.call(HOME, KEY, BODY, 2) == Result("unknown" if claimed else "failed")
+        assert ledger.call(HOME, KEY, BODY, 2) == Result("ok" if claimed else "failed")
 
 
 def test_effect_scope() -> None:
@@ -137,16 +144,24 @@ class Effects(RuleBasedStateMachine):
 
     @rule(key=keys)
     def cancel(self, key: Key) -> None:
-        self.ledger.interrupt(key)
+        self.ledger.cancel(key)
 
     @rule()
     def crash(self) -> None:
         self.ledger = self.ledger.restart()
+        self.now = 0
 
     @rule(ms=st.integers(1, 15))
     def advance(self, ms: int) -> None:
         self.now += ms
         self.ledger.expire(self.now)
+
+    @rule(ms=st.sampled_from([1001, 599999, 600000, 899999, 900000]))
+    def eviction(self, ms: int) -> None:
+        # Probe both sides of retention without altering this short retry sequence.
+        recovered = self.ledger.restart()
+        recovered.expire(ms)
+        assert len(recovered.records) == (len(self.ledger.records) if ms < 900000 else 0)
 
     @invariant()
     def stable_even_after_crash(self) -> None:
@@ -162,3 +177,68 @@ class Effects(RuleBasedStateMachine):
 
 TestEffects = Effects.TestCase
 TestEffects.settings = settings.get_profile("mikrobi")
+
+
+def test_sender_loss_boundary() -> None:
+    sender = Sender()
+    assert sender.send(KEY, 0, new=True) == "sent"
+    device = Ledger()
+    device.call(HOME, KEY, BODY, 0)
+    assert device.claim(KEY, 1)
+    device = device.restart(lost=True)
+    assert sender.send(KEY, 599999) == "sent"
+    assert device.call(HOME, KEY, BODY, 599998) == Result("busy")
+    assert sender.send(KEY, 600000) == "unknown"
+    assert sender.send(KEY, 900000) == "blocked"
+    assert device.restart().call(HOME, KEY, BODY, 1) == Result("busy")
+
+
+@pytest.mark.parametrize(
+    "case", read(Path("contracts/services/vectors/effects.json"))["cases"], ids=lambda c: c["id"]
+)
+def test_effect_vectors(case: Object) -> None:
+    owner = Scope(**case["owner"])
+    key = Key(owner, "a")
+    ledger = Ledger()
+    sender = Sender()
+    now = uptime = 0
+    for step in case["steps"]:
+        msg = step.get("message", {})
+        match step["action"]:
+            case "send":
+                target = Key(owner, step["id"])
+                outcome = sender.send(target, now, step["new"])
+                assert (target in sender.readback) is step["readback"]
+            case "call":
+                key = Key(owner, msg["id"])
+                result = ledger.call(Scope(**step["actor"]), key, msg, uptime, step.get("refusal"))
+                outcome = result.status
+                if outcome == "accepted":
+                    assert result.data == canonical({"job_id": "j"})
+            case "claim":
+                outcome = "dispatch" if ledger.claim(Key(owner, step["id"]), uptime) else "blocked"
+            case "finish":
+                assert msg["id"] == key.id
+                outcome = ledger.finish(key, Result(msg["status"], canonical(msg.get("data", {}))))
+            case "restart" | "loss":
+                ledger = ledger.restart(lost=step["action"] == "loss")
+                uptime = 0
+                outcome = "restarted"
+            case "advance":
+                now += step["ms"]
+                uptime += step["ms"]
+                ledger.expire(uptime)
+                outcome = "advanced"
+            case "cancel":
+                outcome = ledger.cancel(Key(owner, step["id"]))
+            case "fill":
+                for i in range(63):
+                    assert ledger.call(owner, Key(owner, f"{msg['id']}{i}"), msg, uptime) == Result(
+                        "reserved"
+                    )
+                outcome = "reserved"
+            case _:
+                pytest.fail("unknown event")
+        if "count" in step:
+            assert len(ledger.records) == step["count"]
+        assert outcome == step["expect"]

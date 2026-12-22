@@ -1,32 +1,115 @@
 {
   "vision": {
-    "sender":["robot","sim"], "method":"POST", "path":"/mikrobi/v1/vision/{id}",
-    "content_type":"image/jpeg", "bound_bytes":524288, "timeout_ms":15000,
-    "response":{"200":"application/json","202":"application/json"}, "response_bytes":8192
+    "sender": [
+      "robot",
+      "sim"
+    ],
+    "method": "POST",
+    "path": "/mikrobi/v1/vision/{id}",
+    "content_type": "image/jpeg",
+    "bound_bytes": 524288,
+    "timeout_ms": 15000,
+    "response": {
+      "200": "application/json",
+      "202": "application/json"
+    },
+    "response_bytes": 8192,
+    "origins": [
+      "robot",
+      "sim"
+    ]
   },
   "asset": {
-    "sender":["robot","sim"], "method":"GET", "path":"/mikrobi/v1/jobs/{id}/asset",
-    "content_type":"none", "bound_bytes":0, "timeout_ms":30000,
-    "response":{"200":"application/octet-stream"}, "response_bytes":1048576
+    "sender": [
+      "robot",
+      "sim"
+    ],
+    "method": "GET",
+    "path": "/mikrobi/v1/jobs/{id}/asset",
+    "content_type": "none",
+    "bound_bytes": 0,
+    "timeout_ms": 30000,
+    "response": {
+      "200": "application/octet-stream"
+    },
+    "response_bytes": 1048576,
+    "origins": [
+      "robot",
+      "sim"
+    ],
+    "stall_ms": 10000
   },
   "departures": {
-    "sender":["robot","sim"], "method":"POST", "path":"/mikrobi/v1/departures/line",
-    "content_type":"application/json", "bound_bytes":8192, "timeout_ms":5000,
-    "response":{"200":"application/json","204":"none"}, "response_bytes":8192
+    "sender": [
+      "robot",
+      "sim"
+    ],
+    "method": "POST",
+    "path": "/mikrobi/v1/departures/line",
+    "content_type": "application/json",
+    "bound_bytes": 8192,
+    "timeout_ms": 5000,
+    "response": {
+      "200": "application/json",
+      "204": "none"
+    },
+    "response_bytes": 8192,
+    "origins": [
+      "robot",
+      "sim"
+    ]
   },
   "release": {
-    "sender":["robot"], "method":"GET", "path":"/mikrobi/v1/release",
-    "content_type":"none", "bound_bytes":0, "timeout_ms":5000,
-    "response":{"200":"application/json","204":"none"}, "response_bytes":8192
+    "sender": [
+      "robot"
+    ],
+    "method": "GET",
+    "path": "/mikrobi/v1/release",
+    "content_type": "none",
+    "bound_bytes": 0,
+    "timeout_ms": 5000,
+    "response": {
+      "200": "application/json",
+      "204": "none"
+    },
+    "response_bytes": 8192,
+    "origins": [
+      "robot"
+    ]
   },
   "artifact": {
-    "sender":["robot"], "method":"GET", "path":"/mikrobi/v1/artifacts/{id}",
-    "content_type":"none", "bound_bytes":0, "timeout_ms":120000,
-    "response":{"200":"application/octet-stream"}, "response_bytes":3670016
+    "sender": [
+      "robot"
+    ],
+    "method": "GET",
+    "path": "/mikrobi/v1/artifacts/{id}",
+    "content_type": "none",
+    "bound_bytes": 0,
+    "timeout_ms": 300000,
+    "response": {
+      "200": "application/octet-stream"
+    },
+    "response_bytes": 3670016,
+    "origins": [
+      "robot"
+    ],
+    "stall_ms": 10000
   },
   "demo_session": {
-    "sender":["demo"], "method":"POST", "path":"/mikrobi/v1/demo/session",
-    "content_type":"application/json", "bound_bytes":8192, "timeout_ms":5000,
-    "response":{"204":"none"}, "response_bytes":0
+    "sender": [
+      "demo"
+    ],
+    "method": "POST",
+    "path": "/mikrobi/v1/demo/session",
+    "content_type": "application/json",
+    "bound_bytes": 8192,
+    "timeout_ms": 5000,
+    "response": {
+      "204": "none"
+    },
+    "response_bytes": 0,
+    "origins": [
+      "demo"
+    ]
   }
 }

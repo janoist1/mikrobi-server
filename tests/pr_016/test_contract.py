@@ -7,11 +7,11 @@ from shutil import copytree
 import pytest
 
 from contracts.services.check import ServiceSchemas, expand, pin, read
-from tests.pr_016.http import decide
-from tests.pr_016.models import Job, Key, Ledger, Result, Scope, Update
-from tests.pr_016.release import Release, compatible, verified
+from tests.pr_016.http import Capture, decide
+from tests.pr_016.models import Notices, Scope
+from tests.pr_016.release import compatible, verified
 from tools.schema.__main__ import main
-from tools.schema.validator import Object, canonical
+from tools.schema.validator import Object, document
 
 ROOT = Path("contracts")
 BASE = ROOT / "services"
@@ -43,7 +43,7 @@ def test_schema_metadata() -> None:
     for name, metadata in schemas.catalog.items():
         assert metadata["sender"] and metadata["response"]
         assert metadata["bound_bytes"] > 0 and metadata["timeout_ms"] > 0
-        if name not in ("effect_step", "job_step", "http"):
+        if not name.endswith("_step") and name != "http":
             assert {c["valid"] for c in SHAPES if c["schema"] == name} == {True, False}
     for case in SHAPES:
         assert schemas.matches(case["schema"], case["sender"], case["value"]) is case["valid"], (
@@ -67,9 +67,6 @@ def test_manifest() -> None:
     assert not verified(manifest, b"abd")
     assert not verified(manifest | {"size": 4}, b"abc")
     assert not verified(manifest | {"pack": "other"}, b"abc")
-    downloading = Release().step("offer").step("download")
-    assert downloading.verify(manifest, b"abc").phase == "verified"
-    assert downloading.verify(manifest, b"ab") == downloading
 
 
 @pytest.mark.parametrize("case", HTTP["cases"], ids=lambda c: c["id"])
@@ -77,6 +74,12 @@ def test_https(case: Object) -> None:
     request = expand(HTTP, case)
     outcome = decide(ROUTES, request, now=50)
     assert outcome == case["expect"]
+    if "probe" in case:
+        client = Capture()
+        assert client.complete(outcome, request.get("lost", False)) == case["client"]
+        assert not client.may_upload
+        probe = HTTP["requests"]["vision"] | {"grant": request["grant"]}
+        assert decide(ROUTES, probe, now=51) == case["probe"]
     if isinstance(outcome, int) and outcome < 400:
         assert str(outcome) in ROUTES[case["base"]]["response"]
 
@@ -94,12 +97,12 @@ def test_route_coverage() -> None:
         409,
         413,
         415,
-        426,
         429,
         503,
         "timeout",
         "reject",
     } <= statuses
+    assert 426 not in statuses
     for name, route in ROUTES.items():
         assert route["timeout_ms"] > 0 and route["response"] and route["content_type"]
         profiles = {c["id"] for c in HTTP["cases"] if c["base"] == name}
@@ -116,56 +119,33 @@ def test_grant_consumption() -> None:
     assert decide(ROUTES, HTTP["requests"]["vision"], now=100) == 403
 
 
-def test_effect_vectors() -> None:
-    for case in read(VECTORS / "effects.json")["cases"]:
-        key = Key(Scope(**case["owner"]), "a")
-        ledger = Ledger()
-        now = 0
-        for step in case["steps"]:
-            msg = step.get("message", {})
-            match step["action"]:
-                case "call":
-                    assert msg["id"] == key.id
-                    result = ledger.call(Scope(**step["actor"]), key, msg, now)
-                    outcome = result.status
-                    if outcome == "accepted":
-                        assert result.data == canonical({"job_id": "j"})
-                case "claim":
-                    outcome = "dispatch" if ledger.claim(key, now) else "blocked"
-                case "finish":
-                    assert msg["id"] == key.id
-                    ledger.finish(key, Result(msg["status"], canonical(msg["data"])))
-                    outcome = msg["status"]
-                case "restart":
-                    ledger = ledger.restart()
-                    outcome = "restarted"
-                case "expire":
-                    now = 10
-                    ledger.expire(now)
-                    outcome = "interrupted"
-                case "cancel":
-                    ledger.interrupt(key)
-                    outcome = "interrupted"
-                case _:
-                    pytest.fail("unknown event")
-            assert outcome == step["expect"], case["id"]
+@pytest.mark.parametrize("spelling", ["1.0", "-0", "1e0", "-1", "4294967296"])
+def test_args_numbers(spelling: str) -> None:
+    schemas = ServiceSchemas(BASE, read(ROOT / "schema/control.schema.json"))
+    args = document(('{"x":[' + spelling + "]}").encode())
+    assert not schemas.matches("call", "S", SHAPES[0]["value"] | dict(args=args))
 
 
-def test_job_vectors() -> None:
-    for case in read(VECTORS / "jobs.json")["cases"]:
-        job = Job(Key(Scope(**case["owner"]), "j"))
-        for step in case["steps"]:
-            if step["action"] == "restart":
-                job = job.restart()
-                outcome = "restarted"
-            else:
+def test_registry() -> None:
+    tools = read(ROOT / "schema/control.schema.json")["$defs"]["tool"]["enum"]
+    registry = read(BASE / "catalog.json")["call"]["registry"]
+    assert set(registry) == set(tools)
+    assert set(registry.values()) == {"read", "mutation"}
+
+
+@pytest.mark.parametrize("case", read(VECTORS / "notify.json")["cases"], ids=lambda c: c["id"])
+def test_notify_vectors(case: Object) -> None:
+    notices = Notices()
+    now = 0
+    for step in case["steps"]:
+        match step["action"]:
+            case "advance":
+                now += step["ms"]
+                outcome = "advanced"
+            case "end":
+                notices.end()
+                outcome = "ended"
+            case _:
                 msg = step["message"]
-                actor = Scope(**step["actor"])
-                if step["action"] == "job":
-                    update = Update(
-                        msg["revision"], msg["state"], msg["progress"], msg.get("reason")
-                    )
-                    outcome = job.receive(actor, msg["id"], step["sender"], update)
-                else:
-                    outcome = job.ack(actor, msg["id"], step["sender"], msg["revision"])
-            assert outcome == step["expect"], case["id"]
+                outcome = notices.notify(Scope(**step["actor"]), msg["ref"], msg["sid"], now)
+        assert outcome == step["expect"]

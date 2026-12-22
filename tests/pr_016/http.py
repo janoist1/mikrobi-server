@@ -1,6 +1,7 @@
 """HTTPS fixture oracle. Only synthetic admission outcomes enter this model."""
 
 import re
+from dataclasses import dataclass
 
 from tools.schema.validator import Object
 
@@ -40,35 +41,61 @@ def decide(routes: Object, request: Object, now: int) -> int | str:
     """Match exact origin and route first. Only admitted captures consume a grant."""
     path, query, _ = request["path"].partition("?")
     target = endpoint(routes, request["method"], path)
-    if not target or request["origin"] == "other":
+    if not target or request["origin"] not in routes[target[0]]["origins"]:
         return 404
     name, resource = target
     route = routes[name]
-    if query or request.get("range"):
+    if query or request.get("range") or request.get("malformed"):
         return 400
-    if request["profile"] != request["origin"] or request["profile"] not in route["sender"]:
-        return 403
     if request.get("auth"):
         return 401
+    if request["profile"] != request["origin"] or request["profile"] not in route["sender"]:
+        return 403
     if not allowed(request, name, resource, now):
         return 403
+    if request.get("quota"):
+        return 429
+    if request.get("full"):
+        return 503
     if request["content_type"] != route["content_type"]:
         return 415
+    if request.get("declared_bytes", 0) > route["bound_bytes"]:
+        return 413
+    if name == "vision":
+        request["grant"]["used"] = True
+    return body(name, route, request)
+
+
+def body(name: str, route: Object, request: Object) -> int | str:
     if (
         request["bytes"] > route["bound_bytes"]
         or request["response_bytes"] > route["response_bytes"]
     ):
         return 413
+    if "stall_ms" in route and request.get("stall_ms", 0) >= route["stall_ms"]:
+        return "timeout"
     if request["elapsed_ms"] > route["timeout_ms"]:
         return "timeout"
+    if request.get("schema_error"):
+        return 400
     condition = request.get("condition")
+    if condition == "conflict":
+        return 409
     if condition in ("bad_digest", "size_mismatch", "wrong_target"):
         return "reject"
-    failures = {"conflict": 409, "version": 426, "quota": 429, "full": 503}
-    if condition in failures:
-        return failures[condition]
-    if name == "vision":
-        request["grant"]["used"] = True
     if name == "demo_session" or condition == "empty":
         return 204
     return 202 if condition == "queued" else 200
+
+
+@dataclass
+class Capture:
+    """One D upload per grant, regardless of S's consumption decision."""
+
+    may_upload: bool = True
+
+    def complete(self, outcome: int | str, lost: bool) -> str:
+        self.may_upload = False
+        if lost or outcome == "timeout":
+            return "unknown"
+        return "ok" if outcome in (200, 202) else "failed"

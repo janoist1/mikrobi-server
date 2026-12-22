@@ -1,67 +1,112 @@
-"""R1–R4. Exercise every event, including reset, on both sides of each commit."""
+"""R1–R4. Exercise every crash boundary and real transition mutants."""
+
+from __future__ import annotations
 
 from dataclasses import replace
+from hashlib import sha256
+from pathlib import Path
 
 import pytest
 from hypothesis import settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, rule
 
+from contracts.services.check import read
 from tests.pr_016.release import Release
+from tools.schema.validator import Object
 
-PATH = ["idle", "offered", "downloading", "verified", "pending-boot", "confirmed"]
-STEPS = ["offer", "download", "verify", "activate", "healthy"]
-EDGES = dict(zip(PATH[:-1], STEPS, strict=True))
-EVENTS = [*STEPS, "fail", "timeout", "reset", "server-down", "erase", "corrupt", "incompatible"]
+CASES = read(Path("contracts/services/vectors/release.json"))["cases"]
+OFFER = CASES[0]["steps"][0]["manifest"]
+FORWARD = {
+    "idle": "offer",
+    "offered": "download",
+    "downloading": "finish",
+    "verified": "select",
+    "selected": "reset",
+    "pending-boot": "healthy",
+}
 
 
 def check_release(state: Release) -> None:
-    assert state.fallback_valid, "lost compatible fallback"
-    assert not state.erased, "NVS erased"
-    assert not state.running_candidate or state.verified, "unverified boot"
-    assert state.running_candidate == (state.phase in ("pending-boot", "confirmed"))
-    assert state.step("server-down") == state, "remote failure changed local health"
+    assert state.marker == Release().marker, "NVS erased"
+    assert any(slot.valid and slot.confirmed and slot.content for slot in state.slots), (
+        "lost fallback"
+    )
+    running = state.slots[state.running]
+    assert running.valid and running.content, "unverified boot"
+    assert running.confirmed == (state.phase != "pending-boot")
+    assert state.slots[state.selected].valid, "unverified selection"
+    if state.phase in ("selected", "pending-boot"):
+        assert state.manifest
+        assert sha256(state.slots[state.selected].content).hexdigest() == state.manifest["sha256"]
+    assert state.step("server-down") == state, "server changed health"
     recovered = state.step("reset")
     if state.phase == "pending-boot":
-        assert recovered.phase == "rolled-back" and not recovered.running_candidate, "no rollback"
+        assert recovered.outcome == "rolled-back" and recovered.running != state.running, (
+            "no rollback"
+        )
+    elif state.phase == "selected":
+        assert recovered.phase == "pending-boot" and recovered.running == state.selected
     elif state.phase == "downloading":
-        assert recovered == Release("offered")
+        assert recovered.attempts == state.attempts + 1
+        assert recovered.phase == ("idle" if recovered.attempts == 3 else "offered")
     else:
         assert recovered == state
 
 
-@pytest.mark.parametrize("decision", ["healthy", "fail", "timeout", "reset"])
-def test_release_boundaries(decision: str) -> None:
+@pytest.mark.parametrize("case", CASES, ids=lambda c: c["id"])
+def test_release_vectors(case: Object) -> None:
     state = Release()
-    for event, expected in zip(STEPS[:-1], PATH[1:-1], strict=True):
+    check_release(state)
+    for step in case["steps"]:
+        if "elapsed_ms" in step:
+            state = state.health(step["action"] == "healthy", step["elapsed_ms"])
+        else:
+            state = state.step(step["action"], step.get("manifest"), step.get("image", "").encode())
+        assert state.phase == step["expect"]
+        for field in ("last", "outcome", "attempts", "running", "selected"):
+            if field in step:
+                assert getattr(state, field) == step[field]
         check_release(state)
-        assert state.step("incompatible") == state
-        assert state.step("corrupt") == state
-        assert state.step("erase") == state
-        if not state.verified:
-            assert state.step("activate") == state
-        state = state.step(event)
-        assert state.phase == expected
-    check_release(state)
-    assert state.health(True, 30000).phase == "confirmed"
-    assert state.health(True, 30001).phase == "rolled-back"
-    assert state.health(False, 1).phase == "rolled-back"
-    state = state.step("server-down").step(decision)
-    assert state.phase == ("confirmed" if decision == "healthy" else "rolled-back")
-    check_release(state)
 
 
-@pytest.mark.parametrize(
-    ("mutant", "reason"),
-    [
-        (replace(Release(), fallback_valid=False), "lost compatible fallback"),
-        (replace(Release(), erased=True), "NVS erased"),
-        (replace(Release("pending-boot"), running_candidate=True), "unverified boot"),
-    ],
-)
-def test_release_mutants(mutant: Release, reason: str) -> None:
-    with pytest.raises(AssertionError, match=reason):
-        check_release(mutant)
+def test_release_boundaries() -> None:
+    state = Release()
+    assert state.step("offer", OFFER | {"pack": "foreign"}) == state
+    state = state.step("offer", OFFER).step("download")
+    assert state.step("select") == state
+    failed = state.step("timeout").step("withdraw").step("offer", OFFER)
+    assert failed.attempts == 1
+    state = state.step("finish", image=b"abc").step("select")
+    assert state.running == 0 and state.selected == 1
+    state = state.step("reset")
+    assert state.health(True, 30000).outcome == "confirmed"
+    assert state.health(True, 30001).outcome == "rolled-back"
+    assert state.health(False, 1).outcome == "rolled-back"
+    assert state.step("server-down").step("healthy").running == 1
+
+
+@pytest.mark.parametrize("fault", ["NVS erased", "lost fallback", "unverified boot", "no rollback"])
+def test_release_mutants(fault: str) -> None:
+    class Mutant(Release):
+        def step(self, event: str, manifest: Object | None = None, image: bytes = b"") -> Release:
+            result = super().step(event, manifest, image)
+            if event == "download" and self.phase == "offered":
+                if fault == "NVS erased":
+                    return replace(result, marker=0)
+                if fault == "lost fallback":
+                    return replace(result, slots=(result.slots[1], result.slots[1]))
+                if fault == "unverified boot":
+                    return replace(result, running=1)
+            if fault == "no rollback" and self.phase == "pending-boot" and event == "reset":
+                return self
+            return result
+
+    state: Release = Mutant()
+    with pytest.raises(AssertionError, match=fault):
+        for event in FORWARD.values():
+            state = state.step(event, OFFER, b"abc")
+            check_release(state)
 
 
 class Releases(RuleBasedStateMachine):
@@ -71,19 +116,37 @@ class Releases(RuleBasedStateMachine):
 
     @rule()
     def advance(self) -> None:
-        phase = self.state.phase
-        if phase in EDGES:
-            self.state = self.state.step(EDGES[phase])
-            assert self.state.phase == PATH[PATH.index(phase) + 1]
+        state = self.state
+        image = b"abc" if state.slots[state.running].content != b"abc" else b"def"
+        manifest = OFFER | dict(selection=state.last + 1, sha256=sha256(image).hexdigest())
+        self.state = state.step(FORWARD[state.phase], manifest, image)
+        assert self.state.phase != state.phase
 
-    @rule(event=st.sampled_from(EVENTS))
+    @rule(
+        event=st.sampled_from(
+            [
+                "reset",
+                "timeout",
+                "stall",
+                "withdraw",
+                "replace",
+                "server-down",
+                "select",
+                "fail",
+                "finish",
+                "healthy",
+                "erase",
+            ]
+        )
+    )
     def fault_or_reorder(self, event: str) -> None:
         before = self.state
-        self.state = before.step(event)
-        if before.phase == "pending-boot" and event in ("fail", "timeout", "reset"):
-            assert self.state.phase == "rolled-back"
-        elif event not in (EDGES.get(before.phase), "reset"):
+        self.state = before.step(event, image=b"bad")
+        if event == "select" and before.phase != "verified":
             assert self.state == before
+        if before.phase == "downloading" and event in ("reset", "timeout", "stall", "finish"):
+            assert self.state.attempts == before.attempts + 1
+        assert self.state.last >= before.last
 
     @rule()
     def crash(self) -> None:
@@ -92,6 +155,8 @@ class Releases(RuleBasedStateMachine):
     @invariant()
     def boot_safety(self) -> None:
         check_release(self.state)
+        if self.state.phase == "idle" and self.state.last >= 0:
+            assert self.state.step("offer", OFFER | dict(selection=self.state.last)) == self.state
 
 
 TestReleases = Releases.TestCase
