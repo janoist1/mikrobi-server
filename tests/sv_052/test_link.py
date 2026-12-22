@@ -360,6 +360,38 @@ async def test_other_errors_are_no_end(pair: tuple[Link, socket.socket]) -> None
         await link.receive(1)
 
 
+async def test_failed_read_of_the_tail_still_ends_the_link(
+    pair: tuple[Link, socket.socket],
+) -> None:
+    link, child = pair
+    link._sock = Resetting(link._sock, ConnectionAbortedError)  # type: ignore[assignment, arg-type]
+    child.sendall(b"words")
+    child.close()
+    link.finish()
+    assert link._sock is None and not link._unread
+    with pytest.raises(ConnectionResetError):
+        await link.receive(5)
+
+
+@pytest.mark.parametrize("extra", [0, 1])
+async def test_tail_counts_beyond_the_pending_receive(
+    pair: tuple[Link, socket.socket], monkeypatch: pytest.MonkeyPatch, extra: int
+) -> None:
+    """The frame of the receiver is still in the socket when the child is reaped."""
+    monkeypatch.setattr("mikrobi.runtime_workers.link.TAIL_BYTES", 8)
+    link, child = pair
+    pending = asyncio.create_task(link.receive(4))
+    await asyncio.sleep(0)
+    child.sendall(b"last" + b"kept" * 2 + b"!" * extra)
+    child.close()
+    link.finish()
+    if extra:
+        with pytest.raises(ConnectionResetError):
+            await pending
+    else:
+        assert await pending == b"last" and await link.receive(8) == b"kept" * 2
+
+
 async def test_frame_is_copied_once(pair: tuple[Link, socket.socket]) -> None:
     link, _ = pair
     size = 1 << 18

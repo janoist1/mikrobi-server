@@ -153,15 +153,17 @@ class Link:
         """The child succeeded and was reaped. Keep its last words and free the descriptor.
 
         More than TAIL_BYTES beyond a pending read cannot be kept whole. Then
-        nothing is, and the next receive raises. What a cancelled receive left
-        counts as well.
+        nothing is, and the next receive raises, as after a failed read. What a
+        cancelled receive left counts as well.
         """
-        left = TAIL_BYTES + 1 - max(0, len(self._unread) - (self._wanted or 0))
+        left = TAIL_BYTES + 1 + (self._wanted or 0) - len(self._unread)
         try:
             while left > 0 and self._sock is not None and (size := self._read(left)):
                 left -= size
         except BlockingIOError:
             pass
+        except OSError:
+            left = 0  # What is missing is unknown. The caller still has to release the lease.
         self._release()
         if left <= 0:
             self._tear()

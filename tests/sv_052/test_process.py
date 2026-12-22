@@ -366,7 +366,7 @@ async def test_native_samples_are_printed_before_they_are_judged(
     valid, over, worst = (109, 0, 1_000) if breaks else (110, 1, 100_001)
     assert capsys.readouterr().out == (
         f"silent abort | valid={valid}/110 over 100000 us={over}"
-        f" p50=1000 p95=1000 p99=1000 max={worst} us\n"
+        f" p50=1000.0 p95=1000 p99=1000 max={worst} us\n"
     )
 
 

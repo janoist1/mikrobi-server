@@ -230,7 +230,7 @@ def spread(took: list[int], limit: int, total: int) -> str:
         return text
     took = sorted(took)
     p95, p99 = (took[-(-len(took) * p // 100) - 1] for p in (95, 99))
-    return f"{text} p50={median(took):g} p95={p95} p99={p99} max={took[-1]} us"
+    return f"{text} p50={median(took):.1f} p95={p95} p99={p99} max={took[-1]} us"
 
 
 @contextmanager
@@ -259,15 +259,13 @@ async def ends_with(work: LinkedWork, first: int, took: list[int]) -> None:
                 await asyncio.sleep(0)
                 assert lease._child and session.peer_cancel(lease._fence, "ack")
                 assert lease.link._sock is None  # In the step of the fence.
-                assert await pending == b"" and await session.settled()
+                assert await pending == b""
+                settled = await session.settled()
                 start = session.trace.markers["server_abort_received"]
                 stop = session.trace.markers["server_abort_local_work_stopped"]
-                assert (
-                    start is not None
-                    and stop is not None
-                    and not session.trace.counters.get("timeouts")
-                )
+                assert start is not None and stop is not None
                 took.append(stop - start)
+                assert settled and not session.trace.counters.get("timeouts")
                 await refilled(pool, lease)
                 idle = idle or descriptors()
                 assert descriptors() == idle
