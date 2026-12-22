@@ -45,6 +45,12 @@ PROCESS_STATE_GRANTS = """
     os.O_NONBLOCK os.O_RDONLY os.fstat os.fsync os.geteuid os.replace os.unlink stat.S_ISREG
     logging os.O_WRONLY os.close os.dup os.dup2 os.open os.write sys threading
 """.split()
+OPUS_ADAPTER = "src/mikrobi/media/codec/opus.py"
+OPUS_GRANTS = """
+    ctypes.c_int16 opuslib_next.APPLICATION_AUDIO opuslib_next.OpusError
+    opuslib_next.api.ctl.set_bitrate opuslib_next.api.decoder opuslib_next.api.encoder
+    opuslib_next.api.libopus
+""".split()
 ADAPTER_STDLIB = (
     NETWORK_GRANTS
     + PROCESS_GRANTS
@@ -149,7 +155,8 @@ def check_edges(
     modules = {path.as_posix(): module_name(path) for path in paths}
     grants = adapter_imports or {}
     if grants.keys() - modules.keys() or any(
-        not set(entries).issubset(ADAPTER_STDLIB) for entries in grants.values()
+        not set(entries).issubset(OPUS_GRANTS if file == OPUS_ADAPTER else ADAPTER_STDLIB)
+        for file, entries in grants.items()
     ):
         raise ValueError(
             "adapter grants require exact authored files and approved capability imports"
@@ -196,8 +203,10 @@ def check_edges(
                         )
                     graph[owner].add(edge)
                 continue
-            ordinary = target in rules[owner] and (
-                top not in sys.stdlib_module_names or target in COMPONENT_STDLIB
+            ordinary = (
+                top != "opuslib_next"
+                and target in rules[owner]
+                and (top not in sys.stdlib_module_names or target in COMPONENT_STDLIB)
             )
             if not ordinary and target not in allowed:
                 raise ValueError(f"{path}:{line}: forbidden import {target} from {owner}")

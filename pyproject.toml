@@ -186,6 +186,15 @@ critical_patterns = [
     "typing.Protocol",
 ]
 "mikrobi.media" = ["collections.deque", "math.isfinite", "time.monotonic"]
+"mikrobi.media.codec" = ["collections.abc.Callable", "dataclasses.dataclass", "mikrobi.__init__"]
+"mikrobi.media.input" = [
+    "collections.abc.Callable",
+    "dataclasses.dataclass",
+    "math.isfinite",
+    "mikrobi.__init__",
+    "mikrobi.media.codec",
+    "typing.Protocol",
+]
 "mikrobi.providers" = ["asyncio.CancelledError", "asyncio.timeout", "typing.Protocol"]
 "mikrobi.dialogue" = ["dataclasses.dataclass", "enum.Enum"]
 "mikrobi.tools" = ["collections.abc.Callable", "typing.Protocol"]
@@ -203,6 +212,15 @@ critical_patterns = [
 
 [tool.mikrobi.quality.adapter_imports]
 # Exact repository file paths and exact imported modules or members.
+"src/mikrobi/media/codec/opus.py" = [
+    "ctypes.c_int16",
+    "opuslib_next.APPLICATION_AUDIO",
+    "opuslib_next.OpusError",
+    "opuslib_next.api.ctl.set_bitrate",
+    "opuslib_next.api.decoder",
+    "opuslib_next.api.encoder",
+    "opuslib_next.api.libopus",
+]
 "src/mikrobi/runtime/diagnostics.py" = [
     "logging",
     "os.O_WRONLY",

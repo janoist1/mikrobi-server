@@ -1,15 +1,17 @@
 """Loopback policy active before pytest imports any project code."""
 
+import ctypes.util
 import ipaddress
 import socket
 import sys
 from collections.abc import Callable
 from functools import partial, wraps
+from pathlib import Path
 from types import FrameType
 from typing import Any
 
 from tools.gates.inventory import PACKAGE, ROOT
-from tools.gates.source import NETWORK_GRANTS, PROCESS_GRANTS
+from tools.gates.source import NETWORK_GRANTS, OPUS_ADAPTER, PROCESS_GRANTS
 
 
 class NetworkBlocked(PermissionError):
@@ -52,12 +54,39 @@ def process_event(event: str) -> bool:
     )
 
 
-def audit(event: str, args: tuple[object, ...], *, network: set[str], process: set[str]) -> None:
-    if event == "socket.connect" or process_event(event):
+def opus_library() -> str:
+    if sys.platform == "darwin":
+        # Match the binding's two Homebrew prefixes, in its search order.
+        for prefix in ("opt/homebrew", "usr/local"):
+            library = Path(ROOT.anchor) / prefix / "lib/libopus.dylib"
+            if library.is_file():
+                return str(library)
+        raise FileNotFoundError("Homebrew libopus required")
+    return "libopus.so.0"
+
+
+def audit(
+    event: str,
+    args: tuple[object, ...],
+    *,
+    network: set[str],
+    process: set[str],
+    opus: str | None = None,
+) -> None:
+    if event in {"socket.connect", "ctypes.dlopen"} or process_event(event):
         frame: FrameType | None = sys._getframe().f_back
         while frame is not None:
             path = frame.f_code.co_filename.removeprefix(f"{ROOT}/")
             if path.startswith(f"{PACKAGE}/"):
+                if event == "ctypes.dlopen":
+                    if (
+                        frame.f_code.co_filename == str(ROOT / OPUS_ADAPTER)
+                        and len(args) == 1
+                        and type(args[0]) is str
+                        and args[0] == opus
+                    ):
+                        return
+                    break
                 if path not in (network if event == "socket.connect" else process):
                     raise NetworkBlocked(f"unowned production capability: {event}")
                 break
@@ -95,7 +124,12 @@ def install(grants: dict[str, list[str]]) -> None:
         for catalog in (NETWORK_GRANTS, PROCESS_GRANTS)
     )
 
-    sys.addaudithook(partial(audit, network=network, process=process))
+    opus = opus_library() if "opuslib_next.api.libopus" in grants.get(OPUS_ADAPTER, ()) else None
+    if opus is not None and sys.platform == "linux":
+        # Linux find_library normally spawns ldconfig and linkers, forbidden here.
+        lookup = ctypes.util.find_library
+        ctypes.util.find_library = lambda name: opus if name == "opus" else lookup(name)
+    sys.addaudithook(partial(audit, network=network, process=process, opus=opus))
     # Native socket methods can decode addresses before their audit events.
     for name, index in (
         ("bind", 0),

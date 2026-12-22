@@ -289,6 +289,8 @@ Inventory legacy authorization semantics by schema only. Bind the existing devic
 
 **Own** `src/mikrobi/media/input/`
 
+**Status** Implemented in W1, see [evidence](evidence/SV-011.md).
+
 Decode mono Opus, reblock to 512-sample Silero windows, carry recurrent state per stream and separate VAD gain from ASR input.
 
 - **Accept** No sample loss at 20/40/60 ms across chunk boundaries. Silence and transport gap differ. Interleaved sessions match independent runs.

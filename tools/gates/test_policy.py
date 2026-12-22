@@ -25,6 +25,8 @@ REQUIRED_TESTS = {
     *REQUIRED_PROPERTIES,
     "tests/test_quality.py::test_external_network_is_blocked",
     "tests/test_quality.py::test_loopback_works",
+    "tests/sv_011/test_codec.py::test_stream_history",
+    "tests/sv_011/test_policy.py::test_native_load_is_file_and_library_scoped",
 }
 
 
