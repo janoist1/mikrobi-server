@@ -56,11 +56,7 @@ class Other:
                     return
                 self.aborted = False
                 keep = await self.answer()
-                if self.aborted and self.fault not in (
-                    "missing stop",
-                    "live stop",
-                    "stop before ack",
-                ):
+                if self.aborted and self.fault not in NO_STOP_REPORT:
                     stamp = self.clock.now + 1
                     if self.fault == "backdated stop":
                         stamp -= 2000
