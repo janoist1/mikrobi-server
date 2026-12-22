@@ -259,6 +259,8 @@ Build the per-socket mailbox, ordered writer, structured turn lifetime and numer
 
 **Own** `src/mikrobi/runtime_workers/`
 
+**Status** Implemented in W1, see [evidence](evidence/SV-052.md).
+
 Split worker admission, native thread bridges, cancel dispatch and hard isolation from the session mailbox. Give work a turn epoch, lease and deadline. Prepare killable containment for blocking work that cannot cancel within budget.
 
 - **Accept** At forced saturation, queued/running jobs remain inside caps. Mock stuck work has no live local execution by 100 ms from cancellation. No slot is handed out while prior work still owns it. Replace a terminated worker only after exit. Reject unverifiable hangs rather than carrying work into another turn.

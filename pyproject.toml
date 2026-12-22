@@ -93,6 +93,7 @@ branch_modules = [
     "src/mikrobi/runtime/lifecycle.py",
     "src/mikrobi/runtime/service.py",
     "src/mikrobi/runtime/signals.py",
+    "src/mikrobi/runtime_workers/pool.py",
     "src/mikrobi/sessions/core/mailbox.py",
     "src/mikrobi/sessions/core/ports.py",
     "src/mikrobi/sessions/core/session.py",
@@ -115,6 +116,7 @@ critical_patterns = [
     "mikrobi.runtime.lifecycle",
     "mikrobi.runtime.service",
     "mikrobi.runtime.signals",
+    "mikrobi.runtime_workers.pool",
     "mikrobi.sessions.core",
     "mikrobi.sessions.resume",
     "mikrobi.sessions.*transition*",
@@ -184,6 +186,21 @@ critical_patterns = [
 ]
 "mikrobi.adapters.__init__" = []
 "mikrobi.adapters.v1" = ["dataclasses.dataclass", "enum.Enum", "json.dumps", "json.loads"]
+"mikrobi.runtime_workers" = [
+    "asyncio.CancelledError",
+    "asyncio.Event",
+    "asyncio.Task",
+    "asyncio.get_running_loop",
+    "asyncio.timeout",
+    "mikrobi.__init__",
+    "mikrobi.identity",
+    "mikrobi.metrics",
+    "mikrobi.metrics.trace",
+    "mikrobi.sessions",
+    "mikrobi.sessions.core",
+    "threading.Lock",
+    "typing.Protocol",
+]
 "mikrobi.adapters.v1.media" = [
     "collections.abc.Callable",
     "dataclasses.dataclass",
@@ -339,6 +356,19 @@ critical_patterns = [
 
 [tool.mikrobi.quality.adapter_imports]
 # Exact repository file paths and exact imported modules or members.
+"src/mikrobi/runtime_workers/process.py" = [
+    "asyncio.create_subprocess_exec",
+    "asyncio.subprocess",
+    "sys",
+]
+"src/mikrobi/runtime_workers/child.py" = [
+    "importlib.import_module",
+    "os.close",
+    "os.dup",
+    "os.dup2",
+    "os.write",
+    "sys",
+]
 "src/mikrobi/providers/gateway/client.py" = ["asyncio.create_connection"]
 "src/mikrobi/media/codec/opus.py" = [
     "ctypes.c_int16",
