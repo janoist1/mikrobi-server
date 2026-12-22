@@ -87,6 +87,12 @@ branch_modules = [
     "src/mikrobi/media/output/pace.py",
     "src/mikrobi/media/output/stream.py",
     "src/mikrobi/metrics/trace.py",
+    "src/mikrobi/providers/asr/azure.py",
+    "src/mikrobi/providers/asr/double.py",
+    "src/mikrobi/providers/asr/phrases.py",
+    "src/mikrobi/providers/asr/turn.py",
+    "src/mikrobi/providers/asr/wire.py",
+    "src/mikrobi/providers/asr/worker.py",
     "src/mikrobi/providers/gateway/client.py",
     "src/mikrobi/providers/gateway/resolver.py",
     "src/mikrobi/runtime/config.py",
@@ -124,6 +130,7 @@ critical_patterns = [
     "mikrobi.sessions.*transition*",
     "mikrobi.sessions.*abort*",
     "mikrobi.sessions.*fenc*",
+    "mikrobi.providers.asr",
     "mikrobi.providers.cancel",
     "mikrobi.tools.registry",
     "mikrobi.providers.gateway.client",
@@ -288,6 +295,26 @@ critical_patterns = [
     "mikrobi.sessions.core",
 ]
 "mikrobi.providers" = ["asyncio.CancelledError", "asyncio.timeout", "typing.Protocol"]
+"mikrobi.providers.asr" = [
+    "asyncio.Event",
+    "asyncio.Task",
+    "asyncio.TaskGroup",
+    "collections.abc.Callable",
+    "collections.abc.Iterable",
+    "collections.deque",
+    "dataclasses.dataclass",
+    "enum.Enum",
+    "enum.StrEnum",
+    "json.dumps",
+    "json.loads",
+    "mikrobi.__init__",
+    "mikrobi.identity",
+    "mikrobi.sessions.core",
+    "threading.Lock",
+    "typing.Any",
+    "typing.Protocol",
+    "unicodedata.normalize",
+]
 "mikrobi.providers.gateway" = [
     "collections.abc.Iterable",
     "dataclasses.dataclass",
@@ -373,6 +400,8 @@ critical_patterns = [
     "os.write",
     "sys",
 ]
+# The SDK import and its start waiter run only in the contained worker process.
+"src/mikrobi/providers/asr/azure.py" = ["importlib.import_module", "threading"]
 "src/mikrobi/providers/gateway/client.py" = ["asyncio.create_connection"]
 "src/mikrobi/media/codec/opus.py" = [
     "ctypes.c_int16",

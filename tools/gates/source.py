@@ -20,6 +20,7 @@ COMPONENT_STDLIB = """
     enum.StrEnum faulthandler.dump_traceback_later hashlib.sha256 hmac.compare_digest json.dumps
     json.loads math.isfinite signal.SIGINT signal.SIGTERM signal.signal sys.argv time.monotonic
     threading.Lock time.monotonic_ns typing.Any typing.Protocol typing.TypedDict
+    unicodedata.normalize
 """.split()
 LOOP_NETWORK = """
     add_reader add_writer connect_accepted_socket create_connection create_datagram_endpoint

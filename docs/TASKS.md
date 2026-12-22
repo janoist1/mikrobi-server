@@ -307,6 +307,8 @@ Decode mono Opus, reblock to 512-sample Silero windows, carry recurrent state pe
 
 **Own** `src/mikrobi/providers/asr/`
 
+**Status** Implemented in W1, see [evidence](evidence/SV-012.md).
+
 Start one recognizer per turn with bounded PCM, callbacks, partial freshness, per-scope phrases and eligible empty-result retry.
 
 - **Accept** An eligible empty stream retries once. Late final is fenced, recognizer closes on error and no phrase set crosses scopes. The speech SDK approved by the owner (`azure-speech-sdk` in the provenance ledger) must pass its pinned ARM64 import smoke. Until then the recognizer double is the only adapter.
