@@ -35,7 +35,11 @@ QUIET = bytes(len(VOICE))
 SPOKEN_MS = 600
 LONG = Trial(1_000, 3_600 * SECOND)
 WALL_S = 10  # A turn or session that never ends fails here, a scenario takes under 1 s.
-MODEL = ("server_reply_dispatched", "server_first_model_text")
+MODEL = (
+    "server_reply_dispatched",
+    "server_first_model_text",
+    "server_first_speakable_segment",
+)
 DIRECT = tuple(name for name in SPEECH if name not in MODEL)
 
 

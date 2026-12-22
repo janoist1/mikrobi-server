@@ -10,6 +10,7 @@ from addon.speech.path import GREETING, Providers
 from mikrobi.media.codec.opus import Encoder
 from mikrobi.media.endpoint.decide import Policy
 from mikrobi.media.input.vad import EnergyVad
+from mikrobi.metrics.trace import SPEECH
 from mikrobi.providers.asr.double import ScriptedRecognizer
 from mikrobi.providers.asr.phrases import Source
 from mikrobi.providers.asr.ports import Emit
@@ -163,7 +164,7 @@ async def test_greeting_call_and_farewell_need_no_model() -> None:
         rig.greet()
         assert (await rig.run())[-1] == "turn_end:ok:listen"
         assert missing(rig, GREETING) == []
-        assert rig.markers().keys().isdisjoint({*DIRECT} - {*GREETING})
+        assert rig.markers().keys().isdisjoint({*SPEECH} - {*GREETING})
         for text, following in (("Robi?", "listen"), ("Köszi, menj aludni!", "sleep")):
             await rig.ask(text)
             assert (await rig.run())[-1] == f"turn_end:ok:{following}"

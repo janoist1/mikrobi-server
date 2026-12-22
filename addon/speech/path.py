@@ -53,8 +53,8 @@ from mikrobi.providers.tts.text import Segment, Segmenter
 from mikrobi.sessions.core.ports import Clock, Fence
 from mikrobi.sessions.core.session import Session
 
-# A greeting has no upload, recognition or model.
-GREETING = SPEECH[SPEECH.index("server_first_speakable_segment") :]
+# A greeting has no upload, recognition or model text to segment. metrics-v1.0 omits those.
+GREETING = SPEECH[SPEECH.index("server_synthesis_requested") :]
 
 
 class TrialOver(Exception):
