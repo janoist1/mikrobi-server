@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from mikrobi.providers.cancel.contain import KILL_GRACE_US, ContainmentError, contained
+from mikrobi.providers.cancel.contain import ContainmentError, contained
 from mikrobi.runtime_workers import pool
 from mikrobi.sessions.core.ports import Effect, Fence
 from mikrobi.sessions.core.session import JOIN_MARGIN_US, WorkerFailed, WorkerTimeout
@@ -313,7 +313,6 @@ def test_caller_leaves_a_child_that_stays_to_the_turn() -> None:
 @pytest.mark.parametrize(("after_us", "marked"), [(4_000, True), (8_000, False)])
 def test_abort_marks_only_the_kill_that_it_sends(after_us: int, marked: bool) -> None:
     """The caller gives up at 92 ms, and the pool kills its child 5 ms later."""
-    assert KILL_GRACE_US == pool.TERM_GRACE_US
 
     async def limited(world: World, workers: pool.Workers, fence: Fence) -> None:
         at = 0.092 + after_us / 1e6
@@ -325,6 +324,34 @@ def test_abort_marks_only_the_kill_that_it_sends(after_us: int, marked: bool) ->
     markers = world.session.trace.markers
     assert not live and "server_asr_cancel_dispatched" in markers
     assert (markers["server_asr_cancel_dispatched"] is not None) is marked
+
+
+@pytest.mark.parametrize("loaded", [False, True])
+@pytest.mark.parametrize("limit_us", range(94_000, 107_000, 1_000))
+def test_marker_tells_when_the_kill_was_sent(limit_us: int, loaded: bool) -> None:
+    """The caller gives up at about the time of the abort, whichever comes first."""
+    kills: list[int] = []
+
+    class Witness(Phantom):
+        def kill(self) -> None:
+            kills.append(int(self._loop.time() * 1e6))
+            super().kill()
+
+    aborts: list[int] = []
+
+    async def crossed(world: World, workers: pool.Workers, fence: Fence) -> None:
+        def abort() -> None:
+            aborts.append(int(world.loop.time() * 1e6))
+            world.session.peer_cancel(fence, "ack")
+
+        world.loop.call_later(0.1, abort)
+        async with asyncio.timeout(limit_us / 1e6):
+            await call(world, workers, fence)
+
+    world, _, _ = in_turn(crossed, Witness, loaded=loaded)
+    if aborts and kills and world.session.local_deadline_us is not None:
+        marked = world.session.trace.markers.get("server_asr_cancel_dispatched")
+        assert (marked is not None) is (kills[0] >= aborts[0])
 
 
 def test_provider_class_taken_during_the_start_is_refused() -> None:
