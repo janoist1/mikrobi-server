@@ -198,8 +198,9 @@ async def test_error_of_the_driver_is_not_hidden_by_eof(monkeypatch: pytest.Monk
         raise TypeError("driver bug")
 
     monkeypatch.setattr("tests.harness.scenario.listen", fail)
-    with pytest.raises(TypeError, match="driver bug"):
+    with pytest.raises(TypeError, match="driver bug") as error:
         await exchange(Run("normal", seed=1), Other())
+    assert "EOFError" in error.value.__notes__
 
 
 @pytest.mark.asyncio
@@ -228,4 +229,4 @@ async def test_both_assertions() -> None:
             asyncio.create_task(fail("server failure")),
             asyncio.create_task(fail("device failure")),
         )
-    assert "device failure" in error.value.__notes__
+    assert "AssertionError device failure" in error.value.__notes__

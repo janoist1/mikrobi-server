@@ -195,15 +195,14 @@ async def supervise(
     tasks = (serving, driving)
     try:
         await watch.run.clock.pump(done, io=watch.io)
-        errors = [t.exception() for t in tasks if t.done() and not t.cancelled()]
-        assertions = [error for error in errors if isinstance(error, AssertionError)]
-        if assertions:
-            for other in assertions[1:]:
-                assertions[0].add_note(str(other))
-            raise assertions[0]
-        # The end of one side often only follows from an error of the other one.
-        for error in sorted(filter(None, errors), key=lambda e: isinstance(e, EOFError)):
-            raise error
+        errors = [e for t in tasks if t.done() and not t.cancelled() and (e := t.exception())]
+        # A finding comes first. The end of one side often only follows from the other's error.
+        errors.sort(key=lambda e: (not isinstance(e, AssertionError), isinstance(e, EOFError)))
+        for other in errors[1:]:
+            text = str(other) if isinstance(other, AssertionError) else ""
+            errors[0].add_note(f"{type(other).__name__} {text}".rstrip())
+        if errors:
+            raise errors[0]
         if any(t.cancelled() for t in tasks):
             raise EOFError
     except BaseException as error:
