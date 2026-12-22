@@ -403,6 +403,8 @@ Compose the real provider path under trial limits with physical tools disabled. 
 
 **Own** `src/mikrobi/adapters/v1/hello/`
 
+**Status** Implemented in W1, see [evidence](evidence/SV-019.md).
+
 Implement authenticated path and subprotocol, feature intersection, frame offers, byte limits and deny-by-default admission.
 
 - **Accept** All valid PR-005 offers select shared profiles. Unknown major, overlap, invalid client, expired auth and pre-hello media rejected.

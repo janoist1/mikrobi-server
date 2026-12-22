@@ -27,8 +27,8 @@ from tools.gates.inventory import ROOT, inventory, is_authored, size_check
 from tools.gates.network import NetworkBlocked
 from tools.gates.run_tests import CONFIG, clean_env, require_reports, validate_test_counts
 from tools.gates.source import LOOP_CAPABILITIES, check_edges, check_exclusions
+from tools.gates.test_policy import REQUIRED_PROPERTIES, enforce_examples
 from tools.gates.test_policy import TestPolicy as GateTestPolicy
-from tools.gates.test_policy import enforce_examples
 
 SMOKE = Path("src/mikrobi/gate_smoke.py")
 
@@ -99,11 +99,13 @@ def test_coverage_finalization_warnings_fail(
 
 
 def test_skips_and_inconsistent_test_evidence_fail(tmp_path: Path) -> None:
-    evidence = {"collected": 18, "passed": 18, "minimum_examples": 200, "properties": 2}
+    required = len(REQUIRED_PROPERTIES)
+    evidence = {"collected": 18, "passed": 18, "minimum_examples": 200, "properties": required}
     validate_test_counts(evidence)
     for bad in (
         dict.fromkeys(evidence, 0),
         {**evidence, "passed": 4},
+        {**evidence, "properties": required - 1},
         {**evidence, "properties": 19},
         {**evidence, "minimum_examples": 199},
     ):
@@ -114,10 +116,7 @@ def test_skips_and_inconsistent_test_evidence_fail(tmp_path: Path) -> None:
     policy = GateTestPolicy(output)
     policy.passed = {f"test_{i}" for i in range(18)}
     policy.collected = policy.passed.copy()
-    policy.examples = {
-        "tests/test_gate_smoke.py::test_positive": 200,
-        "tests/test_gate_smoke.py::TestSignCounter::runTest": 200,
-    }
+    policy.examples = dict.fromkeys(REQUIRED_PROPERTIES, 200)
     for i in range(4, 18):
         policy.pytest_runtest_logreport(
             Mock(when="teardown", passed=False, skipped=True, nodeid=f"test_{i}")

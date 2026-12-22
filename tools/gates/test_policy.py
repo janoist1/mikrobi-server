@@ -20,6 +20,8 @@ EXECUTION: Any = vars(core)["StateForActualGivenExecution"]  # Created once per 
 REQUIRED_PROPERTIES = {
     "tests/test_gate_smoke.py::test_positive": "property",
     "tests/test_gate_smoke.py::TestSignCounter::runTest": "stateful",
+    "tests/sv_019/test_control.py::test_round_trip": "property",
+    "tests/sv_019/test_negotiation.py::test_shared_limits": "property",
 }
 REQUIRED_TESTS = {
     *REQUIRED_PROPERTIES,
@@ -27,6 +29,9 @@ REQUIRED_TESTS = {
     "tests/test_quality.py::test_loopback_works",
     "tests/sv_011/test_codec.py::test_stream_history",
     "tests/sv_011/test_policy.py::test_native_load_is_file_and_library_scoped",
+    "tests/sv_019/test_admission.py::test_silent_timeout",
+    "tests/sv_019/test_admission.py::test_replacement_at_commit",
+    "tests/sv_019/test_admission.py::test_native_scope_and_commit",
 }
 
 

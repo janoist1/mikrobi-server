@@ -71,6 +71,9 @@ statement_min = 85
 branch_min = 90
 branch_modules = [
     "src/mikrobi/gate_smoke.py",
+    "src/mikrobi/adapters/v1/control.py",
+    "src/mikrobi/adapters/v1/hello/admission.py",
+    "src/mikrobi/adapters/v1/hello/negotiation.py",
     "src/mikrobi/identity/admission.py",
     "src/mikrobi/identity/credentials.py",
     "src/mikrobi/identity/directory.py",
@@ -90,6 +93,8 @@ branch_modules = [
 ]
 critical_patterns = [
     "mikrobi.gate_smoke",
+    "mikrobi.adapters.v1.control",
+    "mikrobi.adapters.v1.hello",
     "mikrobi.identity",
     "mikrobi.identity_migration",
     "mikrobi.runtime.config",
@@ -161,6 +166,21 @@ critical_patterns = [
 ]
 "mikrobi.adapters.__init__" = []
 "mikrobi.adapters.v1" = ["dataclasses.dataclass", "enum.Enum", "json.dumps", "json.loads"]
+"mikrobi.adapters.v1.control" = ["json.loads", "math.isfinite"]
+"mikrobi.adapters.v1.hello" = [
+    "asyncio.CancelledError",
+    "asyncio.TaskGroup",
+    "collections.abc.AsyncIterator",
+    "collections.abc.Callable",
+    "contextlib.asynccontextmanager",
+    "dataclasses.dataclass",
+    "enum.Enum",
+    "json.dumps",
+    "mikrobi.__init__",
+    "mikrobi.adapters.v1.control",
+    "mikrobi.identity",
+    "mikrobi.sessions.core",
+]
 "mikrobi.sessions" = ["asyncio.CancelledError", "asyncio.Queue", "asyncio.TaskGroup", "time.monotonic"]
 "mikrobi.sessions.core" = [
     "asyncio.CancelledError",
