@@ -32,6 +32,10 @@ INTERRUPT_BURST = 32
 CLEANUP_CUTOFF_US = ABORT_US - WAKE_MARGIN_US - JOIN_PASSES * PASS_US
 
 
+class WorkerTimeout(TimeoutError):
+    """A lease already dispatched failure against its original fence."""
+
+
 @dataclass(slots=True, eq=False, repr=False)
 class CancelHook:
     """Release on the owner loop. Only the dispatched registration may
@@ -263,13 +267,14 @@ class Session:
     def retire(self, stream: Fence) -> bool:
         if stream is not self._stream or not self.live(stream) or self._writer.pending(stream):
             return False
+        # Seal queued executor entries before withdrawing their stream.
+        for token, retire in tuple(self._workers.values()):
+            if token is stream:
+                retire()
         self.trace.finish_output()
         self._stream = None
         assert self._latest is not None
         self._mail.bind(self.trace, self._latest)
-        for token, purged in tuple(self._workers.values()):
-            if token is stream:
-                purged()
         return True
 
     def post(self, fence: Fence, effect: Effect, priority: Priority = Priority.NORMAL) -> bool:
@@ -338,7 +343,9 @@ class Session:
             if not self.spawn(token, main):
                 return
         if self.live(token):
-            assert end is not None
+            if end is None:  # Main work must still supply a terminal after a retired wait.
+                self._fail(token)
+                return
             self._finishing = True
             self._mail.bind(self.trace)
             terminal = Write(token, end, Priority.CLOSE, self._clock.now, self.trace)
@@ -365,6 +372,9 @@ class Session:
             owner = self._latest
             try:
                 await child(fence)
+            except WorkerTimeout:
+                # The lease owns failure dispatch. A joiner may have a broader fence.
+                return
             except (Exception, CancelledError):
                 self._fail(owner)
 
@@ -382,7 +392,15 @@ class Session:
         self._children = None
         if self.trace.markers.get("server_abort_received") is not None:
             self.trace.mark("server_abort_local_work_stopped")
+            self._check_cleanup_limit()
         self._stopped.set()
+
+    def _check_cleanup_limit(self) -> None:
+        # Either join or the next interrupt can observe the overrun first.
+        limit = self.local_deadline_us
+        if not self._closed and limit is not None and self._clock.now > limit:
+            self.trace.increment("timeouts")
+            self.close(1011)
 
     def on_cancel(
         self, fence: Fence, provider: str, dispatch: Callable[[int], None]
@@ -412,6 +430,7 @@ class Session:
             self.close(1011)
         elif announcement is not None:
             self._queue_control(announcement)
+        preserve_window = self._waiting or bool(self._workers)
         for worker in tuple(self._workers):
             worker.cancel(self.local_deadline_us)
         if self._task is None:
@@ -420,7 +439,9 @@ class Session:
             self._joined(self._task)
         else:
             self._cancel_members()
-            self._cutoff = self._group.create_task(self._interrupt(self._task, start))
+            self._cutoff = self._group.create_task(
+                self._interrupt(self._task, start, preserve_window)
+            )
         pending = tuple(self._dispatch.values())
         self._dispatch.clear()
         for hook in pending:
@@ -431,16 +452,18 @@ class Session:
         for member in tuple(self._running):
             member.cancel()
 
-    async def _interrupt(self, task: Task[None], start: int) -> None:
-        """Reserve the full unwind and join budget even after a quiet start."""
+    async def _interrupt(self, task: Task[None], start: int, preserve_window: bool) -> None:
+        """Force unwind early. Worker exit and the peer's ack have independent limits."""
         await wait_until(self._clock, start + CLEANUP_CUTOFF_US)
         if self._task is task and not task.done():
-            self.trace.increment("timeouts")
-            self.close(1011)
+            if not preserve_window:
+                self.trace.increment("timeouts")
+                self.close(1011)
             # Each cancellation can enter another finally. Yield directly to
             # ready tasks without scheduling a new timer per nesting level.
             passes = 0
             while not task.done():
+                self._check_cleanup_limit()
                 self._cancel_members()
                 passes += 1
                 if passes < INTERRUPT_BURST:

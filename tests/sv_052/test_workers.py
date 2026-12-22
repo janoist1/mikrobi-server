@@ -116,8 +116,10 @@ async def test_no_handoff_until_wait(children: list[Stuck]) -> None:
         assert child.actions == ["start", "terminate", "kill"] and observed.is_set()
         assert pool.usage == (0, 1) and len(children) == 1
         assert not second.try_acquire(g, 500_000, blocking)
+        # The caller's 70 ms cutoff has passed, but exit still owns the slot.
+        with pytest.raises(TimeoutError):
+            await lease.join()
         original_wait.set()
-        await lease.join()
         await settle()
         assert child.actions[-1] == "wait" and len(children) == 2
         assert second.try_acquire(g, 500_000, blocking)

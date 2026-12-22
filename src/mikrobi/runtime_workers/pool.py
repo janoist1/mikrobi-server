@@ -7,7 +7,7 @@ from mikrobi.identity.principals import DemoPrincipal
 from mikrobi.metrics.trace import Trace
 from mikrobi.runtime_workers.process import Child, prewarm
 from mikrobi.sessions.core.ports import Clock, Effect, Fence, wait_until
-from mikrobi.sessions.core.session import PASS_US, Session
+from mikrobi.sessions.core.session import PASS_US, Session, WorkerTimeout
 from mikrobi.sessions.core.writer import ABORT_US, WAKE_MARGIN_US
 
 # Waking the expiry alarm and resuming its joiners are both local actions.
@@ -180,7 +180,7 @@ class Admission:
         if not session.spawn(fence, lease._run):
             lease._withdraw()
             return None
-        session._workers[lease] = (fence, lease._purged)
+        session._workers[lease] = (fence, lease._retire)
         lease._trace.queue(self._pool._sample(lease._trace), 0)
         # Session.spawn may skip the body on retirement or cancellation before
         # first entry. Its first step is already ahead of us on the ready queue.
@@ -204,7 +204,6 @@ class Lease:
         self._pool = pool
         self._clock = pool.clock
         self._session = session
-        self._turn = session._latest
         self._fence = fence
         self._trace = session.trace
         self._deadline = deadline
@@ -214,6 +213,7 @@ class Lease:
         self._child: Child | None = None
         self._started = self._entered = self._exited = False
         self._failed = self._sealed = self._expired = False
+        self._retired = False
         self._pending = 0
         self._lock = Lock()
         self._result = Event()
@@ -246,11 +246,13 @@ class Lease:
         finally:
             self._settle()
 
-    def _purged(self) -> None:
-        # The session has removed every pending entry for the retired stream.
+    def _retire(self) -> None:
+        # Session.retire purges the mailbox in this same loop step. Compete
+        # with thread entry under its lock before the stream can be replaced.
         with self._lock:
+            self._sealed = self._retired = True
             self._pending = 0
-        self._settle()
+        self.cancel(self._clock.now + ABORT_US)
 
     def _withdraw(self) -> None:
         if not self._started and not self._exited:
@@ -259,7 +261,7 @@ class Lease:
     async def join(self) -> None:
         await self._result.wait()
         if self._expired:
-            raise TimeoutError
+            raise WorkerTimeout
 
     async def _run(self, fence: Fence) -> None:
         if self._sealed:
@@ -289,7 +291,7 @@ class Lease:
                 if self._limit is None:
                     self.cancel(self._clock.now + ABORT_US)
         if self._failed:
-            raise RuntimeError("worker failed")
+            self._session._fail(fence)
 
     def _submit_short(self) -> None:
         loop = get_running_loop()
@@ -372,7 +374,8 @@ class Lease:
         self._trace.increment("timeouts")
         self._expired = True
         self._result.set()
-        self._session._fail(self._turn)
+        if not self._retired:
+            self._session._fail(self._fence)
 
     def cancel(self, deadline_us: int) -> None:
         if self._stopped.is_set():
@@ -409,7 +412,7 @@ class Lease:
         assert self._limit is not None
         if self._alarm and not self._expired:
             self._alarm.cancel()
-            at = min(self._limit, self._cutoff)
+            at = min(self._limit - WORK_MARGIN_US, self._cutoff)
             self._alarm = get_running_loop().create_task(self._expire(at))
 
     def _cancel_running(self) -> None:

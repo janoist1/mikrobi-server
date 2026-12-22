@@ -3,6 +3,7 @@
 import asyncio
 import gc
 import signal
+from statistics import median
 from time import monotonic_ns
 
 from mikrobi.runtime_workers.process import prewarm
@@ -36,7 +37,7 @@ async def main() -> None:
         assert await child.entered() and await child.wait() == 0
         samples = sorted([await measure() for _ in range(100)])
         failures = sum(us > 100_000 for us in samples)
-        print(len(samples), failures, samples[49], samples[94], samples[98], samples[-1])
+        print(len(samples), failures, median(samples), samples[94], samples[98], samples[-1])
         assert failures == 0
 
 

@@ -113,7 +113,8 @@ async def test_withdraw_before_thread_entry(monkeypatch: pytest.MonkeyPatch) -> 
         assert trace.markers["server_workers_reclaimed"] == 100_002
 
 
-async def test_bounded_interrupt_passes() -> None:
+@pytest.mark.parametrize("local", [False, True])
+async def test_bounded_interrupt_passes(local: bool) -> None:
     clock = Clock()
     session = make(Peer(), clock)
     attempts: list[int] = []
@@ -130,7 +131,7 @@ async def test_bounded_interrupt_passes() -> None:
     async with session.open():
         turn = session.start(1, refuses, "stop")
         await settle()
-        assert session.peer_cancel(turn, "ack")
+        assert session.cancel(turn, "stop") if local else session.peer_cancel(turn, "ack")
         await clock.advance(100_001)
         release.set()
         await settle()

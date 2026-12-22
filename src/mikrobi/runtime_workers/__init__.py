@@ -1,4 +1,4 @@
-"""SV-052 W1 interface 2. Import Workers from .pool.
+"""SV-052 W1 interface 3. Import Workers from .pool.
 
 Pre: one pool per service and clock, entered before sessions and closed after
 them. Bind a device session on its own loop. Supply only reviewed short
@@ -17,7 +17,11 @@ Successful join means local exit or withdrawal and delivery of accepted live
 callbacks. Expiry raises TimeoutError even when exit remains unverified.
 The pool retains ownership through exit and the session retains its stop
 barrier. Failed replacement leaves reclamation unavailable.
-A worker fault or work deadline fails its live turn without exporting details.
+Retirement seals the stream before replacement. Old work can neither enter
+from the executor queue nor fail a successor. Only a live original fence
+can propagate a worker fault or timeout. Both work and cancellation limits
+reserve wake and join time. Forcing cleanup does not shorten the peer's
+acknowledgement window when local teardown completes within budget.
 
 Invariants: each reservation counts against its lane through exit, even if a
 joiner is cancelled. Only the session child starts work. The session cannot
