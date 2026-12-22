@@ -1,11 +1,12 @@
 """Public adapter boundaries with a synthetic socket and virtual time."""
 
 import asyncio
+from collections.abc import Callable
 from threading import Thread
 
 import pytest
 
-from mikrobi.sessions.core.ports import Fence, Priority
+from mikrobi.sessions.core.ports import Fence, Frame, Priority
 from tests.harness.clock import Clock, settle
 from tests.sv_006.test_session import PACKET, Peer, done, make, waiting
 
@@ -15,6 +16,21 @@ pytestmark = pytest.mark.asyncio
 class LateClock(Clock):
     async def delay(self, us: int) -> None:
         await super().delay(us + 5_000)
+
+
+class EarlyClock(Clock):
+    async def delay(self, us: int) -> None:
+        await super().delay(us - 1 if us > 1 else us)
+
+
+class BusyClock(Clock):
+    async def delay(self, us: int) -> None:
+        await super().delay(us + 15_000)
+
+
+class RecoveringClock(Clock):
+    async def delay(self, us: int) -> None:
+        await super().delay(us + 5_000 if us > 900_000 else us)
 
 
 @pytest.mark.parametrize("blocked", [True, False])
@@ -56,6 +72,7 @@ async def test_abort_with_late_wakes(blocked: bool) -> None:
         stop = marks["server_abort_local_work_stopped"]
         assert start == 43 and stop is not None
         assert aborted[0] - 42 <= 100_000 and stop - start <= 100_000
+        assert aborted[0] - 42 == (85_000 if blocked else 35_000)
         assert peer.sent == ([] if blocked else ["ack"])
 
 
@@ -309,7 +326,7 @@ async def test_worker_deadline_and_retired_completion() -> None:
         assert session.live(second) and peer.sent == ["ack"]
 
 
-@pytest.mark.parametrize(("depth", "load_us"), [(5, 0), (32, 0), (5, 3_000)])
+@pytest.mark.parametrize(("depth", "load_us"), [(5, 0), (32, 0), (5, 3_000), (5, 5_000)])
 async def test_deep_cleanup_includes_loaded_join(depth: int, load_us: int) -> None:
     """Charge each ready-queue pass, including the group and owner callbacks."""
     clock = LateClock()
@@ -355,17 +372,13 @@ async def test_deep_cleanup_includes_loaded_join(depth: int, load_us: int) -> No
 
 
 async def test_write_timer_rearms_after_early_wake() -> None:
-    class EarlyClock(Clock):
-        async def delay(self, us: int) -> None:
-            await super().delay(us - 1 if us > 1 else us)
-
     clock, peer = EarlyClock(), Peer()
     session = make(peer, clock)
     peer.ready.clear()
     async with session.open():
         f = session.start(1, waiting, "stop")
         assert session.send(f, "blocked")
-        await clock.advance(249_999)
+        await clock.advance(229_999)
         assert peer.busy and not peer.closed
         await clock.advance(1)
         assert peer.closed == [1011] and not peer.sent
@@ -407,3 +420,92 @@ async def test_queued_stale_effect_counted_once(reason: str) -> None:
         assert delivered == ([2] if reason == "retire" else [])
         assert session.trace.counters.get("stale_effects") == (1 if reason == "retire" else 2)
         assert session.mailbox_depth == 0
+
+
+@pytest.mark.parametrize("drain", [False, True])
+async def test_late_write_timer_covers_commit_and_drain(drain: bool) -> None:
+    clock, peer = LateClock(), Peer()
+    session = make(peer, clock)
+    (peer.drained if drain else peer.ready).clear()
+    async with session.open():
+        f = session.start(1, waiting, "stop")
+        assert session.send(f, "data")
+        await clock.advance(250_000)
+        assert peer.closed == [1011]
+        assert peer.sent == (["data"] if drain else [])
+        assert session.trace.counters["timeouts"] == 1
+
+
+@pytest.mark.parametrize("clock_type", [EarlyClock, LateClock, BusyClock, RecoveringClock])
+@pytest.mark.parametrize("answer", [True, False])
+async def test_ack_window_survives_timer_skew(clock_type: type[Clock], answer: bool) -> None:
+    clock, peer = clock_type(), Peer()
+    session = make(peer, clock)
+    peer.ready.clear()
+    async with session.open():
+        f = session.start(1, waiting, "stop")
+        assert session.cancel(f, "cancel")
+        await clock.advance(30_000)
+        peer.ready.set()
+        await clock.advance(999_999)
+        assert peer.sent == ["cancel"] and not peer.closed
+        if answer:
+            assert session.acknowledge(f)
+        await clock.advance(1)
+        assert peer.closed == ([] if answer else [1011])
+        assert session.trace.counters.get("timeouts", 0) == int(not answer)
+
+
+async def test_control_timer_rearms_after_early_wake() -> None:
+    clock, peer = EarlyClock(), Peer()
+    session = make(peer, clock)
+    peer.ready.clear()
+    async with session.open():
+        f = session.start(1, waiting, "stop")
+        assert session.peer_cancel(f, "ack")
+        await clock.advance(79_999)
+        assert peer.busy and not peer.closed
+        await clock.advance(1)
+        assert peer.closed == [1011] and session.trace.counters["timeouts"] == 1
+
+
+@pytest.mark.parametrize("replace", [False, True])
+async def test_committed_receipt_survives_close(replace: bool) -> None:
+    class ClosingPeer(Peer):
+        async def send(
+            self, frame: Frame, allowed: Callable[[], bool], committed: Callable[[], None]
+        ) -> None:
+            await super().send(frame, allowed, committed)
+            if replace:
+                self.current = False
+            else:
+                session.close()
+
+    clock, peer = Clock(), ClosingPeer()
+    session = make(peer, clock)
+    async with session.open():
+        token = session.start(1, waiting, "stop") if replace else session.socket_fence
+        frame = "retry_capture" if replace else "goodbye"
+        assert await session.send_control(token, frame)
+        assert peer.sent == [frame] and peer.closed == [1008 if replace else 1000]
+        assert not session.send(token, "late")
+
+
+@pytest.mark.parametrize("elapsed", [249_999, 250_000])
+async def test_write_commit_checks_hard_limit(elapsed: int) -> None:
+    class DelayedCommit(Peer):
+        async def send(
+            self, frame: Frame, allowed: Callable[[], bool], committed: Callable[[], None]
+        ) -> None:
+            # The loop stalls inside the adapter before the watchdog gets a turn.
+            clock.now += elapsed
+            await super().send(frame, allowed, committed)
+
+    clock, peer = Clock(), DelayedCommit()
+    session = make(peer, clock)
+    async with session.open():
+        f = session.start(1, waiting, "stop")
+        assert session.send(f, "data")
+        await settle()
+        assert peer.sent == (["data"] if elapsed < 250_000 else [])
+        assert peer.closed == ([] if elapsed < 250_000 else [1011])

@@ -25,6 +25,13 @@ class Clock(Protocol):
         ...
 
 
+async def wait_until(clock: Clock, deadline: int) -> int:
+    """Rearm an early wake. Return observed lateness against the original deadline."""
+    while (remaining := deadline - clock.now) > 0:
+        await clock.delay(remaining)
+    return -remaining
+
+
 class Socket(Protocol):
     """One reader and writer. EOF raises EOFError. Abort synchronously stops both.
 
@@ -79,9 +86,9 @@ class Outbound(Protocol):
 class TurnWork(Protocol):
     """Return a terminal control only after output is ready to end.
 
-    Local work and each cleanup await must yield to cancellation. All cleanup
-    levels and the group join must fit the remaining abort budget under load.
-    Route work without that bound through killable SV-052 containment.
+    Local work must yield to cancellation at every await. Budget five cleanup
+    suspensions and three join passes at 5 ms each under load. Route work
+    without that time bound through killable SV-052 containment.
     """
 
     async def __call__(self, fence: Fence, /) -> str:

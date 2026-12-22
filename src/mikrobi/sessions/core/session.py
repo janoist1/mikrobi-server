@@ -17,12 +17,17 @@ from mikrobi.sessions.core.ports import (
     Priority,
     Socket,
     TurnWork,
+    wait_until,
 )
-from mikrobi.sessions.core.writer import ABORT_US, CUTOFF_US, Write, Writer
+from mikrobi.sessions.core.writer import ABORT_US, CUTOFF_US, WAKE_MARGIN_US, Write, Writer
 
 REMOTE_US = 1_000_000
-# Allow a late timer and multiple ready-queue passes for unwinding and join.
-JOIN_RESERVE_US = 35_000
+# Leave room for a late probe, the compensated wake and a final recheck.
+ACK_MARGIN_US = 3 * WAKE_MARGIN_US
+# Five cancellable cleanup levels, group exit and owner callbacks.
+JOIN_PASSES = 5 + 3
+PASS_US = 5_000
+CLEANUP_CHECK_US = 30_000
 
 
 @dataclass(slots=True, eq=False, repr=False)
@@ -287,7 +292,9 @@ class Session:
         if item is None:
             return False
         await receipt.wait()
-        return self.check() and item.committed
+        # Replacement still closes the socket, but cannot undo a wire commit.
+        self.check()
+        return item.committed
 
     def _enqueue(
         self, fence: Fence, frame: Frame, priority: Priority, receipt: Event | None = None
@@ -400,8 +407,7 @@ class Session:
             self._joined(self._task)
         else:
             self._cancel_members()
-            cutoff = self.local_deadline_us - JOIN_RESERVE_US
-            self._cutoff = self._group.create_task(self._interrupt(self._task, cutoff))
+            self._cutoff = self._group.create_task(self._interrupt(self._task, start))
         pending = tuple(self._dispatch.values())
         self._dispatch.clear()
         for hook in pending:
@@ -412,10 +418,11 @@ class Session:
         for member in tuple(self._running):
             member.cancel()
 
-    async def _interrupt(self, task: Task[None], deadline: int) -> None:
-        """Leave time for all cancellation handlers and the supervisor to exit."""
-        while (remaining := deadline - self._clock.now) > 0:
-            await self._clock.delay(remaining)
+    async def _interrupt(self, task: Task[None], start: int) -> None:
+        """Charge observed scheduling delay to every remaining unwind and join pass."""
+        lag = await wait_until(self._clock, start + CLEANUP_CHECK_US)
+        reserve = JOIN_PASSES * (PASS_US + lag)
+        await wait_until(self._clock, start + ABORT_US - reserve)
         if self._task is task and not task.done():
             self.trace.increment("timeouts")
             self.close(1011)
@@ -463,7 +470,7 @@ class Session:
 
     async def _expire_control(self, item: Write) -> None:
         """Charge time waiting behind another frame's drain to this control."""
-        await self._clock.delay(max(0, item.queued + CUTOFF_US - self._clock.now))
+        await wait_until(self._clock, item.queued + CUTOFF_US)
         if self.check() and item in self._controls:
             self.trace.increment("timeouts")
             self.close(1011)
@@ -479,7 +486,12 @@ class Session:
             self._ack_timer = self._group.create_task(self._expire_ack(item.fence))
 
     async def _expire_ack(self, token: Fence) -> None:
-        await self._clock.delay(max(0, self._due - self._clock.now))
+        # FEN-8 gives the peer the entire second. Compensate for observed wake
+        # latency on the last timer, then recheck in case scheduling improved.
+        due = self._due
+        lag = await wait_until(self._clock, due - ACK_MARGIN_US)
+        await wait_until(self._clock, due - lag)
+        await wait_until(self._clock, due)
         if self.check() and self._latest is token and self._waiting:
             self.trace.increment("timeouts")
             self.close(1011)

@@ -6,13 +6,14 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from mikrobi.metrics.trace import Trace
-from mikrobi.sessions.core.ports import Clock, Fence, Frame, Priority, Socket
+from mikrobi.sessions.core.ports import Clock, Fence, Frame, Priority, Socket, wait_until
 
 WRITE_US = 250_000
 ABORT_US = 100_000
-# Leave room for loop lag and transport abort before the FEN-7 limit.
+# Leave room for loop lag and transport abort on a blocked send or drain.
 WAKE_MARGIN_US = 20_000
 CUTOFF_US = ABORT_US - WAKE_MARGIN_US
+WRITE_CUTOFF_US = WRITE_US - WAKE_MARGIN_US
 
 
 @dataclass(eq=False, slots=True, repr=False)
@@ -171,10 +172,9 @@ class Writer:
             self._committed(item)
 
         async def expire() -> None:
-            # An early wake must not disarm the only timer on a stalled drain.
-            while (remaining := deadline - self._clock.now) > 0:
-                await self._clock.delay(remaining)
-            self._within_budget(deadline, trace)
+            cutoff = now + WRITE_CUTOFF_US
+            await wait_until(self._clock, cutoff)
+            self._within_budget(cutoff, trace)
 
         if not allowed():
             return False
