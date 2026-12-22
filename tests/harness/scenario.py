@@ -16,11 +16,13 @@ STOP_BUDGET_US = 100_000
 
 
 async def listen(peer: Peer, run: Run) -> None:
-    await peer.act("listen", mode="auto", pre=0)
+    work = peer.view.high + 1  # A local capture token that is never used again (FEN-6).
+    await peer.act("listen", mode="auto", pre=0, work=work)
     peer.trace.mark("device_listen_started")
-    await peer.act("frame", valid=320, payload=run.vectors.packets["up"][16:].hex())
+    frame = run.vectors.packets["up"][16:].hex()
+    await peer.act("frame", valid=320, payload=frame, work=work)
     peer.trace.mark("device_first_uplink_write")
-    await peer.act("stop", reason="stop")
+    await peer.act("stop", reason="stop", work=work)
 
 
 async def playback(peer: Peer, run: Run) -> None:
@@ -199,9 +201,9 @@ async def supervise(
             for other in assertions[1:]:
                 assertions[0].add_note(str(other))
             raise assertions[0]
-        for error in errors:
-            if error is not None:
-                raise error
+        # The end of one side often only follows from an error of the other one.
+        for error in sorted(filter(None, errors), key=lambda e: isinstance(e, EOFError)):
+            raise error
         if any(t.cancelled() for t in tasks):
             raise EOFError
     except BaseException as error:

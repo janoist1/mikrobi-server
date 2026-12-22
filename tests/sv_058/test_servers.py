@@ -193,6 +193,16 @@ async def test_wss_session_after_stop(loopback_tls: TLS, variant: str) -> None:
 
 
 @pytest.mark.asyncio
+async def test_error_of_the_driver_is_not_hidden_by_eof(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fail(*_: object) -> None:
+        raise TypeError("driver bug")
+
+    monkeypatch.setattr("tests.harness.scenario.listen", fail)
+    with pytest.raises(TypeError, match="driver bug"):
+        await exchange(Run("normal", seed=1), Other())
+
+
+@pytest.mark.asyncio
 async def test_new_reader_takes_the_ack_after_the_stop(loopback_tls: TLS) -> None:
     for wss in (False, True):
         run = Run("timed-out", seed=1)
