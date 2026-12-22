@@ -124,6 +124,8 @@ def _tokens(value: object) -> int:
 
 
 def _usage(value: object) -> int:
+    """The units to charge. Without the output count nothing shows that its limit was kept, and
+    output costs most, so such a report costs the whole reserve."""
     if not isinstance(value, dict):
         raise ValueError
     total = _tokens(value["total_tokens"])
@@ -133,7 +135,8 @@ def _usage(value: object) -> int:
         output = _tokens(value["completion_tokens"])
         if output > MAX_TOKENS or _tokens(value["prompt_tokens"]) + output != total:
             raise ValueError
-    return total
+        return total
+    return ATTEMPT_UNITS
 
 
 def _says_nothing(choices: object) -> bool:

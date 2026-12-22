@@ -53,6 +53,7 @@ def start(fragment: str, index: int = 0, name: str = "count") -> dict[str, objec
     }
 
 
+SPLIT = {"prompt_tokens": 90, "completion_tokens": 9, "total_tokens": 99}
 USAGE = event(choices=[], usage={"prompt_tokens": 9, "completion_tokens": 3, "total_tokens": 12})
 TEXT = delta(content="Felhő")
 STOP = delta("stop")
@@ -572,9 +573,7 @@ async def test_revoke_between_done_and_return(rig: Rig, monkeypatch: pytest.Monk
 async def test_usage_on_finish_and_exact_byte_limit(rig: Rig) -> None:
     run = rig.run
     async with rig.open() as gateway, run.session.open():
-        finish = event(
-            choices=[{"index": 0, "delta": {}, "finish_reason": "stop"}], usage={"total_tokens": 99}
-        )
+        finish = event(choices=[{"index": 0, "delta": {}, "finish_reason": "stop"}], usage=SPLIT)
         rig.response.send(delta(content="ő" * 4096) + finish + DONE)
         run.begin(gateway)
         await settle()

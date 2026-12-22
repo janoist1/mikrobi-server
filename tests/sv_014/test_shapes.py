@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import pytest
 
-from mikrobi.providers.gateway.stream import Reply
+from mikrobi.providers.gateway.stream import ATTEMPT_UNITS, Reply
 from tests.harness.clock import settle
 from tests.sv_014.test_gateway import (
     CONFIG,
@@ -16,7 +16,7 @@ from tests.sv_014.test_gateway import (
     event,
 )
 
-TOTAL = {"total_tokens": 99}
+TOTAL = {"prompt_tokens": 90, "completion_tokens": 9, "total_tokens": 99}
 SILENT: dict[str, object] = {"index": 0, "delta": {}}
 FIRST = event(choices=[])
 
@@ -35,6 +35,21 @@ async def test_empty_first_event_and_empty_choice_beside_the_usage(
         await settle()
         assert run.peer.sent == ["end"] and run.text == ["Felhő"]
         assert rig.service.directory.inspect_device_usage("sim").used == 100
+
+
+@pytest.mark.asyncio
+async def test_report_without_the_output_count_costs_the_whole_reserve(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """It hides whether the output limit was kept."""
+    rig = Rig(monkeypatch)
+    run = rig.run
+    async with rig.open() as gateway, run.session.open():
+        rig.response.send(TEXT + STOP + event(choices=[], usage={"total_tokens": 99}) + DONE)
+        run.begin(gateway)
+        await settle()
+        assert run.peer.sent == ["end"]
+        assert rig.service.directory.inspect_device_usage("sim").used == ATTEMPT_UNITS + 1
 
 
 @pytest.mark.parametrize(
@@ -71,6 +86,10 @@ def test_nothing_else_became_legal(body: bytes) -> None:
         "http://127.0.0.1:8080@example.invalid/v1",
         "http://127.0.0.1:8080?x/v1",
         "http://127.0.0.1:/v1",
+        "http://127.0.0.1:0/v1",
+        "http://127.0.0.1:65536/v1",
+        "https://gateway.invalid:65536/v1",
+        "https://gateway.invalid:x/v1",
         "http://127.0.0.2/v1",
         "http://[::1]/v1",
         "http:///v1",

@@ -9,6 +9,8 @@ Settings come from the environment only. All of these are needed:
     MIKROBI_TALK_GATEWAY_KEY  MIKROBI_TALK_GATEWAY_MODEL
 
 MIKROBI_TALK_GATEWAY_LOOPBACK_HTTP=1 also allows plain HTTP, and only to 127.0.0.1.
+MIKROBI_TALK_GATEWAY_LOOPBACK_UNMETERED=1 lets a gateway on this machine answer without a
+usage report. It has no effect unless the host of the URL is literally 127.0.0.1 or ::1.
 An error names variables and never quotes a value. The speech key reaches a recognizer
 child only as a frame on its private link. The child has an empty environment.
 
@@ -16,11 +18,14 @@ What it reports on stdout, numbers and fixed words only:
 
     settings_rejected  missing="NAMES" unusable="NAMES"
     trial_over         reason=usage|limit and the counts. No turn starts any more.
-    trial_closed       the counts at the end
+    trial_closed       reason=usage|limit|stopped and the counts at the end
+
+model_units is "unknown" as soon as one unmetered request had no usage report.
 
 Spend. The Trial and the gateway's reserve bound what is requested. The prices are list
-prices as the author knew them on 2026-12-22, without VAT and not looked up again. The
-owner checks them, and that of the chosen model, before the run. One USD counts as one EUR.
+prices as the author knew them on 2026-12-22, without VAT. The public Azure price list for
+western Europe was below them that day (0.9115 EUR an hour, 13.673 EUR a million characters).
+The owner checks the price of the chosen model before the run. One USD counts as one EUR.
 
     Speech to text   1 USD an hour               300 s                    0.083
     Neural voice     16 USD a million characters 5,000                    0.080
@@ -32,9 +37,14 @@ Each text is charged twice, because SV-015 may send it twice, so 2,500 character
 
 The reserve bounds money only while the gateway keeps to max_tokens and reports what it
 used. So the first request without an accepted report inside the reserve ends the whole
-run, also if a cancel or a failure cut the report off. Requests never overlap. What stays
+run, also if a cancel or a failure cut the report off. Requests never overlap, so the run is
+for one talking robot at a time. What stays
 open is that one request: it can cost more than its 0.061 EUR by an unknown amount. Here it
 ends after 20 s at the latest, but nobody can prove that the provider stops then too.
+
+An unmetered gateway is the owner's exception. The cost of its requests is not known here, so
+the table says nothing about its model line. What bounds it is their number: the run ends
+after REQUESTS requests without a report, and earlier by its turns or its time.
 """
 
 from asyncio import get_running_loop, wait
@@ -42,6 +52,7 @@ from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from os import environ
+from urllib.parse import urlsplit
 
 from addon.speech.path import Providers
 from addon.speech.trial import Trial
@@ -74,8 +85,10 @@ from mikrobi.sessions.core.session import Session
 SPEECH = ("MIKROBI_TALK_SPEECH_KEY", "MIKROBI_TALK_SPEECH_REGION")
 GATEWAY = ("MIKROBI_TALK_GATEWAY_URL", "MIKROBI_TALK_GATEWAY_MODEL", "MIKROBI_TALK_GATEWAY_KEY")
 LOOPBACK_HTTP = "MIKROBI_TALK_GATEWAY_LOOPBACK_HTTP"
+UNMETERED = "MIKROBI_TALK_GATEWAY_LOOPBACK_UNMETERED"
 
 TURNS = 10
+REQUESTS = TURNS  # Without a usage report, for an unmetered gateway.
 LENGTH_US = 15 * 60_000_000
 RECOGNIZED_US = 5 * 60_000_000
 SYNTHESIZED_CHARS = 5_000
@@ -100,6 +113,7 @@ class Settings(Redacted):
     recognition: AzureConfig
     synthesis: VoiceConfig
     gateway: GatewayConfig
+    unmetered: bool = False
 
 
 def settings(source: Mapping[str, str]) -> Settings:
@@ -119,7 +133,9 @@ def settings(source: Mapping[str, str]) -> Settings:
         except ValueError:
             unusable = f"{unusable} {' '.join(GATEWAY)}".strip()
         if not unusable:
-            return Settings(*speech, gateway)
+            # The address decides. A name, also localhost, can lead to another machine.
+            here = urlsplit(endpoint).hostname in ("127.0.0.1", "::1")
+            return Settings(*speech, gateway, source.get(UNMETERED) == "1" and here)
     report("settings_rejected", missing=missing, unusable=unusable)
     raise SettingsError(f"missing: {missing or 'none'}, unusable: {unusable or 'none'}")
 
@@ -129,15 +145,26 @@ class Purse:
 
     Inv: at most one open request. After one without an accepted report no other is sent
     and no turn starts. The gateway books the whole reserve for such a request, so a report
-    of exactly the reserve counts as none.
+    of exactly the reserve counts as none. It stands beside the household and device quotas
+    of SV-005 and not on top of them: every household of addon/v1 is synthetic and made for the
+    one run, with quotas far above this budget.
+    Unmetered: such a request only counts towards REQUESTS. A report above the reserve looks
+    the same here, its turn fails in the client.
     """
 
-    def __init__(self, clock: Clock, trial: Trial) -> None:
+    def __init__(self, clock: Clock, trial: Trial, *, unmetered: bool = False) -> None:
         self._trial = trial
         self._ledger = Ledger(lambda: clock.now // 1_000)
         self._budget = Budget(Quota(TURNS * ATTEMPT_UNITS))
         self._unused = 0
+        self._allowed = REQUESTS if unmetered else 1
+        self._unreported = 0
         self.stopped = False
+        self.reason = "limit"
+
+    @property
+    def settled(self) -> bool:
+        return not self._budget.reserved
 
     def is_current(self, admission: Admission) -> bool:
         """The client asks this for its own bookkeeping only. The fence ends a void session."""
@@ -149,9 +176,12 @@ class Purse:
         return self._ledger.reserve(units, self._budget)
 
     def settle_usage(self, reservation: Reservation, used: int) -> bool:
-        if used >= reservation.units and not self.stopped:
-            self.stopped = True
-            self._unused, self._trial.turns_left = self._trial.turns_left, 0
+        if used >= reservation.units:
+            self._unreported += 1
+            if self._unreported >= self._allowed and not self.stopped:
+                self.stopped = True
+                self.reason = "usage" if self._allowed == 1 else "limit"
+                self._unused, self._trial.turns_left = self._trial.turns_left, 0
         return self._ledger.commit(reservation, used)
 
     def report(self, event: str, **fields: str) -> None:
@@ -162,7 +192,7 @@ class Purse:
             turns=TURNS - trial.turns_left - self._unused,
             recognized_ms=(RECOGNIZED_US - trial.recognized_us_left) // 1_000,
             synthesized_chars=SYNTHESIZED_CHARS - trial.synthesized_chars_left,
-            model_units=self._budget.used,
+            model_units="unknown" if self._allowed > 1 and self._unreported else self._budget.used,
         )
 
 
@@ -171,7 +201,7 @@ class Watched:
 
     The first event of any kind ends the watch. A partial also proves that the service
     session has started, so its start needs no limit of its own. Only voiced audio counts,
-    so that a silent or thinking speaker is not an error. A retry has its own window.
+    so that a silent or thinking speaker is not an error. The replay of a retry is not watched.
     """
 
     def __init__(self, session: Session, recognizer: Recognizer) -> None:
@@ -213,9 +243,9 @@ class Watched:
 
 
 async def _announce(clock: Clock, trial: Trial, purse: Purse) -> None:
-    while not trial.over:
+    while not (trial.over and purse.settled):  # An open request may still name the reason.
         await clock.delay(LOOK_US)
-    purse.report("trial_over", reason="usage" if purse.stopped else "limit")
+    purse.report("trial_over", reason=purse.reason)
 
 
 @asynccontextmanager
@@ -228,7 +258,7 @@ async def live(clock: Clock) -> AsyncIterator[Chosen]:
         recognized_us=RECOGNIZED_US,
         synthesized_chars=SYNTHESIZED_CHARS,
     )
-    purse = Purse(clock, trial)
+    purse = Purse(clock, trial, unmetered=chosen.unmetered)
     async with (
         Workers(clock, linked=serve, warm=load_sdk, child_slots=CHILDREN) as workers,
         open_azure(chosen.synthesis, VOICE, clock) as synthesizer,
@@ -247,4 +277,4 @@ async def live(clock: Clock) -> AsyncIterator[Chosen]:
         finally:
             announcing.cancel()
             await wait({announcing})
-            purse.report("trial_closed")
+            purse.report("trial_closed", reason=purse.reason if trial.over else "stopped")

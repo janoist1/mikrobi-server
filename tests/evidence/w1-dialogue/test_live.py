@@ -172,6 +172,69 @@ def test_request_without_an_accepted_report_ends_the_run(
     assert lines == [{"event": "trial_closed", "turns": 1, **counts}]
 
 
+@pytest.mark.parametrize(
+    "value,url,unmetered",
+    [
+        ("1", "http://127.0.0.1:8080/v1", True),
+        ("1", "https://[::1]:8080/v1", True),
+        ("", "http://127.0.0.1:8080/v1", False),
+        ("yes", "http://127.0.0.1:8080/v1", False),
+        ("1", "https://gateway.example/v1", False),
+        ("1", "https://localhost:8080/v1", False),
+        ("1", "https://127.0.0.1.example/v1", False),
+        ("1", "https://192.0.2.1/v1", False),
+    ],
+)
+def test_only_a_literal_loopback_gateway_may_be_unmetered(
+    value: str, url: str, unmetered: bool
+) -> None:
+    source = {**SECRETS, talk.LOOPBACK_HTTP: "1", talk.UNMETERED: value}
+    assert talk.settings({**source, "MIKROBI_TALK_GATEWAY_URL": url}).unmetered is unmetered
+
+
+def test_unmetered_run_ends_at_its_request_limit(lines: list[Any]) -> None:
+    clock, who = Clock(), Admission(DemoPrincipal())
+    budget = trial(clock)
+    purse = talk.Purse(clock, budget, unmetered=True)
+    budget.start_turn()
+    for _ in range(talk.REQUESTS):
+        assert not budget.over and not purse.stopped
+        asked = purse.reserve_usage(who, ATTEMPT_UNITS)
+        assert asked is not None
+        assert purse.reserve_usage(who, ATTEMPT_UNITS) is None, "two requests at once"
+        assert purse.settle_usage(asked, ATTEMPT_UNITS)
+    assert budget.over and purse.stopped and purse.reason == "limit"
+    assert purse.reserve_usage(who, ATTEMPT_UNITS) is None
+    purse.report("trial_closed")
+    assert lines[0]["turns"] == 1 and lines[0]["model_units"] == "unknown"
+
+
+def test_unmetered_gateway_that_does_report_is_counted(lines: list[Any]) -> None:
+    clock = Clock()
+    purse = talk.Purse(clock, trial(clock), unmetered=True)
+    asked = purse.reserve_usage(Admission(DemoPrincipal()), ATTEMPT_UNITS)
+    assert asked is not None and purse.settle_usage(asked, 49)
+    purse.report("trial_closed")
+    assert lines[0]["model_units"] == 49
+
+
+@pytest.mark.asyncio
+async def test_the_end_is_announced_after_the_last_request_has_settled(lines: list[Any]) -> None:
+    clock = Clock()
+    budget = trial(clock)
+    purse = talk.Purse(clock, budget)
+    for _ in range(talk.TURNS):
+        budget.start_turn()
+    asked = purse.reserve_usage(Admission(DemoPrincipal()), ATTEMPT_UNITS)
+    announcing = asyncio.create_task(talk._announce(clock, budget, purse))
+    await clock.advance(3 * talk.LOOK_US)
+    assert budget.over and lines == []
+    assert asked is not None and purse.settle_usage(asked, ATTEMPT_UNITS)
+    await clock.advance(talk.LOOK_US)
+    await announcing
+    assert (lines[0]["reason"], lines[0]["model_units"]) == ("usage", ATTEMPT_UNITS)
+
+
 def test_last_turn_may_still_ask() -> None:
     clock = Clock()
     budget = trial(clock)
@@ -436,6 +499,22 @@ async def test_gateway_that_reports_no_usage_gets_one_request(
         assert made.robot.last("cancel")["reason"] == "timeout"
         assert len(made.cloud.asked) == 1 and len(made.cloud.recognizers) == 1
     assert lines[-1]["turns"] == 1 and lines[-1]["model_units"] == ATTEMPT_UNITS
+    assert (lines[-1]["event"], lines[-1]["reason"]) == ("trial_closed", "usage")
+    private(lines)
+
+
+@pytest.mark.asyncio
+async def test_unmetered_loopback_gateway_may_go_on(
+    loopback_tls: Tls, monkeypatch: pytest.MonkeyPatch, lines: list[dict[str, Any]]
+) -> None:
+    """The same stream with the owner's exception: a follow-up is possible."""
+    monkeypatch.setenv(talk.UNMETERED, "1")
+    async with room(monkeypatch, loopback_tls) as made:
+        for _ in range(3):
+            assert await made.ask() == "turn_end"
+            assert made.robot.last("turn_end")["outcome"] == "ok"
+        assert len(made.cloud.asked) == 3 and lines == []
+    assert lines[-1]["turns"] == 3 and lines[-1]["model_units"] == "unknown"
     private(lines)
 
 

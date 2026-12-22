@@ -13,8 +13,7 @@ dependencies = [
     "opuslib-next==1.3.2",
 ]
 
-# Development and tests only. The image is built without this extra until SV-047 clears
-# distribution.
+# Development and tests only. The image has no such extra until SV-047 clears distribution.
 [project.optional-dependencies]
 speech = ["azure-cognitiveservices-speech==1.53.2"]
 

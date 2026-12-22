@@ -184,7 +184,7 @@ class _Capability:
         clock: Clock | None = None,
     ) -> None:
         self._pool = pool
-        self._clock = clock or pool.clock
+        self._clock = pool.clock if clock is None else clock
         self._owner = owner
         self._short = short
 

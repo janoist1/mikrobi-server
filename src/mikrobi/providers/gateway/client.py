@@ -42,12 +42,14 @@ def _allowed(endpoint: str, loopback_http: bool) -> bool:
     """HTTPS to anyone. Plain HTTP only on request and only to the literal 127.0.0.1, because
     a name can resolve to another machine."""
     scheme, _, rest = endpoint.partition("://")
-    authority = rest.split("/")[0]
+    host = authority = rest.split("/")[0]
+    if ":" in authority and not authority.endswith("]"):
+        host, _, port = authority.rpartition(":")
+        if not (port.isascii() and port.isdigit() and 0 < int(port[:6]) < 65_536):
+            return False
     if scheme == "https":
-        return bool(authority)
-    host, colon, port = authority.partition(":")
-    local = host == "127.0.0.1" and (port.isdigit() if colon else True)
-    return loopback_http is True and scheme == "http" and local
+        return bool(host)
+    return loopback_http is True and scheme == "http" and host == "127.0.0.1"
 
 
 class Account(Protocol):
