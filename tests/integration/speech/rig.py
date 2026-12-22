@@ -34,6 +34,7 @@ VOICE = (b"\x00\x20" * 20 + b"\x00\xe0" * 20) * 8  # 20 ms of a 400 Hz square wa
 QUIET = bytes(len(VOICE))
 SPOKEN_MS = 600
 LONG = Trial(1_000, 3_600 * SECOND)
+WALL_S = 10  # A turn or session that never ends fails here, a scenario takes under 1 s.
 MODEL = ("server_reply_dispatched", "server_first_model_text")
 DIRECT = tuple(name for name in SPEECH if name not in MODEL)
 
@@ -242,9 +243,10 @@ async def talking(
     """Everything that a turn started has to be gone at the end."""
     before = asyncio.all_tasks()
     rig = rig or Path()
-    async with open_speech(
-        rig.session, rig.clock, arrange(rig, rig.providers()), trial
-    ) as rig.speech:
+    async with (
+        asyncio.timeout(WALL_S),
+        open_speech(rig.session, rig.clock, arrange(rig, rig.providers()), trial) as rig.speech,
+    ):
         audio = asyncio.create_task(rig.play())
         try:
             yield rig
@@ -254,5 +256,6 @@ async def talking(
         finally:
             audio.cancel()
             await asyncio.wait({audio})
+    assert rig.session._pump.done(), "the session was left open"
     await settle()
     assert asyncio.all_tasks() == before

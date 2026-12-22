@@ -147,10 +147,10 @@ async def test_a_late_answer_keeps_its_own_timings() -> None:
 
 
 @pytest.mark.parametrize(
-    ("first", "pause"), [("Jó napot kívánok!", 500 * MS), ("Szép napot kívánok!!", 3 * SECOND)]
+    ("first", "pause"), [("Jó napot kívánok!", 2 * SECOND), ("Szép napot kívánok!!", 2 * SECOND)]
 )
 async def test_the_model_may_pause_between_sentences(first: str, pause: int) -> None:
-    """After a partial frame the output of SV-016 allows only a short pause, see the evidence."""
+    """The first sentence ends inside an Opus frame, the second one fills its last frame."""
     async with talking() as rig:
         rig.answer = (f"{first} I", len(first) * 50 * MS + pause, "tt a második mondat.")
         await rig.ask("Mi újság?")
