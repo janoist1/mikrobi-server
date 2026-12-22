@@ -29,6 +29,7 @@ from mikrobi.providers.asr.worker import LinkedLease
 from mikrobi.providers.cancel.contain import contained
 from mikrobi.providers.gateway.client import Gateway
 from mikrobi.providers.tts.ports import Synthesizer
+from mikrobi.runtime_workers.link import Link
 from mikrobi.runtime_workers.pool import Admission
 from mikrobi.runtime_workers.process import Child
 from mikrobi.sessions.core.ports import Clock, Fence, WorkerAdmission
@@ -326,6 +327,7 @@ class Killed:
 
     def __init__(self, child: Child, trail: Trail) -> None:
         self._child, self._trail = child, trail
+        self.link = child.link
         self.running = False
 
     def start(self) -> None:
@@ -359,6 +361,7 @@ class Phantom:
     def __init__(self, loop: Loop, exit_us: int) -> None:
         self._loop, self._exit_us = loop, exit_us
         self._gone = asyncio.Event()
+        self.link: Link | None = None
         self.running = False
 
     def start(self) -> None:
