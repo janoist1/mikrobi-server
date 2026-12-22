@@ -204,6 +204,9 @@ class World:
         wrote = [e["message"]["type"] for e in step.effects if "message" in e]
         expected = [WRITES[name]] if due else []
         assert wrote == expected, f"SILENT: {role} wrote {wrote} for {name}, due {expected}"
+        if name == "render" and due:
+            (told,) = [e["message"]["drained"] for e in step.effects if "message" in e]
+            assert told == drained, f"MED-9: drained is {told} at the end of the stream"
         if name == "tail_clear":
             self.speaker = "idle"
 

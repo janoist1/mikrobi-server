@@ -309,6 +309,8 @@ class Server(Endpoint):
         chosen, self.uptime = select_profile(m, self.policy), 0
         state, self.context = self._resume(m.get("resume"), "resume" in chosen["caps"])
         self.sessions += 1
+        if m.get("resume", {}).get("sid") == f"s{self.sessions}":
+            self.sessions += 1  # NEG-5, for example after a restart.
         self._reset(f"s{self.sessions}", chosen["up"], chosen["down"], tuple(chosen["caps"]))
         self.state, self.closed = "open", 0
         self._send("hello_ack", sid=self.sid, resume_state=state, utc_ms=0, **chosen)

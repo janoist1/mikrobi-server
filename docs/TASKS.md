@@ -4,7 +4,7 @@
 
 ## How to take one task
 
-Use the [joint booking](SCHEDULE.md#parallel-sessions) for wave order and the **Needs** list for hard dependencies across lanes. Claim the task, paths, build revisions and shared protocol revision (proposed `v1.0-draft3`, frozen by PR-005) before editing. W0 freezes scoring. W2 freezes available M0 observations and the gap list. PR-003 completes matched A evidence in B2. Device rows stay open through sim exits.
+Use the [joint booking](SCHEDULE.md#parallel-sessions) for wave order and the **Needs** list for hard dependencies across lanes. Claim the task, paths, build revisions and shared protocol revision (`v1.0`, frozen by PR-005) before editing. W0 freezes scoring. W2 freezes available M0 observations and the gap list. PR-003 completes matched A evidence in B2. Device rows stay open through sim exits.
 
 Estimates include tests and handoff. **S** ≤15 min, **M** >15–45 min, **L** >45–120 min of agent effort. Split larger work. **Bench** adds direct **Operator** and **Unattended** robot minutes. **Owner** decisions, approvals and listening can overlap. **Calendar** shows minimum waits or service checks. Count timed cohorts once. The schedule reserves setup and return separately.
 

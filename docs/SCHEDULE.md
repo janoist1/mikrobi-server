@@ -19,7 +19,7 @@ Keep seven consecutive days with ≥50 completed real turns across ≥5 days by 
 
 ## Start together
 
-These four tasks have no prerequisites or shared edit paths. Each also owns `tests/<ID>/` in its repository. Record the repository revisions and proposed `v1.0-draft3` on reservation. No hardware, external access or live change is needed to start.
+These four tasks have no prerequisites or shared edit paths. Each also owns `tests/<ID>/` in its repository. Record the repository revisions and `v1.0` on reservation. No hardware, external access or live change is needed to start.
 
 | Lane | Task | Exclusive edits | First handoff |
 |---|---|---|---|

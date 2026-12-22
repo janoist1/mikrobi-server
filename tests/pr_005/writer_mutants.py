@@ -13,7 +13,7 @@ from tests.pr_005.model import (
     Step,
     Stream,
 )
-from tests.pr_005.mutants import Mutant, Unchecked
+from tests.pr_005.mutants import Mutant, Unchecked, lying
 from tests.pr_005.roles import Device, Server
 from tests.pr_005.scripts import WRITES
 
@@ -148,6 +148,11 @@ WRITER = [
         Mutant(f"ignored_server_{action}", f"SILENT: S .*{action}", server=ignoring(Server, action))
         for action in WRITES
         if hasattr(Server, f"do_{action}")
+    ),
+    Mutant(
+        "drain_not_told",
+        "MED-9: drained is False",
+        device=lying(Device, "playout", lambda _m: {"drained": False}),
     ),
     Mutant("ignored_render", "MED-9: nothing|SILENT", device=ignoring(Device, "render")),
     Mutant("ignored_tail_clear", "HDX-1: D refused", device=ignoring(Device, "tail_clear")),
