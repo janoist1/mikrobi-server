@@ -254,9 +254,10 @@ class Lease:
         with self._lock:
             self._sealed = True
             self._pending = 0
-        # Only the cleanup limit still applies, also to a lease cancelled before.
+        # The work deadline no longer applies. A limit its owner set before does.
         limit = self._clock.now + ABORT_US
-        self._margin = RETIRED_MARGIN_US
+        if self._limit is None:
+            self._margin = RETIRED_MARGIN_US
         self._deadline, self._cutoff = limit + 1, limit - self._margin
         if self._limit is not None:
             self._bound_wait()

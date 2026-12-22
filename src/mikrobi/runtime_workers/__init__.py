@@ -24,15 +24,18 @@ barrier. Failed replacement leaves reclamation unavailable.
 Retirement seals the stream before replacement. Old work can neither enter
 from the executor queue nor fail a successor by raising, crashing or passing
 its work deadline. If its exit cannot be verified within the 100 ms limit, the
-whole turn fails, at 70 ms (RETIRED_MARGIN_US). A joiner learns of it then too.
+whole turn fails. The lease acts on that at 70 ms (RETIRED_MARGIN_US), and a
+joiner resumes after it. If its owner had cancelled the lease before, that limit
+stands and acts 60 ms early like any other.
 Posted callbacks follow the session's rule for effects instead: one that
 starts live and raises fails the turn, even if it retired its own stream.
 Work and cancellation limits act 60 ms early (JOIN_MARGIN_US), which covers a
 late wake and a join inside gather or a TaskGroup. A 100 ms limit acts at 40 ms,
 and admission refuses a deadline 60 ms away or less. If a worker has not been
 seen to exit 60 ms after an abort, the socket closes with 1011. After the last
-exit the turn has three ready passes to join, inside the 100 ms. Only work that
-ended in time leaves the peer its acknowledgement window.
+exit the turn has three ready passes to join. They start inside the 100 ms and
+the socket ends at most one 10 ms pass after it. Only work that ended in time
+leaves the peer its acknowledgement window.
 
 Invariants: each reservation counts against its lane through exit, even if a
 joiner is cancelled. Only the session child starts work. The session cannot

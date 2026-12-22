@@ -1,14 +1,15 @@
-"""Reviews 9 and 10: a worker that did exit costs neither the successor nor the peer's window."""
+"""Reviews 9 to 13: a worker that did exit costs neither the successor nor the peer's window."""
 
 import asyncio
+from collections.abc import Callable
 
 import pytest
 
-from mikrobi.runtime_workers.pool import Workers
+from mikrobi.runtime_workers.pool import Lease, Workers
 from mikrobi.sessions.core.ports import Fence
 from tests.harness.clock import Clock, settle
 from tests.sv_006.test_session import Peer, make, waiting
-from tests.sv_052.test_limits import ChargedClock, TimedPeer
+from tests.sv_052.test_limits import CLOCKS, ChargedClock, TimedPeer, direct, gathered, grouped
 from tests.sv_052.test_review5 import exiting
 from tests.sv_052.test_workers import Stuck, blocking
 
@@ -159,10 +160,42 @@ async def test_retired_work_deadline_spares_the_successor(
             lease.cancel(clock.now + 100_000)
         assert session.retire(stream)
         successor = session.stream(turn, 2)
-        await clock.advance(69_999)  # Past the work deadline's alarm.
+        # Past the work deadline's alarm. The owner's own limit acts at 40 ms.
+        await clock.advance(39_999 if cancelled else 69_999)
         assert session.live(successor)
         delayed.exited.set()
         await settle()
         await clock.advance(1_000_000)
         assert session.live(successor) and not peer.sent and not peer.closed
         assert pool.usage == (0, 0) and not session.trace.counters.get("timeouts")
+
+
+@pytest.mark.parametrize("clock_type", CLOCKS)
+@pytest.mark.parametrize("join", [direct, gathered, grouped])
+async def test_retirement_keeps_the_limit_of_an_earlier_cancel(
+    delayed: Stuck, clock_type: type[Clock], join: Callable[[Lease], object]
+) -> None:
+    clock = clock_type()
+    session = make(Peer(), clock)
+    streams: list[Fence] = []
+    ended: list[int] = []
+
+    async def work(turn: Fence) -> str:
+        streams.append(session.stream(turn, 1))
+        lease = pool.bind(session).try_acquire(streams[0], 900_000, blocking)
+        assert lease
+        await asyncio.sleep(0)
+        lease.cancel(100_000)
+        try:
+            await join(lease)  # type: ignore[misc]
+        finally:
+            ended.append(clock.now)
+        return "end"
+
+    async with Workers(clock, blocking=blocking) as pool, session.open(), exiting(delayed):
+        turn = session.start(1, work, "stop")
+        await settle()
+        await clock.advance(10_000)
+        assert session.retire(streams[0]) and session.stream(turn, 2) and not ended
+        await clock.advance(200_000)
+        assert len(ended) == 1 and 40_000 <= ended[0] <= 100_000
