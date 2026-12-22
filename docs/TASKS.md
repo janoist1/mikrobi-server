@@ -547,6 +547,8 @@ Connect one v1 listener, scoped identity, turn owner, media pacing, provider dou
 
 **Own** `tests/integration/interop/`
 
+**Status** Implemented in W1, see [evidence](evidence/PR-017.md).
+
 Run the C++ sim robot against the Python v1 server in CI with independent two-way frame decoding. Exercise denied versions, corrupt control/media and abort against blocked endpoints.
 
 - **Accept** All required vectors pass in both languages. No scope crossover, reaccepted retired IDs or stale output. Record one contract revision and both build identities.

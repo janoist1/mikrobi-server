@@ -11,7 +11,8 @@ root = Path("build/gate-evidence")
 root.mkdir(parents=True, exist_ok=True)
 path = root / "run.json"
 if stage == "start":
-    (root / "server.json").unlink(missing_ok=True)
+    for name in ("server.json", "interop.json"):
+        (root / name).unlink(missing_ok=True)
     prior = {
         "revision": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
         "working_tree_changes": bool(subprocess.check_output(["git", "status", "--porcelain"])),

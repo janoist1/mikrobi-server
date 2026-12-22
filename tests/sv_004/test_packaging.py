@@ -220,7 +220,7 @@ def test_hosted_image_job_builds_and_publishes_nothing() -> None:
     job = workflow["jobs"]["image"]
     assert workflow["permissions"] == {"contents": "read"}
     assert workflow[True]["push"] == {"branches": ["main", "gate/**"]}
-    assert set(workflow["jobs"]) == {"server", "image"}
+    assert set(workflow["jobs"]) == {"server", "interop", "image"}
     for each in workflow["jobs"].values():
         assert not {"if", "continue-on-error", "permissions"} & set(each)
         assert not any({"if", "continue-on-error"} & set(step) for step in each["steps"])
@@ -232,3 +232,25 @@ def test_hosted_image_job_builds_and_publishes_nothing() -> None:
     assert checkout["with"] == {"persist-credentials": False}
     assert build["run"] == "addon/build/build.sh"
     assert "docker push" not in (ROOT / "addon/build/build.sh").read_text()
+
+
+def test_hosted_jobs_cover_the_whole_gate() -> None:
+    """Hosted CI splits the gate. The two modes leave nothing out, and both jobs always run."""
+    jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+    ran = {
+        name: [
+            mode
+            for step in job["steps"]
+            for mode in re.findall(r"tools/ci\.sh ?(\S*)", step.get("run", ""))
+        ]
+        for name, job in jobs.items()
+    }
+    assert ran == {"server": ["--server"], "interop": ["--interop"], "image": []}
+    assert jobs["interop"]["timeout-minutes"] <= 10
+    base = (ROOT / "addon/build/Dockerfile").read_text().split("FROM ")[1].split()[0]
+    assert any(base in step.get("run", "") for step in jobs["interop"]["steps"])
+    script = (ROOT / "tools/ci.sh").read_text()
+    for mode, stage in (("server", "run_tests"), ("interop", "tests.integration.interop")):
+        assert re.search(
+            rf'== full \|\| "\$scope" == {mode} \]\]; then\n[^\n]*(\n[^\n]*)?{stage}', script
+        )

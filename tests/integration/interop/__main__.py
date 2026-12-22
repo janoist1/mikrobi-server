@@ -1,0 +1,83 @@
+"""The interoperability stage: python -m tests.integration.interop
+
+It builds the pinned robot and runs the check_*.py files against it, the vectors of both
+languages included. The other gates cannot collect these files, because their pytest may not start
+a process. This one may, and every connection of it stays on loopback: an audit hook watches this
+process and the server, and the robot accepts no other address without a flag.
+
+The result goes to build/gate-evidence/interop.json, with the identity of both builds.
+"""
+
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+import pytest
+
+from tests.integration.interop.firmware import ROOT, Build, Mismatch, prepare
+from tests.integration.interop.scripted import loopback_only
+from tools.gates.test_policy import TestPolicy
+
+HERE = Path(__file__).parent
+EVIDENCE = ROOT / "build/gate-evidence/interop.json"
+PYTHON_VECTORS = (
+    "tests/pr_005/test_vectors.py",
+    "tests/sv_019/test_control.py",
+    "tests/sv_019/test_negotiation.py",
+    "tests/sv_020/test_vectors.py",
+    "tests/sv_021/test_vectors.py",
+)
+
+
+class Robot:
+    """Every check gets the same build."""
+
+    def __init__(self, build: Build) -> None:
+        self.build = build
+
+    @pytest.fixture(scope="session")
+    def sim(self) -> Build:
+        return self.build
+
+
+def run(build: Build, chosen: list[str]) -> int:
+    os.environ["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
+    EVIDENCE.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="interop-", dir=ROOT / "build") as name:
+        outcome = Path(name) / "tests.json"
+        status = pytest.main(
+            [
+                "-q",
+                f"-c{ROOT / 'pyproject.toml'}",
+                f"-ocache_dir={Path(name) / 'cache'}",
+                "-opython_files=test_*.py check_*.py",
+                "-p_hypothesis_pytestplugin",
+                "-ppytest_asyncio.plugin",
+                "--durations=5",
+                *(chosen or [str(HERE.relative_to(ROOT)), *PYTHON_VECTORS]),
+            ],
+            plugins=[TestPolicy(outcome, whole=False), Robot(build)],
+        )
+        if status == 0 and not chosen:
+            passed = json.loads(outcome.read_text())["passed"]
+            record = build.identity | {"passed": len(passed)}
+            EVIDENCE.write_text(json.dumps(record, indent=2) + "\n")
+    return int(status)
+
+
+def main(chosen: list[str]) -> int:
+    EVIDENCE.unlink(missing_ok=True)
+    os.chdir(ROOT)
+    build = prepare()
+    print(json.dumps(build.identity, indent=2), flush=True)
+    sys.addaudithook(loopback_only)
+    return run(build, chosen)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Mismatch as error:
+        sys.exit(f"Interoperability: {error}")

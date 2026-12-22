@@ -26,7 +26,7 @@ Use CPython 3.12.12 and uv 0.9.13 on `PATH`. CI installs uv from the hash-pinned
 tools/ci.sh
 ```
 
-The script syncs locked wheels into `.venv/`, builds the editable package locally, and runs Ruff, strict mypy, compileall and pytest with independent coverage checks. It validates coverage in a fresh run directory and writes numeric evidence to `build/gate-evidence/`. Run `tools/ci.sh --fast` for pre-commit checks. [Gate design and proof](docs/quality/GATE_PROOF.md)
+The script syncs locked wheels into `.venv/`, builds the editable package locally, and runs Ruff, strict mypy, compileall and pytest with independent coverage checks. It validates coverage in a fresh run directory and writes numeric evidence to `build/gate-evidence/`. Run `tools/ci.sh --fast` for pre-commit checks. The last stage runs the C++ sim robot and needs a checkout of `mikrobi-firmware`, see [interoperability](docs/QUALITY.md#interoperability-stage). `tools/ci.sh --server` leaves it out. [Gate design and proof](docs/quality/GATE_PROOF.md)
 
 ## Planned layout
 

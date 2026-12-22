@@ -354,6 +354,11 @@ artifacts_sha256 = "076b4b18d47b2b2c1280d3908da02be96deaf77551e115b02335664bbb69
 "licenses/LICENSE" = ["cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"]
 "licenses/NOTICE" = ["56d6ac6c8105c0a51304c21db060e361af9a8ea0af9a75c239c28b5d13693838"]
 
+[actions."actions/cache"]
+revision = "5a3ec84eff668545956fd18022155c47e93e2684"
+license = "MIT"
+notice = "LICENSE"
+
 [actions."actions/checkout"]
 revision = "11bd71901bbe5b1630ceea73d27597364c9af683"
 license = "MIT"

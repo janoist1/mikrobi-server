@@ -41,6 +41,19 @@ Bootstrap checks CPython 3.12.12 and uv 0.9.13. Hosted uv is hash-pinned. The wh
 
 The local gate holds an OS file lock at `build/.quality-gates.lock`. Run again once the gate and any surviving child processes have exited. The lock file stays in place and the kernel releases the lock, including after a kill. An empty `build/.quality-gates-lock` directory left by older revisions has no effect on current runs. Remove that directory with `rmdir` only after confirming the old runner has stopped.
 
+### Interoperability stage
+
+`tests/integration/interop/` runs the C++ sim robot against the Python server. `firmware.lock.json` there is the only pin: the firmware revision and both contract digests. Change the revision only to a commit on the public main branch of the firmware repository.
+
+The stage looks for the checkout in `MIKROBI_FIRMWARE_DIR`, then for `mikrobi-firmware` beside the main checkout. The checkout needs the pinned commit and its own `.venv` (`uv sync --locked`). The stage copies that commit to `build/interop/`, compares the contract of both sides, builds `host-debug` once and runs every `check_*.py`. A missing checkout, another contract or a failed build ends it with an error, never with a skip. The other gates do not collect `check_*.py`, because their pytest may not start a process.
+
+```sh
+tools/ci.sh --interop                                  # environment, static gates and this stage
+.venv/bin/python -m tests.integration.interop <files>  # chosen checks
+```
+
+Hosted CI splits the gate: the job `server` runs `--server` and the job `interop` runs `--interop`. Both are required. `build/gate-evidence/interop.json` holds the contract and both build identities.
+
 ## Review and conventions
 
 - Every task diff, including its acceptance tests, needs approval from a different model than the author. Record both model identifiers, the reviewed revision, findings and resolutions. A different session of the same model does not qualify. Review material revisions again.
