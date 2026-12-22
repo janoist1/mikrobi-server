@@ -403,6 +403,8 @@ Join ASR, intent, model and speech. Preserve short wake response, deterministic 
 
 **Own** `addon/speech/`, `tests/integration/speech/`
 
+**Status** Implemented in W1, see [evidence](evidence/SV-018.md).
+
 Compose the real provider path under trial limits with physical tools disabled. Prepare headless and on-robot comparisons.
 
 - **Accept** Automatic and manual turns complete. Every successful short answer has receive through actual-send timings. Stalled provider yields a visible timeout.
