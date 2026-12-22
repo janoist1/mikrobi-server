@@ -82,6 +82,7 @@ branch_modules = [
     "src/mikrobi/identity_migration/file.py",
     "src/mikrobi/identity_migration/storage.py",
     "src/mikrobi/metrics/trace.py",
+    "src/mikrobi/providers/gateway/client.py",
     "src/mikrobi/runtime/config.py",
     "src/mikrobi/runtime/lifecycle.py",
     "src/mikrobi/runtime/service.py",
@@ -110,6 +111,7 @@ critical_patterns = [
     "mikrobi.sessions.*abort*",
     "mikrobi.sessions.*fenc*",
     "mikrobi.providers.cancel",
+    "mikrobi.providers.gateway.client",
 ]
 
 [tool.mikrobi.quality.imports]
@@ -236,6 +238,37 @@ critical_patterns = [
     "typing.Protocol",
 ]
 "mikrobi.providers" = ["asyncio.CancelledError", "asyncio.timeout", "typing.Protocol"]
+"mikrobi.providers.gateway" = [
+    "collections.abc.Iterable",
+    "dataclasses.dataclass",
+    "json.dumps",
+    "json.loads",
+]
+"mikrobi.providers.gateway.client" = [
+    "aiohttp.ClientResponse",
+    "aiohttp.ClientSession",
+    "aiohttp.ClientTimeout",
+    "aiohttp.DummyCookieJar",
+    "aiohttp.TCPConnector",
+    "asyncio.TaskGroup",
+    "asyncio.sleep",
+    "collections.abc.AsyncIterator",
+    "collections.abc.Callable",
+    "contextlib.asynccontextmanager",
+    "dataclasses.dataclass",
+    "json.dumps",
+    "mikrobi.__init__",
+    "mikrobi.dialogue.prompt",
+    "mikrobi.identity",
+    "mikrobi.providers.gateway",
+    "mikrobi.sessions.core",
+]
+"mikrobi.dialogue.prompt" = [
+    "dataclasses.dataclass",
+    "mikrobi.__init__",
+    "mikrobi.identity",
+    "mikrobi.sessions.core",
+]
 "mikrobi.dialogue" = ["dataclasses.dataclass", "enum.Enum"]
 "mikrobi.tools" = ["collections.abc.Callable", "typing.Protocol"]
 "mikrobi.storage" = ["dataclasses.dataclass", "typing.Protocol"]
@@ -252,6 +285,7 @@ critical_patterns = [
 
 [tool.mikrobi.quality.adapter_imports]
 # Exact repository file paths and exact imported modules or members.
+"src/mikrobi/providers/gateway/client.py" = ["asyncio.create_connection"]
 "src/mikrobi/media/codec/opus.py" = [
     "ctypes.c_int16",
     "opuslib_next.APPLICATION_AUDIO",

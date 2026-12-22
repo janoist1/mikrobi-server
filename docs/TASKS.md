@@ -333,6 +333,8 @@ Port quick, complete, incomplete, manual and empty outcomes. Tune only with pair
 
 **Own** `src/mikrobi/providers/gateway/`, `src/mikrobi/dialogue/prompt/`
 
+**Status** Implemented in W1, see [evidence](evidence/SV-014.md).
+
 Adapt the existing gateway, stable Hungarian persona, dynamic context, streamed text/functions and deadlines. Bound turns, recursion and usage.
 
 - **Accept** Static prefix stays stable. Scope, usage and timeouts enforced, partial tool arguments cannot execute. First text and first segment distinct.

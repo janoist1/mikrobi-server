@@ -1,0 +1,19 @@
+"""SV-014 interface 1. Use client.open_gateway once around all device sessions.
+
+Pre: one loop, injected HTTPS chat-completions URL, one AccessControl and
+the session clock. Await gateway.stream inside TurnWork with a live turn
+fence and a Prompt built for that exact fence and device scope. Supply only
+owner-authorized function definitions. The synchronous text sink checks the
+fence and returns False on pressure. It never waits or performs a tool action.
+
+Inv: no demo, no queued admission. One paid attempt per admitted turn,
+including failures. No model recursion. Reserve both device and household
+usage before HTTP dispatch. Never share cookies or response state. Hold the
+slot through response close. Cancel closes only this attempt and never
+claims remote acknowledgement. The service closes after all turns join.
+
+Post: the sink may have seen partial text on failure. Only success returns
+tool proposals, after finish, [DONE], object validation, settlement and a
+final liveness check. SV-023 must recheck the fence, schema and authority
+before any effect. SV-015/017 mark the first finalized segment separately.
+"""
