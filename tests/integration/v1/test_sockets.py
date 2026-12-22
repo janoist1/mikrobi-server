@@ -1,5 +1,8 @@
 """What one socket can do to the server: silence, floods, a full pipe and broken frames."""
 
+import asyncio
+from socket import SO_RCVBUF, SOL_SOCKET
+
 import pytest
 
 from addon.v1.frames import Frames, Op
@@ -11,8 +14,8 @@ from tests.integration.v1.robot import BINARY, PING, TEXT, frame
 from tests.integration.v1.test_turns import check_reply, thoughtful
 
 pytestmark = pytest.mark.asyncio
-TLS_READ = 256 * 1024
-"""asyncio's TLS layer hands over at most this much at once."""
+TLS_READ = 512 * 1024
+"""asyncio's TLS layer hands over at most this much at once: what it held back plus one read."""
 
 
 async def test_an_idle_robot_is_kept_and_a_dead_one_is_not(
@@ -65,9 +68,13 @@ async def test_a_robot_that_does_not_read_loses_only_its_own_session(
         link, session = room.link(deaf), connection.session
         assert session is not None
         deaf.socket.pause()
+        # A fixed window. Linux would let it grow while the test runs.
+        deaf.socket.transport.get_extra_info("socket").setsockopt(SOL_SOCKET, SO_RCVBUF, 65_536)
         for _ in range(500):
             if link._stuck:
-                break
+                await asyncio.sleep(0.25)  # Longer than a delayed TCP acknowledgement.
+                if link._stuck:
+                    break
             deaf.socket.write(frame(PING, bytes(125)) * 50)
             await room.rest()
         assert link._stuck, "the pipe never filled"
@@ -100,7 +107,7 @@ async def test_a_flood_waits_in_the_robots_own_window(
         text = f'{{"type":"health","v":1,"sid":"{robot.sid}","uptime_ms":1,"counters":{{}}}}'
         robot.socket.write(frame(TEXT, text.encode()) * count)
         await room.until(lambda: link.taken == robot.socket.sent and not link.waiting)
-        assert link.taken > 4 * TLS_READ, "too short to need a second read"
+        assert link.taken > 2 * TLS_READ, "too short to need a second read"
         assert link.peak == INBOX
         assert link.peak_bytes <= TLS_READ + 8_192
         assert robot.closed is None

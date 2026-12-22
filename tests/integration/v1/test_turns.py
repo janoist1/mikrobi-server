@@ -84,9 +84,14 @@ async def test_twenty_followups_in_every_mode(
             record = session.trace.snapshot()
             # The server's own view of the upload: from sample 0 to the end of the voice.
             voice = SPOKEN_MS * 16
+            ends = {voice}
             if mode == "auto":  # The silence behind it completes the last window.
-                voice = -(-voice // WINDOW) * WINDOW
-            assert record["server_capture_samples"] == {"anchor": 0, "last_voiced": voice}
+                # Opus lets the voice ring into one more, which counts or not by platform.
+                last = -(-voice // WINDOW) * WINDOW
+                ends = {last, last + WINDOW}
+            assert record["server_capture_samples"] in [
+                {"anchor": 0, "last_voiced": end} for end in ends
+            ]
             marks = session.trace.markers
             seen = [marks[name] for name in SPEECH]
             assert None not in seen and seen == sorted(seen, key=lambda at: at or 0)

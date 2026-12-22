@@ -8,7 +8,8 @@ Invariants
     A message is written whole or not at all, and only while nothing waits in front of it.
     Send returns when the kernel has taken it, except for the last frame in the TLS layer.
     At most INBOX messages wait for the reader. Beyond that the socket is not read, so the
-    peer's own TCP window stops it. The bytes behind are one read of the TLS layer.
+    peer's own TCP window stops it. The bytes behind are at most 512 KiB, which the TLS
+    layer may hand over at once: what it held back plus one read.
     Pings are answered here. They reach neither the reader nor the session.
     A second answer to a ping never queues behind a peer that does not read.
     After abort nothing is written, and both waiters end in the same loop pass.
