@@ -36,12 +36,12 @@ async def test_interrupt_cleanup_at_local_deadline() -> None:
         f = session.start(1, run, "stop")
         await clock.advance(42)
         assert session.peer_cancel(f, "ack")
-        await clock.advance(99_999)
+        await clock.advance(79_999)
         assert peer.sent == ["ack"] and not finished
         await clock.advance(1)
         stopped = session.trace.markers["server_abort_local_work_stopped"]
         await clock.advance(100_000)
-        assert finished == [100_042] and stopped == 100_043
+        assert finished == [80_042] and stopped == 80_043
 
 
 async def test_callback_rechecks_after_handoff() -> None:
@@ -141,7 +141,7 @@ async def test_interleavings(actions: list[int]) -> None:
             match action:
                 case 0 | 1:
                     ok = not (answered or cancelled) and len(urgent) + len(pending) < 32
-                    ok = ok and (action == 1 or len(pending) < 28)
+                    ok = ok and (len(urgent) < 2 if action else len(pending) < 28)
                     priority = Priority.HEALTH if action else Priority.NORMAL
                     assert session.send(f, str(index), priority) == ok
                     if ok:
@@ -244,7 +244,7 @@ async def test_commit_precedes_drain(terminal: str) -> None:
         assert not peer.closed and peer.sent == [terminal, "next"]
         assert session.live(second)
         if terminal == "end":
-            assert old.markers["server_output_drained"] == 120_001
+            assert old.markers["server_output_drained"] is None
             assert session.trace.markers["server_output_drained"] is None
 
 
@@ -277,12 +277,12 @@ async def test_nested_cleanup_at_local_deadline() -> None:
         f = session.start(1, run, "stop")
         await settle()
         assert session.peer_cancel(f, "ack")
-        await clock.advance(99_999)
+        await clock.advance(79_999)
         assert peer.sent == ["ack"] and not stopped
         await clock.advance(1)
         mark = session.trace.markers["server_abort_local_work_stopped"]
         await clock.advance(200_000)
-        assert stopped == [100_000] and mark == 100_001
+        assert stopped == [80_000] and mark == 80_001
         assert peer.closed == [1011]
         assert clock.pending == 0
 
@@ -311,7 +311,7 @@ async def test_crossed_cancel_deadline_during_drain() -> None:
         await settle()
         assert peer.sent == ["end"]
         assert session.peer_cancel(f, "ack")
-        await clock.advance(99_999)
+        await clock.advance(79_999)
         assert not peer.closed
         await clock.advance(1)
         assert peer.closed == [1011] and peer.sent == ["end"]
@@ -453,7 +453,7 @@ async def test_owner_cancel_during_disconnect_join(repeat: bool) -> None:
     await clock.advance(50_000)
     assert peer.closed == [1000] and not task.done()
     task.cancel()
-    await clock.advance(49_999)
+    await clock.advance(29_999)
     assert not task.done()
     if repeat:
         task.cancel()
@@ -462,8 +462,8 @@ async def test_owner_cancel_during_disconnect_join(repeat: bool) -> None:
     await clock.advance(300_000)
     with pytest.raises(asyncio.CancelledError):
         await task
-    assert stopped == [100_000] and joined
-    assert session.trace.markers["server_abort_local_work_stopped"] == 100_001
+    assert stopped == [80_000] and joined
+    assert session.trace.markers["server_abort_local_work_stopped"] == 80_001
     assert not clock.pending and not peer.sent
 
 

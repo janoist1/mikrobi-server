@@ -144,7 +144,7 @@ async def test_cancel_deadline_from_receipt() -> None:
         f = session.start(1, waiting, "cancel")
         assert session.peer_cancel(f, "ack")
         clock.now += 60_000  # Loop stalls before the writer starts.
-        await clock.advance(39_999)
+        await clock.advance(19_999)
         assert not peer.closed
         await clock.advance(1)
         assert peer.closed == [1011] and not peer.sent
@@ -404,10 +404,10 @@ async def test_control_reserve_and_purge_at_capacity() -> None:
         for _ in range(28):
             assert session.send(f, "data")
         assert not session.send(f, "more")
-        for _ in range(4):
+        for _ in range(2):
             assert session.send(f, "health", Priority.HEALTH)
         assert not session.send(f, "more", Priority.HEALTH)
-        assert session.output_depth == 32
+        assert session.output_depth == 30
         assert session.peer_cancel(f, "ack")
         assert session.output_depth == 1
         await settle()

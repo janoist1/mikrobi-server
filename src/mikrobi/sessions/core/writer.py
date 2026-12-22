@@ -10,15 +10,21 @@ from mikrobi.sessions.core.ports import Clock, Fence, Frame, Priority, Socket
 
 WRITE_US = 250_000
 ABORT_US = 100_000
+# Leave room for loop lag and repeated interrupts before the FEN-7 limit.
+WAKE_MARGIN_US = 20_000
+CUTOFF_US = ABORT_US - WAKE_MARGIN_US
 
 
-@dataclass(frozen=True, slots=True, repr=False)
+@dataclass(eq=False, slots=True, repr=False)
 class Write:
     fence: Fence
     frame: Frame
     priority: Priority
     queued: int
+    trace: Trace
     request: bool = False
+    receipt: Event | None = None
+    committed: bool = False
 
 
 class Writer:
@@ -26,8 +32,8 @@ class Writer:
 
     Post: on commit notify owner exactly once. On ambiguity abort without retry.
     Inv: head stays charged until commit. Drain is serialized. At most 20 packets / 400 ms and
-    28 ordinary entries. Health may pass ordinary output. Cancellation always
-    has room after purge, including a crossed acknowledgement.
+    28 ordinary entries and two health entries. Purge preserves session controls
+    and resolves withdrawn receipts. Two slots remain for crossing controls.
     """
 
     def __init__(
@@ -53,16 +59,17 @@ class Writer:
         self._fast: deque[Write] = deque()
         self._fifo: deque[Write] = deque()
         self._sending: Write | None = None
+        self._draining: Fence | None = None
 
     @property
     def depth(self) -> int:
         return len(self._fast) + len(self._fifo)
 
     def pending(self, token: Fence) -> bool:
-        return any(w.fence is token for w in (*self._fast, *self._fifo))
+        return self._draining is token or any(w.fence is token for w in (*self._fast, *self._fifo))
 
-    def put(self, item: Write, trace: Trace) -> bool:
-        frame, priority = item.frame, item.priority
+    def put(self, item: Write) -> bool:
+        frame, priority, trace = item.frame, item.priority, item.trace
         if isinstance(frame, bytes):
             if (
                 item.fence.stream is None
@@ -76,24 +83,36 @@ class Writer:
         elif len(frame.encode()) > 8192:
             return False
         fast = priority in (Priority.CANCEL, Priority.HEALTH)
-        if self.depth >= 32 or (not fast and priority != Priority.CLOSE and len(self._fifo) >= 28):
+        if (
+            self.depth >= 32
+            or (
+                priority == Priority.HEALTH and sum(w.priority == priority for w in self._fast) >= 2
+            )
+            or (not fast and priority != Priority.CLOSE and len(self._fifo) >= 28)
+        ):
             trace.increment("drops")
             return False
-        self._trace = trace
         (self._fast if fast else self._fifo).append(item)
         trace.queue(self.depth, 0)
         self._ready.set()
         return True
 
     def purge(self) -> bool:
-        """Withdraw normal writes. False means an old send needs transport abort."""
-        self._fifo.clear()
-        self._fast.clear()
-        return self._sending is None
+        """Only an uncommitted turn write in progress requires an immediate abort."""
+        self._withdraw(turn_only=True)
+        return self._sending is None or self._sending.fence.turn == 0
+
+    def _withdraw(self, *, turn_only: bool) -> None:
+        for lane in (self._fifo, self._fast):
+            for item in tuple(lane):
+                if turn_only and item.fence.turn == 0:
+                    continue
+                lane.remove(item)
+                if item.receipt is not None:
+                    item.receipt.set()
 
     def clear(self) -> None:
-        self._fifo.clear()
-        self._fast.clear()
+        self._withdraw(turn_only=False)
         self._ready.set()
 
     async def run(self, group: TaskGroup) -> None:
@@ -104,8 +123,11 @@ class Writer:
                 lane = self._fast or self._fifo
                 item = lane[0]
                 # A new turn may submit output while the previous terminal drains.
-                trace = self._trace
+                trace = item.trace
+                if item.priority == Priority.CLOSE:
+                    trace.finish_output()
                 self._sending = item
+                self._draining = item.fence
                 try:
                     if not await self._write(lane, group, trace) or not self._check():
                         return
@@ -115,10 +137,9 @@ class Writer:
                     return
                 finally:
                     self._sending = None
+                    self._draining = None
                 if isinstance(item.frame, bytes) and item.priority == Priority.NORMAL:
-                    trace.mark("server_socket_write")
-                if item.priority == Priority.CLOSE and "server_output_drained" in trace.markers:
-                    trace.mark("server_output_drained")
+                    trace.media_written()
 
     def _within_budget(self, deadline: int, trace: Trace) -> bool:
         if not self._check():
@@ -134,7 +155,7 @@ class Writer:
         now = self._clock.now
         trace.queue(self.depth, now - item.queued)
         deadline = now + WRITE_US
-        commit_by = item.queued + ABORT_US if item.priority == Priority.CANCEL else deadline
+        commit_by = item.queued + CUTOFF_US if item.priority == Priority.CANCEL else deadline
 
         def allowed() -> bool:
             return self._sending is item and self._within_budget(commit_by, trace)
@@ -144,6 +165,9 @@ class Writer:
                 raise ConnectionError
             lane.popleft()
             self._sending = None
+            item.committed = True
+            if item.receipt is not None:
+                item.receipt.set()
             self._committed(item)
 
         async def expire() -> None:

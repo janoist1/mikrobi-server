@@ -8,7 +8,7 @@ from threading import Lock
 from mikrobi.metrics.trace import Trace
 from mikrobi.sessions.core.ports import Clock, Effect, Fence, Priority
 
-type Entry = tuple[Fence, Effect, int]
+type Entry = tuple[Fence, Effect, int, Priority]
 
 
 class Mailbox:
@@ -16,7 +16,7 @@ class Mailbox:
 
     Post: bind accounts for pending observations on the prior trace before
     changing tokens and purging stale entries. A wake holds no payload.
-    Inv: <=32 entries, <=28 ordinary, FIFO within lanes, one outstanding wake.
+    Inv: <=32 entries, <=28 ordinary, <=2 health, FIFO within lanes, one wake.
     No callbacks or admission lookups while holding the thread lock.
     """
 
@@ -28,6 +28,7 @@ class Mailbox:
         self._controls: deque[Entry] = deque()
         self._ordinary: deque[Entry] = deque()
         self._tokens: tuple[Fence, ...] = ()
+        self._epoch: object | None = None
         self._scheduled = False
         self._drops = 0
         self._peak = 0
@@ -42,6 +43,8 @@ class Mailbox:
             if self._tokens:
                 self._sample(0)
             self._tokens = tokens
+            if tokens:
+                self._epoch = tokens[0].epoch
             old = (self._controls, self._ordinary)
             self._controls, self._ordinary = (
                 deque(item for item in lane if item[0] in tokens) for lane in old
@@ -51,14 +54,23 @@ class Mailbox:
     def offer(self, fence: Fence, effect: Effect, priority: Priority) -> bool:
         with self._lock:
             if fence not in self._tokens:
+                if fence.epoch is self._epoch:
+                    fence.discarded()
                 return False
             urgent = priority in (Priority.CLOSE, Priority.HEALTH, Priority.CANCEL)
             size = len(self._controls) + len(self._ordinary)
-            if size == 32 or (not urgent and len(self._ordinary) == 28):
+            if (
+                size == 32
+                or (not urgent and len(self._ordinary) == 28)
+                or (
+                    priority == Priority.HEALTH
+                    and sum(e[3] == priority for e in self._controls) >= 2
+                )
+            ):
                 self._drops += 1
                 return False
             lane = self._controls if urgent else self._ordinary
-            lane.append((fence, effect, self._clock.now))
+            lane.append((fence, effect, self._clock.now, priority))
             self._peak = max(size + 1, self._peak)
             if not self._scheduled:
                 self._scheduled = True
@@ -79,7 +91,7 @@ class Mailbox:
             if not lane:
                 self._scheduled = False
                 return
-            fence, effect, at = lane.popleft()
+            fence, effect, at, _ = lane.popleft()
             self._sample(self._clock.now - at)
             self._scheduled = bool(self._controls or self._ordinary)
             if self._scheduled:

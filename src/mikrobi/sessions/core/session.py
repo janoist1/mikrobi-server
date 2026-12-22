@@ -3,6 +3,7 @@
 from asyncio import CancelledError, Event, Task, TaskGroup
 from collections.abc import AsyncIterator, Callable, Iterable
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 
 from mikrobi.identity.admission import Admission
 from mikrobi.metrics.trace import ABORT, PROVIDERS, SPEECH, Trace
@@ -17,9 +18,41 @@ from mikrobi.sessions.core.ports import (
     Socket,
     TurnWork,
 )
-from mikrobi.sessions.core.writer import ABORT_US, Write, Writer
+from mikrobi.sessions.core.writer import ABORT_US, CUTOFF_US, Write, Writer
 
 REMOTE_US = 1_000_000
+
+
+@dataclass(slots=True, eq=False, repr=False)
+class CancelHook:
+    """Release on the owner loop. Only the dispatched registration may
+    observe its own cancellation from another thread, once per stage.
+    """
+
+    _hooks: dict[str, "CancelHook"]
+    _provider: str
+    _fence: Fence
+    _trace: Trace
+    _dispatch: Callable[[int], None]
+    _sent: bool = False
+
+    def release(self) -> bool:
+        if self._hooks.get(self._provider) is not self:
+            return False
+        del self._hooks[self._provider]
+        return True
+
+    def _invoke(self, deadline: int) -> None:
+        # A provider may report completion synchronously during dispatch.
+        self._sent = True
+        try:
+            self._dispatch(deadline)
+        except (Exception, CancelledError):
+            self._sent = False
+        self._trace.dispatch(self._provider, self._sent)
+
+    def post_cancel(self, fence: Fence, step: str) -> bool:
+        return self._sent and fence is self._fence and self._trace.post_cancel(self._provider, step)
 
 
 class Session:
@@ -46,6 +79,10 @@ class Session:
         self._admission = admission
         self._is_current = is_current
         self._epoch = object()
+        self.socket_fence = Fence(self._epoch, 0)
+        self._socket_trace = Trace(clock, ())
+        self._stopped = Event()
+        self._stopped.set()
         self._opened = self._closed = self._reading = False
         self._active = self._finishing = self._answered = self._waiting = False
         self._latest: Fence | None = None
@@ -55,7 +92,7 @@ class Session:
         self._cutoff: Task[None] | None = None
         self._ack_timer: Task[None] | None = None
         self._controls: dict[Write, Task[None]] = {}
-        self._dispatch: dict[str, Callable[[int], None]] = {}
+        self._dispatch: dict[str, CancelHook] = {}
         self._writer = Writer(
             socket, clock, frame_ms, max_payload, self.check, self.close, self._committed
         )
@@ -80,14 +117,11 @@ class Session:
                 self.close()
                 # Cancelling TaskGroup.__aexit__ would also cancel the cutoff.
                 # Wait inside the group, deferring owner cancellation until join.
-                if self._task is not None:
-                    stopped = Event()
-                    self._task.add_done_callback(lambda _: stopped.set())
-                    while not stopped.is_set():
-                        try:
-                            await stopped.wait()
-                        except CancelledError as error:
-                            failure = error
+                while not self._stopped.is_set():
+                    try:
+                        await self._stopped.wait()
+                    except CancelledError as error:
+                        failure = error
         if failure is not None:
             raise failure
 
@@ -143,6 +177,17 @@ class Session:
     def mailbox_depth(self) -> int:
         return self._mail.depth if self._opened else 0
 
+    def _wire_settled(self) -> bool:
+        return self.check() and not (self._active or self._waiting or self._controls)
+
+    async def settled(self) -> bool:
+        """Reject a premature wire opener immediately. Wait only for local cleanup."""
+        if not self._wire_settled():
+            return False
+        stopped = self._stopped
+        await stopped.wait()
+        return self._wire_settled() and self._stopped is stopped
+
     def start(
         self,
         number: int,
@@ -157,18 +202,17 @@ class Session:
             self._joined(self._task)
         expected = 1 if self._latest is None else self._latest.turn + 1
         if (
-            not self.check()
-            or self._active
+            not self._wire_settled()
             or self._task is not None
-            or self._waiting
-            or self.output_depth
             or type(number) is not int
             or number != expected
             or number > 0xFFFFFFFF
         ):
             raise RuntimeError("turn unavailable")
         self.trace = Trace(self._clock, applicable)
-        self._latest = token = Fence(self._epoch, number)
+        self._dispatch = {}
+        self._latest = token = Fence(self._epoch, number, _trace=self.trace)
+        self._stopped = Event()
         self._failure = failure_cancel
         self._active = True
         self._finishing = self._answered = False
@@ -195,13 +239,14 @@ class Session:
             or not 1 <= number <= 0xFFFFFFFF
         ):
             raise RuntimeError("stream unavailable")
-        self._stream = Fence(self._epoch, turn.turn, number)
+        self._stream = Fence(self._epoch, turn.turn, number, self.trace)
         self._mail.bind(self.trace, turn, self._stream)
         return self._stream
 
     def retire(self, stream: Fence) -> bool:
         if stream is not self._stream or not self.live(stream) or self._writer.pending(stream):
             return False
+        self.trace.finish_output()
         self._stream = None
         assert self._latest is not None
         self._mail.bind(self.trace, self._latest)
@@ -220,14 +265,41 @@ class Session:
 
     def mark(self, fence: Fence, name: str, *, sample: int | None = None) -> bool:
         if not self.live(fence):
+            if fence.epoch is self._epoch:
+                fence.discarded()
             return False
         self.trace.mark(name, sample=sample)
         return True
 
     def send(self, fence: Fence, frame: Frame, priority: Priority = Priority.NORMAL) -> bool:
-        if not self.live(fence) or priority in (Priority.CANCEL, Priority.CLOSE):
+        return self._enqueue(fence, frame, priority) is not None
+
+    async def send_control(self, fence: Fence, frame: str) -> bool:
+        """Wait for irrevocable commitment or withdrawal, independently of drain."""
+        receipt = Event()
+        item = self._enqueue(fence, frame, Priority.NORMAL, receipt)
+        if item is None:
             return False
-        return self._writer.put(Write(fence, frame, priority, self._clock.now), self.trace)
+        await receipt.wait()
+        return self.check() and item.committed
+
+    def _enqueue(
+        self, fence: Fence, frame: Frame, priority: Priority, receipt: Event | None = None
+    ) -> Write | None:
+        if priority in (Priority.CANCEL, Priority.CLOSE):
+            return None
+        if fence is self.socket_fence:
+            if not self.check() or not isinstance(frame, str) or priority == Priority.FILLER:
+                return None
+            trace = self._socket_trace
+        elif self.live(fence):
+            trace = self.trace
+        else:
+            if fence.epoch is self._epoch:
+                fence.discarded(output=True)
+            return None
+        item = Write(fence, frame, priority, self._clock.now, trace, receipt=receipt)
+        return item if self._writer.put(item) else None
 
     async def _run(self, token: Fence, work: TurnWork) -> None:
         end: str | None = None
@@ -245,8 +317,8 @@ class Session:
             assert end is not None
             self._finishing = True
             self._mail.bind(self.trace)
-            terminal = Write(token, end, Priority.CLOSE, self._clock.now)
-            if not self._writer.put(terminal, self.trace):
+            terminal = Write(token, end, Priority.CLOSE, self._clock.now, self.trace)
+            if not self._writer.put(terminal):
                 self.close(1011)
 
     def spawn(self, fence: Fence, child: Child) -> bool:
@@ -286,12 +358,16 @@ class Session:
         self._children = None
         if self.trace.markers.get("server_abort_received") is not None:
             self.trace.mark("server_abort_local_work_stopped")
+        self._stopped.set()
 
-    def on_cancel(self, fence: Fence, provider: str, dispatch: Callable[[int], None]) -> bool:
+    def on_cancel(
+        self, fence: Fence, provider: str, dispatch: Callable[[int], None]
+    ) -> CancelHook | None:
         if not self.live(fence) or provider not in PROVIDERS or provider in self._dispatch:
-            return False
-        self._dispatch[provider] = dispatch
-        return True
+            return None
+        hook = CancelHook(self._dispatch, provider, fence, self.trace, dispatch)
+        self._dispatch[provider] = hook
+        return hook
 
     def _retire(self) -> None:
         self._active = False
@@ -301,6 +377,7 @@ class Session:
     def _fence(self, announcement: Write | None = None) -> None:
         """Retire and purge before queuing the announcement ahead of reentrant hooks."""
         start = self._clock.now
+        self.local_deadline_us = start + ABORT_US
         self.trace.expect(ABORT)
         self.trace.mark("server_abort_received")
         self._retire()
@@ -317,15 +394,11 @@ class Session:
             self._joined(self._task)
         else:
             self._cancel_members()
-            self._cutoff = self._group.create_task(self._interrupt(self._task, start + ABORT_US))
-        pending, self._dispatch = self._dispatch, {}
-        for provider, dispatch in pending.items():
-            try:
-                dispatch(start + REMOTE_US)
-            except (Exception, CancelledError):
-                self.trace.dispatch(provider, False)
-            else:
-                self.trace.dispatch(provider, True)
+            self._cutoff = self._group.create_task(self._interrupt(self._task, start + CUTOFF_US))
+        pending = tuple(self._dispatch.values())
+        self._dispatch.clear()
+        for hook in pending:
+            hook._invoke(start + REMOTE_US)
 
     def _cancel_members(self) -> None:
         # Cancel in spawn order, even if a member is already ready to resume.
@@ -365,7 +438,7 @@ class Session:
 
     def _control(self, frame: str, request: bool) -> None:
         assert self._latest is not None
-        item = Write(self._latest, frame, Priority.CANCEL, self._clock.now, request)
+        item = Write(self._latest, frame, Priority.CANCEL, self._clock.now, self.trace, request)
         if self._active:
             self._fence(item)
         else:
@@ -374,14 +447,14 @@ class Session:
     def _queue_control(self, item: Write) -> None:
         if not self.check():
             return
-        if not self._writer.put(item, self.trace):
+        if not self._writer.put(item):
             self.close(1011)
             return
         self._controls[item] = self._group.create_task(self._expire_control(item))
 
     async def _expire_control(self, item: Write) -> None:
         """Charge time waiting behind another frame's drain to this control."""
-        await self._clock.delay(max(0, item.queued + ABORT_US - self._clock.now))
+        await self._clock.delay(max(0, item.queued + CUTOFF_US - self._clock.now))
         if self.check() and item in self._controls:
             self.trace.increment("timeouts")
             self.close(1011)

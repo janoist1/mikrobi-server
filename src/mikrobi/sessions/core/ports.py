@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Protocol
 
+from mikrobi.metrics.trace import Trace
+
 type Frame = str | bytes
 type Effect = Callable[[], None]
 type Child = Callable[[Fence], Coroutine[Any, Any, None]]
@@ -52,6 +54,12 @@ class Fence:
     epoch: object
     turn: int
     stream: int | None = None
+    # Attribute late refusals to the original attempt without a session history.
+    _trace: Trace | None = None
+
+    def discarded(self, *, output: bool = False) -> None:
+        if self._trace is not None:
+            self._trace.increment("stale_outputs" if output else "stale_effects")
 
 
 class Priority(Enum):

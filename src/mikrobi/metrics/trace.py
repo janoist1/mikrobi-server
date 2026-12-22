@@ -1,6 +1,7 @@
 """Per-attempt server fields. The harness supplies correlation aliases and environment."""
 
 from collections.abc import Iterable
+from threading import Lock
 from typing import Protocol
 
 SPEECH = (
@@ -64,7 +65,8 @@ class Timeline(Protocol):
 
 
 class Trace:
-    """Pre: one monotonic origin, one attempt, owning loop only.
+    """Pre: one monotonic origin and attempt. Only refusals and remote
+    observations may arrive from workers. Neither can schedule effects.
 
     Post: first observation wins. Unobserved applicable stages remain null.
     Inv: exported fields are detached, bounded and contain no caller-defined keys.
@@ -72,6 +74,8 @@ class Trace:
 
     def __init__(self, clock: Timeline, applicable: Iterable[str] = SPEECH) -> None:
         self._clock = clock
+        self._lock = Lock()
+        self._last_media: int | None = None
         self._last = 0
         self._marks: dict[str, int | None] = {}
         self._counts: dict[str, int] = {}
@@ -81,7 +85,8 @@ class Trace:
 
     @property
     def markers(self) -> dict[str, int | None]:
-        marks = self._marks.copy()
+        with self._lock:
+            marks = self._marks.copy()
         dispatches = [
             marks.get(f"server_{p}_cancel_dispatched")
             for p in PROVIDERS
@@ -96,7 +101,8 @@ class Trace:
 
     @property
     def counters(self) -> dict[str, int]:
-        return self._counts.copy()
+        with self._lock:
+            return self._counts.copy()
 
     def expect(self, names: Iterable[str]) -> None:
         for name in names:
@@ -147,6 +153,29 @@ class Trace:
         self.expect((prefix + "acknowledged", prefix + "completed"))
         self._marks[prefix + "dispatched"] = self._stamp() if sent else None
 
+    def post_cancel(self, provider: str, step: str) -> bool:
+        """Bounded first observation. Never move the loop's monotonic cursor."""
+        if provider not in PROVIDERS or step not in ("acknowledged", "completed"):
+            return False
+        name = f"server_{provider}_cancel_{step}"
+        with self._lock:
+            if self._marks.get(name) is not None:
+                return False
+            now = self._clock.now
+            if type(now) is not int or not 0 <= now <= MAX_US:
+                return False
+            self._marks[name] = now + 1
+            return True
+
+    def media_written(self) -> None:
+        """Keep the last successful reply drain until the producer is done."""
+        self.mark("server_socket_write")
+        self._last_media = self._last + 1
+
+    def finish_output(self) -> None:
+        if self._last_media is not None and "server_output_drained" in self._marks:
+            self._marks["server_output_drained"] = self._last_media
+
     def sample(self, name: str, value: int) -> None:
         if (
             type(name) is not str
@@ -157,7 +186,8 @@ class Trace:
         self._counts[name] = value
 
     def increment(self, name: str, delta: int = 1) -> None:
-        self.sample(name, self._counts.get(name, 0) + delta)
+        with self._lock:
+            self.sample(name, self._counts.get(name, 0) + delta)
 
     def queue(self, depth: int, age: int) -> None:
         self.sample("queue_high_water", max(depth, self._counts.get("queue_high_water", 0)))
@@ -168,7 +198,7 @@ class Trace:
         result: dict[str, object] = {
             "revision": "metrics-v1.0",
             "markers": {"server": self.markers},
-            "counters": self.counters,
+            "counters": {"stale_outputs": None, "stale_effects": None, **self.counters},
         }
         if self._samples:
             result["server_capture_samples"] = self._samples.copy()

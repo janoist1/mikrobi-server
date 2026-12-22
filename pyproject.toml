@@ -84,6 +84,7 @@ branch_modules = [
     "src/mikrobi/runtime/service.py",
     "src/mikrobi/runtime/signals.py",
     "src/mikrobi/sessions/core/mailbox.py",
+    "src/mikrobi/sessions/core/ports.py",
     "src/mikrobi/sessions/core/session.py",
     "src/mikrobi/sessions/core/writer.py",
 ]
@@ -197,7 +198,7 @@ critical_patterns = [
 "mikrobi.admin" = ["json.dumps", "json.loads", "typing.TypedDict"]
 "mikrobi.demo" = ["asyncio.Lock", "time.monotonic"]
 "mikrobi.metrics" = ["collections.abc.Mapping", "time.monotonic_ns"]
-"mikrobi.metrics.trace" = ["collections.abc.Iterable", "typing.Protocol"]
+"mikrobi.metrics.trace" = ["collections.abc.Iterable", "threading.Lock", "typing.Protocol"]
 
 [tool.mikrobi.quality.adapter_imports]
 # Exact repository file paths and exact imported modules or members.
