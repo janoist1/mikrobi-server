@@ -27,7 +27,7 @@ from tools.gates.inventory import ROOT, inventory, is_authored, size_check
 from tools.gates.network import NetworkBlocked
 from tools.gates.run_tests import CONFIG, clean_env, require_reports, validate_test_counts
 from tools.gates.source import LOOP_CAPABILITIES, check_edges, check_exclusions
-from tools.gates.test_policy import REQUIRED_PROPERTIES, enforce_examples
+from tools.gates.test_policy import REQUIRED_PROPERTIES, REQUIRED_TESTS, enforce_examples
 from tools.gates.test_policy import TestPolicy as GateTestPolicy
 
 SMOKE = Path("src/mikrobi/gate_smoke.py")
@@ -102,13 +102,14 @@ def test_coverage_finalization_warnings_fail(
 
 def test_skips_and_inconsistent_test_evidence_fail(tmp_path: Path) -> None:
     required = len(REQUIRED_PROPERTIES)
-    evidence = {"collected": 18, "passed": 18, "minimum_examples": 200, "properties": required}
+    total = len(REQUIRED_TESTS)
+    evidence = dict(collected=total, passed=total, minimum_examples=200, properties=required)
     validate_test_counts(evidence)
     for bad in (
         dict.fromkeys(evidence, 0),
         {**evidence, "passed": 4},
         {**evidence, "properties": required - 1},
-        {**evidence, "properties": 19},
+        {**evidence, "properties": total + 1},
         {**evidence, "minimum_examples": 199},
     ):
         with pytest.raises(ValueError, match="invalid test evidence counts"):

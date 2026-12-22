@@ -65,6 +65,10 @@ Undo by restoring the owned files from the base revision. The undo was not exerc
 
 See the approval below
 
+## Follow-up: counts in the evidence test
+
+`test_skips_and_inconsistent_test_evidence_fail` used 18 tests as its valid sample. The number of required tests passed 18 when several tasks landed together, so the sample itself became invalid. It now comes from `REQUIRED_TESTS`. The rejected samples and the checked rule are unchanged.
+
 ## Approval
 
 Author Claude Opus 5.6, approved revision `36250b7`. The coordinator ran the full gate.
