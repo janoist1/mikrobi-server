@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Callable
+from itertools import product
 
 import pytest
 
@@ -214,8 +215,11 @@ async def test_retirement_keeps_the_limit_of_a_cancel(
         assert limit and len(ended) == 1 and limit - 60_000 <= ended[0] <= limit
 
 
+BESIDE = ["nothing", "retire", "cancel", "retire, cancel"]
+
+
 class HookClock(ChargedClock):
-    """Call `hook` in the pass in which time reaches `at_us`, before the woken timer's task runs."""
+    """Queue `hook` ahead of the tasks that the timers of `at_us` wake."""
 
     at_us = 0
     hook: Callable[[], None] | None = None
@@ -228,24 +232,36 @@ class HookClock(ChargedClock):
     def now(self, value: int) -> None:
         self._now = max(value, self._now)
         if self.hook and self._now >= self.at_us:
-            hook, self.hook = self.hook, None
-            hook()
+            asyncio.get_running_loop().call_soon(self._call, self.hook)
+            self.hook = None
+
+    def _call(self, hook: Callable[[], None]) -> None:
+        self._charge()  # The hook takes its share of the pass that the woken timer started.
+        hook()
 
 
+@pytest.mark.parametrize(("join", "passes"), [(direct, 2), (gathered, 4), (grouped, 4)])
+@pytest.mark.parametrize("late_us", [0, 10_000])
 @pytest.mark.parametrize(
-    ("join", "end_us"), [(direct, 80_000), (gathered, 100_000), (grouped, 100_000)]
+    ("first_us", "deadline_us", "wake_us", "beside"),
+    [
+        *product([100_000], [900_000], [60_000], BESIDE),
+        *product([100_000], [99_000], [59_000], BESIDE),
+        # A retirement would lift the bare work deadline, so only the cancel stands beside it.
+        *product([None], [900_000], [860_000], ["nothing", "cancel"]),
+    ],
 )
-@pytest.mark.parametrize(
-    "deadline_us", [900_000, 99_000]
-)  # The second acts just before the cancel.
-@pytest.mark.parametrize("at_us", [None, 59_000, 60_000, 61_000])
-async def test_retirement_beside_the_waking_alarm_costs_no_pass(
+async def test_a_call_beside_the_waking_alarm_costs_no_pass(
     delayed: Stuck,
     join: Callable[[Lease], object],
-    end_us: int,
+    passes: int,
+    late_us: int,
+    first_us: int | None,
     deadline_us: int,
-    at_us: int | None,
+    wake_us: int,
+    beside: str,
 ) -> None:
+    """The alarm wakes 20 ms late, 40 ms before its limit. A call just before it changes nothing."""
     clock = HookClock()
     session = make(Peer(), clock)
     ended: list[int] = []
@@ -255,19 +271,23 @@ async def test_retirement_beside_the_waking_alarm_costs_no_pass(
         lease = pool.bind(session).try_acquire(stream, deadline_us, blocking)
         assert lease
         await asyncio.sleep(0)
-        lease.cancel(100_000)
-        if at_us:
-            clock.at_us, clock.hook = at_us, lambda: retire(stream, turn)
+        if first_us:
+            lease.cancel(first_us)
+
+        def call() -> None:
+            if "retire" in beside:
+                assert session.retire(stream) and session.stream(turn, 2)
+            if "cancel" in beside:
+                lease.cancel(wake_us + 39_000)
+
+        clock.at_us, clock.hook = wake_us + late_us, call
         try:
             await join(lease)  # type: ignore[misc]
         finally:
             ended.append(clock.now)
         return "end"
 
-    def retire(stream: Fence, turn: Fence) -> None:
-        assert session.retire(stream) and session.stream(turn, 2)
-
     async with Workers(clock, blocking=blocking) as pool, session.open(), exiting(delayed):
         session.start(1, work, "stop")
-        await clock.advance(200_000)
-        assert clock.hook is None and ended == [end_us - (1_000 if deadline_us < 100_000 else 0)]
+        await clock.advance(1_000_000)
+        assert clock.hook is None and ended == [wake_us + passes * 10_000]

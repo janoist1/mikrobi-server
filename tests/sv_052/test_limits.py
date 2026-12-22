@@ -41,6 +41,9 @@ class ChargedClock(LoadedClock):
 
     async def delay(self, us: int) -> None:
         await super().delay(us)
+        self._charge()
+
+    def _charge(self) -> None:
         if not self._charging:
             self._charging = True
             self.now += 10_000  # This pass, spent before the woken task got its turn.

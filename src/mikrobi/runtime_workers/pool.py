@@ -222,7 +222,7 @@ class Lease:
         self._joiners: dict[Task[object], int] = {}
         self._limit: int | None = None
         self._act = self._cutoff  # When the limit of a cancel or retirement acts.
-        self._alarm_at = self._cutoff
+        self._alarm_at = self._armed_at = self._cutoff
         self._alarm: Task[None] | None = None
         self._kill_timer: Task[None] | None = None
         self._observer: Task[None] | None = None
@@ -296,7 +296,7 @@ class Lease:
             return
         self._started = True
         loop = get_running_loop()
-        self._alarm = loop.create_task(self._expire())
+        self._arm()
         if self._child is not None:
             self._observer = loop.create_task(self._reap(self._child))
             try:
@@ -447,12 +447,18 @@ class Lease:
             self._cancel_running()
 
     def _bound_wait(self) -> None:
-        # A running alarm reads a later time itself. A new one would cost it a pass.
+        # An alarm that already wakes, or gets a later time, reads that time itself.
+        # A new one would cost it a pass.
+        waking = self._armed_at < self._alarm_at <= self._clock.now
         sooner = min(self._act, self._cutoff) < self._alarm_at
         self._alarm_at = min(self._act, self._cutoff)
-        if sooner and self._alarm and self._error is None:
+        if sooner and not waking and self._alarm and self._error is None:
             self._alarm.cancel()
-            self._alarm = get_running_loop().create_task(self._expire())
+            self._arm()
+
+    def _arm(self) -> None:
+        self._armed_at = self._clock.now
+        self._alarm = get_running_loop().create_task(self._expire())
 
     def _cancel_running(self) -> None:
         self._bound_wait()
