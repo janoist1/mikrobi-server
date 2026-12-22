@@ -58,8 +58,8 @@ def proc_rows(folder: Path) -> list[list[str]]:
     for path in folder.glob("[0-9]*/stat"):
         with suppress(FileNotFoundError, ProcessLookupError):  # It ended in between.
             # The name in parentheses may hold anything, a parenthesis too.
-            state, parent, group, *_ = path.read_text().rpartition(")")[2].split()
-            rows.append([path.parent.name, parent, group, state])
+            state, parent, group, *_ = path.read_bytes().rpartition(b")")[2].split()
+            rows.append([path.parent.name, parent.decode(), group.decode(), state.decode()])
     return rows
 
 
@@ -147,13 +147,16 @@ def test_the_process_check_sees_a_bare_child(tracked: Tracked) -> None:
 def test_a_process_list_that_fails_is_no_empty_list(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (tmp_path / "7").mkdir()
-    (tmp_path / "7/stat").write_text("7 (a) b) S 1 5 5 0 -1")
-    assert proc_rows(tmp_path) == [["7", "1", "5", "S"]]
+    other = str(os.getpid() + 1)
+    (tmp_path / other).mkdir()
+    # A name is cut after 15 bytes, so it may end within a letter.
+    (tmp_path / other / "stat").write_bytes(other.encode() + b" (a) b\xc3) S 1 5 5 0 -1")
+    assert proc_rows(tmp_path) == [[other, "1", "5", "S"]]
     if sys.platform == "linux":
-        monkeypatch.setattr(sys.modules[__name__], "PROC", tmp_path)
-        with pytest.raises(AssertionError, match="not complete"):
-            Tracked.table()
+        with monkeypatch.context() as patch:
+            patch.setattr(sys.modules[__name__], "PROC", tmp_path)
+            with pytest.raises(AssertionError, match="not complete"):
+                Tracked.table()
         return
     with monkeypatch.context() as patch:
         patch.setenv("PATH", "")
