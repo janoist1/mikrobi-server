@@ -1,4 +1,4 @@
-"""SV-018 speech path interface 1. One composition of the whole path per device session.
+"""SV-018 speech path interface 2. One composition of the whole path per device session.
 
     async with open_speech(session, clock, providers, trial) as speech:
         streams = Streams(..., new_input=speech.new_input)      # SV-020, one per socket
@@ -16,15 +16,21 @@ Preconditions
     `live.turn` as the SV-017 contract says. Its play() runs one OutputStream.
     It marks server_packet_received and server_first_usable_pcm(sample=0), which
     happen before this path sees the audio.
-    The admission's quotas bound the model usage. `trial` bounds everything else.
+    `trial` is one object for every session of the trial, also after a reconnect. It
+    bounds the turns, the length, the recognized audio and the synthesized text. The
+    admission's quotas bound the model usage, with at most one request per turn.
 
 Invariants
     No tool exists here, so the model is offered none and no effect can start.
-    A session shares nothing with another one but the Providers, which are service
-    owned and keep the limits of their own contracts.
-    A trial admits at most `turns` turns, and none from `length_us` on after the
-    opening. The turn after that is announced to the device as cancel(timeout)
-    before any provider work. A turn that already runs may finish.
+    A session shares nothing with another one but the trial and the Providers, which
+    are service owned and keep the limits of their own contracts.
+    A turn is charged before it asks a provider. Once the trial is over, listen and
+    greet still take the turn number, but the turn ends inside the call: its fence is
+    dead, the device gets cancel(timeout) and no packet of it is decoded. A turn that
+    already runs may finish after the length, but never exceeds another limit.
+    The trace declares the stages that apply as the turn reaches them: the upload at
+    the start, the model when it is asked, the output when a reply begins. So a
+    direct answer has no model stage and an empty turn no output stage.
 
 Postconditions
     A turn ends as the SV-017 contract lists, so a provider that stalls ends it with
@@ -38,6 +44,9 @@ from collections.abc import AsyncIterator, Callable, Iterable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
+from addon.speech.trial import MeteredRecognizer, MeteredSynthesizer
+from addon.speech.trial import Trial as Trial
+from mikrobi.dialogue.prompt import Prompt
 from mikrobi.dialogue.turn.ports import Cancel, Gateway, Voice, Wire
 from mikrobi.dialogue.turn.turn import Dialogue, Turn
 from mikrobi.identity.principals import DemoPrincipal
@@ -48,29 +57,15 @@ from mikrobi.metrics.trace import SPEECH
 from mikrobi.providers.asr.phrases import Source, rank
 from mikrobi.providers.asr.ports import Recognizer
 from mikrobi.providers.asr.turn import Recognition
-from mikrobi.providers.tts.ports import SpeechError, Synthesizer
-from mikrobi.providers.tts.text import Segment, Segmenter
+from mikrobi.providers.tts.ports import PLAIN, SpeechError, Synthesizer
+from mikrobi.providers.tts.ports import Speech as Spoken
+from mikrobi.providers.tts.text import Segment, Segmenter, Style
 from mikrobi.sessions.core.ports import Clock, Fence
 from mikrobi.sessions.core.session import Session
 
-# A greeting has no upload, recognition or model text to segment. metrics-v1.0 omits those.
-GREETING = SPEECH[SPEECH.index("server_synthesis_requested") :]
-
-
-class TrialOver(Exception):
-    """The turn was refused. Nothing of it reached a provider."""
-
-
-@dataclass(frozen=True, slots=True)
-class Trial:
-    """No defaults, so that nobody runs providers without having chosen a limit."""
-
-    turns: int
-    length_us: int
-
-    def __post_init__(self) -> None:
-        if any(type(value) is not int or value < 1 for value in (self.turns, self.length_us)):
-            raise ValueError("a trial needs positive limits")
+UPLOAD = SPEECH[: SPEECH.index("server_reply_dispatched")]
+MODEL = SPEECH[len(UPLOAD) : SPEECH.index("server_synthesis_requested")]
+OUTPUT = SPEECH[len(UPLOAD) + len(MODEL) :]
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -91,6 +86,38 @@ class Live:
     turn: Turn[Segment]
 
 
+class _Gateway:
+    """Declares the stages of a generated reply."""
+
+    def __init__(self, gateway: Gateway) -> None:
+        self._gateway = gateway
+
+    async def stream(
+        self, session: Session, fence: Fence, prompt: Prompt, emit: Callable[[Fence, str], bool]
+    ) -> object:
+        session.trace.expect((*MODEL, *OUTPUT))
+        return await self._gateway.stream(session, fence, prompt, emit)
+
+
+class _Synthesizer:
+    """Declares the stages of a direct reply. A filler comes only after the model was asked."""
+
+    def __init__(self, synthesizer: Synthesizer) -> None:
+        self._synthesizer = synthesizer
+
+    def speak(
+        self,
+        session: Session,
+        fence: Fence,
+        segment: Segment,
+        style: Style = PLAIN,
+        *,
+        filler: bool = False,
+    ) -> Spoken:
+        session.trace.expect(OUTPUT)
+        return self._synthesizer.speak(session, fence, segment, style, filler=filler)
+
+
 class Speech:
     """Made by open_speech."""
 
@@ -102,52 +129,54 @@ class Speech:
         if isinstance(principal, DemoPrincipal):
             raise ValueError("the speech path needs a device")
         phrases = rank(principal.scope, providers.phrases)
+
+        def recognize(session: Session, fence: Fence) -> Recognition:
+            recognizer = MeteredRecognizer(providers.recognizer(session, clock, fence), trial)
+            return Recognition(session, clock, fence, recognizer, phrases)
+
+        metered = MeteredSynthesizer(providers.synthesizer, trial)
         self._session = session
-        self._clock = clock
         self._vad = providers.vad
-        self._turns_left = trial.turns
-        self._until = clock.now + trial.length_us
+        self._trial = trial
         self._talk = Dialogue(
             session,
             clock,
             jobs,
             principal.scope,
-            providers.gateway,
-            Voice(Segmenter, providers.synthesizer, SpeechError),
-            lambda session, fence: Recognition(
-                session, clock, fence, providers.recognizer(session, clock, fence), phrases
-            ),
+            _Gateway(providers.gateway),
+            Voice(Segmenter, _Synthesizer(metered), SpeechError),
+            recognize,
             lambda manual: Endpointer(providers.policy, manual=manual),
         )
 
     @property
     def over(self) -> bool:
-        """No further turn will be admitted."""
-        return self._turns_left < 1 or self._clock.now >= self._until
+        """The trial admits no further turn, on any session."""
+        return self._trial.over
 
     def new_input(self, frame_ms: int, max_payload: int) -> InputStream:
         """The decoder and detector of one upload."""
         return InputStream(frame_ms, max_payload, vad_factory=self._vad)
 
     def listen(self, number: int, wire: Wire, *, manual: bool) -> Live:
-        return self._start(number, wire, self._talk.listen(wire, manual=manual), SPEECH)
+        return self._start(number, wire, self._talk.listen(wire, manual=manual), UPLOAD)
 
     def greet(self, number: int, wire: Wire) -> Live:
-        return self._start(number, wire, self._talk.greet(wire), GREETING)
+        return self._start(number, wire, self._talk.greet(wire), OUTPUT)
 
     def _start(
         self, number: int, wire: Wire, turn: Turn[Segment], applicable: Iterable[str]
     ) -> Live:
-        work = _refuse if self.over else turn
         failure = wire.cancel(Cancel.TIMEOUT)
-        fence = self._session.start(number, work, failure, applicable=applicable)
-        self._turns_left -= 1
+        refused = self.over
+        stages = () if refused else applicable
+        fence = self._session.start(number, turn, failure, applicable=stages)
+        # Nothing of the turn has run yet, and after a cancel nothing of it will.
+        if refused:
+            self._session.cancel(fence, failure)
+        else:
+            self._trial.start_turn()
         return Live(fence, turn)
-
-
-async def _refuse(fence: Fence, /) -> str:
-    """The session announces a failed turn to the device."""
-    raise TrialOver
 
 
 @asynccontextmanager

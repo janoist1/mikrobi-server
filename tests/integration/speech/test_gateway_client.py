@@ -9,7 +9,7 @@ import pytest
 from mikrobi.dialogue.turn.turn import APOLOGIES
 from mikrobi.providers.gateway.client import TOTAL_US
 from mikrobi.providers.gateway.stream import ATTEMPT_UNITS
-from tests.integration.speech.rig import LONG, Path, missing, talking
+from tests.integration.speech.rig import Path, missing, talking
 from tests.sv_014.test_gateway import DONE, STOP, TOOLS, USAGE, Response, Rig, delta, start
 from tests.sv_017.rig import SECOND
 
@@ -21,7 +21,7 @@ GOOD = delta(content="Napos idő lesz.") + STOP + USAGE + DONE
 async def online(web: Rig) -> AsyncIterator[Path]:
     async with web.open() as gateway:
         rig = Path(web.clock, web.service)
-        async with talking(LONG, lambda _, p: replace(p, gateway=gateway), rig):
+        async with talking(lambda _, p: replace(p, gateway=gateway), rig):
             yield rig
 
 

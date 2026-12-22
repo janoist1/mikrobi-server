@@ -1,13 +1,14 @@
 """SV-018 acceptance: complete turns with all their timings, on the real path."""
 
 import json
+from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path as File
 
 import pytest
 
-from addon.speech.path import GREETING, Providers
-from mikrobi.media.codec.opus import Encoder
+from addon.speech.path import Providers
+from mikrobi.media.codec.opus import Decoder, Encoder
 from mikrobi.media.endpoint.decide import Policy
 from mikrobi.media.input.vad import EnergyVad
 from mikrobi.metrics.trace import SPEECH
@@ -16,17 +17,26 @@ from mikrobi.providers.asr.phrases import Source
 from mikrobi.providers.asr.ports import Emit
 from mikrobi.providers.tts.tone import tone
 from tests.integration.speech.rig import (
-    DIRECT,
     DOWN,
     MODEL,
+    OUTPUT,
     SPOKEN_MS,
+    UP,
+    UPLOAD,
+    VOICE,
     Path,
     missing,
     talking,
     words,
 )
 from tests.sv_017.rig import MS, SCOPE, SECOND
-from tools.metrics.contract import load_registry, validate_record
+from tools.metrics.contract import (
+    JsonObject,
+    derive_row,
+    load_object,
+    load_registry,
+    validate_record,
+)
 
 pytestmark = pytest.mark.asyncio
 METRICS = File(__file__).resolve().parents[3] / "contracts/metrics"
@@ -70,6 +80,7 @@ async def test_manual_turn_completes_with_every_timing() -> None:
         await rig.ask("Milyen idő lesz?", mode="manual")
         assert await rig.run() == [*FLOW, "turn_end:ok:idle"]
         assert missing(rig) == []
+        assert rig.markers()["server_last_voiced_sample"] is not None
 
 
 async def test_manual_upload_waits_for_the_button() -> None:
@@ -106,7 +117,7 @@ async def test_the_injected_parts_are_the_ones_in_use() -> None:
             policy=Policy(complete_ms=1_280),
         )
 
-    async with talking(arrange=arrange) as rig:
+    async with talking(arrange) as rig:
         for _ in range(2):
             await rig.ask("Milyen idő lesz?")
             await rig.run()
@@ -120,6 +131,41 @@ async def test_the_injected_parts_are_the_ones_in_use() -> None:
             assert 1_260 * MS <= decided - voice_end <= 1_280 * MS
     assert len(set(map(id, detectors))) == 2
     assert hints == [("Mikrobi", "Holdvirág tér")] * 2
+
+
+@pytest.mark.parametrize("mode", ["auto", "manual"])
+async def test_the_recognizer_gets_exactly_the_uploaded_audio(mode: str) -> None:
+    heard = bytearray()
+
+    class Listening(ScriptedRecognizer):
+        async def write(self, pcm: bytes) -> None:
+            heard.extend(pcm)
+            await super().write(pcm)
+
+    def arrange(rig: Path, providers: Providers) -> Providers:
+        return replace(providers, recognizer=lambda *_: Listening(words("Milyen idő lesz?")))
+
+    async with talking(arrange) as rig:
+        await rig.ask("Milyen idő lesz?", mode=mode)
+        await rig.run()
+        assert rig.wire.packets == len(rig.uploaded) >= SPOKEN_MS // 20
+        decoder = Decoder(UP)
+        assert heard == b"".join(decoder.decode(packet) for packet in rig.uploaded)
+        assert any(heard[:640]) and any(heard[-1_280:]) == (mode == "manual")
+        decoder.close()
+
+
+async def test_new_input_takes_the_negotiated_limit() -> None:
+    packet = Encoder(UP).encode(VOICE)
+    assert not packet[0] & 3, "one frame"
+    # RFC 6716, 3.2.5: the same frame with 254 + 246 bytes of padding.
+    padded = bytes((packet[0] | 3, 0x41, 255, 246)) + packet[1:] + bytes(500)
+    async with talking() as rig:
+        stream = rig.speech.new_input(20, len(padded))
+        assert len(stream.packet(padded).pcm) == len(VOICE)
+        stream.close()
+        with pytest.raises(ValueError):
+            rig.speech.new_input(20, len(padded) - 1).packet(padded)
 
 
 async def test_the_robot_gets_exactly_the_synthesized_audio() -> None:
@@ -159,28 +205,64 @@ async def test_the_model_may_pause_between_sentences(first: str, pause: int) -> 
         assert rig.robot.played("answer") == [len(first + "Itt a második mondat.") * 1200]
 
 
-async def test_greeting_call_and_farewell_need_no_model() -> None:
+async def test_only_the_stages_that_a_turn_has_are_exported() -> None:
+    """metrics-v1.0: null means applicable but not observed, so it would count as lost."""
+    registry = load_registry(METRICS / "metrics.v1.json")
+    corpus = load_object(METRICS / "corpus.v1.json")
+    scenarios = (
+        ("Milyen idő lesz?", "ordinary", "turn_end:ok:listen", (*UPLOAD, *MODEL, *OUTPUT)),
+        ("Robi?", "direct", "turn_end:ok:listen", (*UPLOAD, *OUTPUT)),
+        ("", "other", "turn_end:empty:listen", UPLOAD),
+        ("Köszi, menj aludni!", "direct", "turn_end:ok:sleep", (*UPLOAD, *OUTPUT)),
+    )
+    records: list[JsonObject] = []
+    async with talking() as rig:
+        for text, kind, ending, stages in scenarios:
+            rig.scripts = [words(text)]
+            await rig.ask(text)
+            assert (await rig.run())[-1] == ending
+            assert missing(rig, stages) == []
+            assert rig.markers().keys() & {*SPEECH} == {*stages}
+            records.append(record(rig, attempt=len(records) + 1, reply_class=kind))
+            validate_record(registry, records[-1])
+        assert len(rig.prompts) == 1
+    # The scorer refuses an interval that a record does not have, so nothing gets lost silently.
+    for interval, turns in (
+        ("endpoint_to_asr_final", 4),
+        ("dispatch_to_model_text", 1),
+        ("segment_to_synthesis", 1),
+        ("socket_write_to_drain", 3),
+    ):
+        start = load_object(METRICS / "intervals.v1.json")["intervals"][interval]["start"]
+        having = [record for record in records if start in record["markers"]["server"]]
+        row = derive_row(registry, interval, having, corpus=corpus)
+        assert (row["attempted"], row["valid"], row["missing"]) == (turns, turns, 0), interval
+
+
+async def test_a_greeting_has_output_stages_only() -> None:
     async with talking() as rig:
         rig.greet()
         assert (await rig.run())[-1] == "turn_end:ok:listen"
-        assert missing(rig, GREETING) == []
-        assert rig.markers().keys().isdisjoint({*SPEECH} - {*GREETING})
-        for text, following in (("Robi?", "listen"), ("Köszi, menj aludni!", "sleep")):
-            await rig.ask(text)
-            assert (await rig.run())[-1] == f"turn_end:ok:{following}"
-            assert missing(rig, DIRECT) == []
-            assert all(rig.markers()[name] is None for name in MODEL)
-        assert rig.prompts == []
+        assert missing(rig, OUTPUT) == []
+        assert rig.markers().keys() & {*SPEECH} == {*OUTPUT}
 
 
-async def test_turns_give_plain_comparison_records() -> None:
-    """The trace joins the PR-002 metadata as it is. Words of the turn stay out."""
+async def test_a_stage_that_was_due_and_never_came_stays_null() -> None:
+    def refuse() -> Iterator[str]:
+        raise LookupError
+        yield ""
+
     async with talking() as rig:
+        rig.answer = refuse()
         await rig.ask("Milyen idő lesz?")
-        await rig.run()
-        metadata = json.loads((METRICS / "examples/wake.json").read_text())["record"]
-        for name in ("markers", "counters", "server_capture_samples"):
-            metadata.pop(name, None)
-        record = {**metadata, **rig.session.trace.snapshot()}
-        validate_record(load_registry(METRICS / "metrics.v1.json"), record)
-        assert record["markers"]["server"]["server_last_voiced_sample"] is not None
+        assert (await rig.run(0))[-1] == "cancel:timeout"
+        lost = (*MODEL[1:], *OUTPUT)
+        assert {name: rig.markers()[name] for name in lost} == dict.fromkeys(lost)
+
+
+def record(rig: Path, **fields: object) -> JsonObject:
+    """The trace joins the PR-002 metadata as it is. Words of the turn stay out."""
+    metadata = json.loads((METRICS / "examples/wake.json").read_text())["record"]
+    for name in ("markers", "counters", "server_capture_samples"):
+        metadata.pop(name, None)
+    return {**metadata, **fields, **rig.session.trace.snapshot()}

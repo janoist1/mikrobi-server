@@ -1,0 +1,138 @@
+"""The one budget of a trial, and the meters that charge it before a provider is asked."""
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from mikrobi.providers.asr.ports import (
+    BYTES_PER_MS,
+    Emit,
+    Failure,
+    RecognitionError,
+    Recognizer,
+)
+from mikrobi.providers.tts.ports import PLAIN, Audio, SpeechError, Synthesizer
+from mikrobi.providers.tts.text import Segment, Style
+from mikrobi.sessions.core.ports import Clock, Fence
+from mikrobi.sessions.core.session import Session
+
+
+class Trial:
+    """Pre: one object for all sessions of a trial, on their loop. Its length starts here.
+
+    Inv: a charge comes before the provider gets what it pays for, and one that
+    does not fit is refused as a whole. So no limit is ever exceeded, whatever
+    reconnects or runs at the same time.
+    Post: `over` stays true from the first exhausted limit or refused charge on.
+    No turn starts then. A turn that already runs may use what is left.
+
+    turns               Turns that start. Each asks the model at most once.
+    length_us           From the creation on.
+    recognized_us       Audio sent to recognition. A retry sends it again.
+    synthesized_chars   Text sent to synthesis, fillers and fixed phrases
+                        included. The markup of a provider is not counted.
+    """
+
+    def __init__(
+        self,
+        clock: Clock,
+        *,
+        turns: int,
+        length_us: int,
+        recognized_us: int,
+        synthesized_chars: int,
+    ) -> None:
+        """No defaults, so that nobody runs providers without having chosen the limits."""
+        limits = (turns, length_us, recognized_us, synthesized_chars)
+        if any(type(limit) is not int or limit < 1 for limit in limits):
+            raise ValueError("a trial needs positive limits")
+        self._clock = clock
+        self._until = clock.now + length_us
+        self._audio = recognized_us * BYTES_PER_MS // 1_000
+        self._refused = False
+        self.turns_left = turns
+        self.synthesized_chars_left = synthesized_chars
+
+    @property
+    def recognized_us_left(self) -> int:
+        return self._audio * 1_000 // BYTES_PER_MS
+
+    @property
+    def over(self) -> bool:
+        return (
+            self._refused
+            or self._clock.now >= self._until
+            or min(self.turns_left, self._audio, self.synthesized_chars_left) < 1
+        )
+
+    def start_turn(self) -> None:
+        self.turns_left -= 1
+
+    def recognize(self, pcm: bytes) -> bool:
+        fits = len(pcm) <= self._audio
+        if fits:
+            self._audio -= len(pcm)
+        self._refused = self._refused or not fits
+        return fits
+
+    def synthesize(self, chars: int) -> bool:
+        fits = chars <= self.synthesized_chars_left
+        if fits:
+            self.synthesized_chars_left -= chars
+        self._refused = self._refused or not fits
+        return fits
+
+
+class MeteredRecognizer:
+    """A write beyond the trial fails the turn."""
+
+    def __init__(self, recognizer: Recognizer, trial: Trial) -> None:
+        self._recognizer = recognizer
+        self._trial = trial
+
+    async def begin(self, phrases: tuple[str, ...], emit: Emit) -> None:
+        await self._recognizer.begin(phrases, emit)
+
+    async def write(self, pcm: bytes) -> None:
+        if not self._trial.recognize(pcm):
+            raise RecognitionError(Failure.LIMIT)
+        await self._recognizer.write(pcm)
+
+    async def end(self) -> None:
+        await self._recognizer.end()
+
+    def close(self) -> None:
+        self._recognizer.close()
+
+
+class MeteredSynthesizer:
+    """A segment beyond the trial is refused. The dialogue then ends the turn visibly."""
+
+    def __init__(self, synthesizer: Synthesizer, trial: Trial) -> None:
+        self._synthesizer = synthesizer
+        self._trial = trial
+
+    @asynccontextmanager
+    async def speak(
+        self,
+        session: Session,
+        fence: Fence,
+        segment: Segment,
+        style: Style = PLAIN,
+        *,
+        filler: bool = False,
+    ) -> AsyncIterator[AsyncIterator[Audio]]:
+        chars = len(segment.text)
+        if not self._trial.synthesize(chars):
+            raise SpeechError("trial over")
+        entered = False
+        try:
+            async with self._synthesizer.speak(
+                session, fence, segment, style, filler=filler
+            ) as audio:
+                entered = True
+                yield audio
+        except SpeechError:
+            # SV-015: a refusal with a live fence has requested nothing. It is retried.
+            if not entered and session.live(fence):
+                self._trial.synthesized_chars_left += chars
+            raise

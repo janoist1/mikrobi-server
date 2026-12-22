@@ -33,14 +33,31 @@ UP, DOWN = Format(16_000, 20), Format(24_000, 20)
 VOICE = (b"\x00\x20" * 20 + b"\x00\xe0" * 20) * 8  # 20 ms of a 400 Hz square wave.
 QUIET = bytes(len(VOICE))
 SPOKEN_MS = 600
-LONG = Trial(1_000, 3_600 * SECOND)
 WALL_S = 10  # A turn or session that never ends fails here, a scenario takes under 1 s.
 MODEL = (
     "server_reply_dispatched",
     "server_first_model_text",
     "server_first_speakable_segment",
 )
-DIRECT = tuple(name for name in SPEECH if name not in MODEL)
+OUTPUT = (
+    "server_synthesis_requested",
+    "server_first_synthesis_pcm",
+    "server_first_opus",
+    "server_socket_write",
+    "server_output_drained",
+)
+UPLOAD = tuple(name for name in SPEECH if name not in (*MODEL, *OUTPUT))
+
+
+def generous(clock: Clock, **limits: int) -> Trial:
+    """No limit in the way, apart from the given ones."""
+    ample = {
+        "turns": 1_000,
+        "length_us": 3_600 * SECOND,
+        "recognized_us": 3_600 * SECOND,
+        "synthesized_chars": 100_000,
+    }
+    return Trial(clock, **{**ample, **limits})
 
 
 def words(text: str) -> Script:
@@ -138,6 +155,8 @@ class Path(Rig):
         """The recognition of the uploads to come, by default the text of `ask`."""
         self.answer: Iterable[Step] = ("Jó napot!",)
         self.prompts: list[Prompt] = []
+        self.uploaded: list[bytes] = []
+        """The packets of the last upload."""
 
     def providers(self) -> Providers:
         def answer(prompt: Prompt) -> Iterable[Step]:
@@ -187,6 +206,7 @@ class Path(Rig):
 
     def listen(self, mode: str = "auto") -> None:  # type: ignore[override]
         self.uploads += 2
+        self.uploaded = []
         self.robot.open_upload(mode)
         self.input: InputStream = self.speech.new_input(20, 512)
         self.encoder = Encoder(UP)
@@ -199,8 +219,9 @@ class Path(Rig):
         self._open(self.speech.greet)
 
     def speak(self, *, voiced: bool) -> None:
-        payload = self.encoder.encode(VOICE if voiced else QUIET).hex()
-        self.robot.act("frame", valid=320, payload=payload, work=self.robot.work)
+        payload = self.encoder.encode(VOICE if voiced else QUIET)
+        self.uploaded.append(payload)
+        self.robot.act("frame", valid=320, payload=payload.hex(), work=self.robot.work)
 
     async def hear(self, ms: int, *, voiced: bool = False) -> None:
         for _ in range(ms // 20):
@@ -240,13 +261,14 @@ def missing(rig: Path, stages: tuple[str, ...] = SPEECH) -> list[str]:
 
 @asynccontextmanager
 async def talking(
-    trial: Trial = LONG,
     arrange: Callable[[Path, Providers], Providers] = lambda rig, p: p,
     rig: Path | None = None,
+    trial: Trial | None = None,
 ) -> AsyncIterator[Path]:
     """Everything that a turn started has to be gone at the end."""
     before = asyncio.all_tasks()
     rig = rig or Path()
+    trial = trial or generous(rig.clock)
     async with (
         asyncio.timeout(WALL_S),
         open_speech(rig.session, rig.clock, arrange(rig, rig.providers()), trial) as rig.speech,
