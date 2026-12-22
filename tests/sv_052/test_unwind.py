@@ -247,8 +247,8 @@ class HookClock(ChargedClock):
     [
         *product([100_000], [900_000], [60_000], BESIDE),
         *product([100_000], [99_000], [59_000], BESIDE),
-        # A retirement would lift the bare work deadline, so only the cancel stands beside it.
-        *product([None], [900_000], [860_000], ["nothing", "cancel"]),
+        # A retirement alone lifts the bare work deadline. The cancel after it sets a limit again.
+        *product([None], [900_000], [860_000], ["nothing", "cancel", "retire, cancel"]),
     ],
 )
 async def test_a_call_beside_the_waking_alarm_costs_no_pass(
@@ -261,7 +261,11 @@ async def test_a_call_beside_the_waking_alarm_costs_no_pass(
     wake_us: int,
     beside: str,
 ) -> None:
-    """The alarm wakes 20 ms late, 40 ms before its limit. A call just before it changes nothing."""
+    """The alarm wakes 20 ms late, 40 ms before its limit. A call just before it changes nothing.
+
+    The cancel beside it comes 39 ms before its limit. A limit is promised from 60 ms on, so
+    here only the earlier limit has to hold.
+    """
     clock = HookClock()
     session = make(Peer(), clock)
     ended: list[int] = []

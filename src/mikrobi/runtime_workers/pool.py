@@ -222,7 +222,8 @@ class Lease:
         self._joiners: dict[Task[object], int] = {}
         self._limit: int | None = None
         self._act = self._cutoff  # When the limit of a cancel or retirement acts.
-        self._alarm_at = self._armed_at = self._cutoff
+        self._alarm_at = self._cutoff
+        self._sleeps_to: int | None = None  # What the alarm's running timer was set to.
         self._alarm: Task[None] | None = None
         self._kill_timer: Task[None] | None = None
         self._observer: Task[None] | None = None
@@ -388,7 +389,8 @@ class Lease:
 
     async def _expire(self) -> None:
         while self._clock.now < self._alarm_at:
-            await wait_until(self._clock, self._alarm_at)
+            self._sleeps_to = self._alarm_at
+            await wait_until(self._clock, self._sleeps_to)
         self._fail(WorkerTimeout)
 
     def _fail(self, error: type[WorkerError]) -> None:
@@ -449,7 +451,7 @@ class Lease:
     def _bound_wait(self) -> None:
         # An alarm that already wakes, or gets a later time, reads that time itself.
         # A new one would cost it a pass.
-        waking = self._armed_at < self._alarm_at <= self._clock.now
+        waking = self._sleeps_to is not None and self._sleeps_to <= self._clock.now
         sooner = min(self._act, self._cutoff) < self._alarm_at
         self._alarm_at = min(self._act, self._cutoff)
         if sooner and not waking and self._alarm and self._error is None:
@@ -457,7 +459,7 @@ class Lease:
             self._arm()
 
     def _arm(self) -> None:
-        self._armed_at = self._clock.now
+        self._sleeps_to = None
         self._alarm = get_running_loop().create_task(self._expire())
 
     def _cancel_running(self) -> None:
