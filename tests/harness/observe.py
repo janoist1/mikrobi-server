@@ -65,9 +65,13 @@ class Observation:
         tasks = self.tasks("S") - self.session_tasks
         if self.after_stop is not None:
             tasks.update(self.after_stop)
-        if self.up.reader is not None:
-            tasks.discard(self.up.reader)
         return tasks
+
+    def reads(self, task: asyncio.Task[object]) -> None:
+        """Whoever waits for the next message belongs to the session, also when it is done."""
+        self.session_tasks.add(task)
+        if self.after_stop is not None:
+            self.after_stop.discard(task)
 
     def report(self, turn: int, stage: str, value: int) -> None:
         """A stop report is synchronous. The session may already be awaiting input."""
@@ -187,6 +191,8 @@ class ObservedPort:
         lane = self.incoming
         assert lane.reader is None, "overlapping reads"
         lane.reader = asyncio.current_task()
+        if self.role == "S" and lane.reader is not None:
+            self.watch.reads(lane.reader)
         try:
             frame = await self.raw.receive()
             lane.pending -= 1

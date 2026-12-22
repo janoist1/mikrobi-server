@@ -188,6 +188,17 @@ async def test_wss_session_after_stop(loopback_tls: TLS, variant: str) -> None:
 
 
 @pytest.mark.asyncio
+async def test_new_reader_takes_the_ack_after_the_stop(loopback_tls: TLS) -> None:
+    for wss in (False, True):
+        run = Run("timed-out", seed=1)
+        if wss:
+            await wss_exchange(run, *loopback_tls, Other("stop before ack"))
+        else:
+            await exchange(run, Other("stop before ack"))
+        check_other(run)
+
+
+@pytest.mark.asyncio
 async def test_both_assertions() -> None:
     from tests.harness.observe import Observation
     from tests.harness.scenario import supervise

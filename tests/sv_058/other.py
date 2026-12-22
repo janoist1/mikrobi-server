@@ -53,7 +53,11 @@ class Other:
                     return
                 self.aborted = False
                 keep = await self.answer()
-                if self.aborted and self.fault not in ("missing stop", "live stop"):
+                if self.aborted and self.fault not in (
+                    "missing stop",
+                    "live stop",
+                    "stop before ack",
+                ):
                     stamp = self.clock.now + 1
                     if self.fault == "backdated stop":
                         stamp -= 2000
@@ -158,6 +162,13 @@ class Other:
                 self.aborted = True
                 work.cancel()
                 await self.send("cancel", turn=self.turn, reason="timeout")
+                if self.fault == "stop before ack":
+                    reader.cancel()
+                    await asyncio.gather(reader, work, return_exceptions=True)
+                    self.services.report(
+                        self.turn, "server_abort_local_work_stopped", self.clock.now + 1
+                    )
+                    reader = asyncio.create_task(self.read())
                 assert (await reader)["type"] == "cancelled"
             else:
                 timeout.cancel()

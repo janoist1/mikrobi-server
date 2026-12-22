@@ -77,7 +77,7 @@ class ServerSide(Protocol):
     server-owned sockets. Join all turn tasks, including nested work, before
     reporting server_abort_local_work_stopped at clock.now + 1 on each abort.
     Until the next listen_open or EOF, only existing session tasks and
-    a task waiting in port.receive may remain. No turn work may restart.
+    tasks that read the port may remain. No turn work may restart.
     The harness cannot observe work done inline in the session task.
     """
 
