@@ -437,6 +437,8 @@ Replace old socket ownership after auth, retain only bounded acknowledged contex
 
 **Own** `src/mikrobi/tools/registry/`, `contracts/tools/base/`
 
+**Status** Implemented in W1, see [evidence](evidence/SV-023.md).
+
 Implement typed capability registration, argument validation, effect IDs, expiry and direct responses for v1. Default deny unavailable methods.
 
 - **Accept** Bad shapes and cross-household calls fail before dispatch. Duplicate in-flight operation runs once. No direct arbitrary model actions.

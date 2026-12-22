@@ -288,6 +288,16 @@ critical_patterns = [
 ]
 "mikrobi.dialogue" = ["dataclasses.dataclass", "enum.Enum"]
 "mikrobi.tools" = ["collections.abc.Callable", "typing.Protocol"]
+"mikrobi.tools.registry" = [
+    "collections.abc.Callable",
+    "dataclasses.dataclass",
+    "enum.StrEnum",
+    "json.dumps",
+    "json.loads",
+    "math.isfinite",
+    "mikrobi.__init__",
+    "mikrobi.identity",
+]
 "mikrobi.storage" = ["dataclasses.dataclass", "typing.Protocol"]
 "mikrobi.memory" = ["collections.abc.Iterable", "dataclasses.dataclass"]
 "mikrobi.voice" = ["dataclasses.dataclass", "typing.Protocol"]
