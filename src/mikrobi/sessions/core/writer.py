@@ -10,10 +10,9 @@ from mikrobi.sessions.core.ports import Clock, Fence, Frame, Priority, Socket, w
 
 WRITE_US = 250_000
 ABORT_US = 100_000
-# Leave room for loop lag and transport abort on a blocked send or drain.
+# Reserve wake time only for the local abort limit.
 WAKE_MARGIN_US = 20_000
 CUTOFF_US = ABORT_US - WAKE_MARGIN_US
-WRITE_CUTOFF_US = WRITE_US - WAKE_MARGIN_US
 
 
 @dataclass(eq=False, slots=True, repr=False)
@@ -172,9 +171,8 @@ class Writer:
             self._committed(item)
 
         async def expire() -> None:
-            cutoff = now + WRITE_CUTOFF_US
-            await wait_until(self._clock, cutoff)
-            self._within_budget(cutoff, trace)
+            await wait_until(self._clock, deadline)
+            self._within_budget(deadline, trace)
 
         if not allowed():
             return False

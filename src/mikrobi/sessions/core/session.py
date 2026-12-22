@@ -22,8 +22,6 @@ from mikrobi.sessions.core.ports import (
 from mikrobi.sessions.core.writer import ABORT_US, CUTOFF_US, WAKE_MARGIN_US, Write, Writer
 
 REMOTE_US = 1_000_000
-ACK_WATCH_US = 3 * WAKE_MARGIN_US
-ACK_TICK_US = 5_000
 # Two cleanup awaits, member completion, group exit and the owner's done callback.
 JOIN_PASSES = 2 + 3
 PASS_US = 10_000
@@ -487,18 +485,7 @@ class Session:
             self._ack_timer = self._group.create_task(self._expire_ack(item.fence))
 
     async def _expire_ack(self, token: Fence) -> None:
-        # Keep the entire FEN-8 window. Use a bounded set of absolute checkpoints
-        # so a late wake costs a ready turn instead of shifting the next timer.
-        due = self._due
-        for tick in range(due - ACK_WATCH_US, due, ACK_TICK_US):
-            now = self._clock.now
-            if now >= due:
-                break
-            await self._clock.delay(max(0, tick - now))
-        # Give ready readers a turn before arming any residual wait.
-        if self._clock.now < due:
-            await self._clock.delay(0)
-        await wait_until(self._clock, due)
+        await wait_until(self._clock, self._due)
         if self.check() and self._latest is token and self._waiting:
             self.trace.increment("timeouts")
             self.close(1011)

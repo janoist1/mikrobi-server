@@ -6,8 +6,8 @@ and a monotonic Clock (integer us from run origin). Use async with session.open(
 once and one reader calling receive(). Call check() on admission changes even
 when idle. Replacement fences synchronously and aborts with 1008.
 Socket.send checks allowed, writes and calls committed() without yielding.
-Commit starts the acknowledgement clock. Drain can suspend. Stalled writes
-time out at 230 ms with a 250 ms hard check. Only return marks media sent.
+Commit starts the acknowledgement clock. Ordinary commit and drain share
+the full 250 ms from write start. Only successful return marks media sent.
 
 Only the owning loop transitions state. start(number, work, failure_cancel)
 requires the next turn and a settled predecessor. It returns a turn Fence.

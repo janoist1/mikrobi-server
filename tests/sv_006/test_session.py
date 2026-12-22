@@ -111,7 +111,7 @@ async def test_deadline_normal() -> None:
     async with session.open():
         f = session.start(1, waiting, "cancel")
         assert session.send(f, "blocked")
-        await clock.advance(229_999)
+        await clock.advance(249_999)
         assert not peer.closed and peer.busy
         await clock.advance(1)
         assert peer.closed == [1011]
