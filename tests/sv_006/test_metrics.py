@@ -1,5 +1,7 @@
 """Prove the frozen PR-002 join independently of the session implementation."""
 
+from threading import Event, Lock, Thread
+
 import pytest
 
 from mikrobi.metrics.trace import Trace
@@ -166,3 +168,89 @@ async def test_unfinished_endpoint_counts_as_missing() -> None:
         assert (row["attempted"], row["valid"], row["missing"]) == (1, 0, 1)
         assert row["outcomes"]["cancelled"] == 1
         assert Trace(clock, ()).markers == {}
+
+
+def test_output_drain_preserves_first_observation() -> None:
+    clock = Clock()
+    trace = Trace(clock)
+    trace.media_written()
+    clock.now += 20
+    trace.media_written()
+    trace.finish_output()
+    assert trace.markers["server_output_drained"] == 21
+    clock.now += 10
+    trace.media_written()
+    trace.finish_output()
+    assert trace.markers["server_output_drained"] == 21
+
+
+def test_snapshot_during_endpoint_projection(monkeypatch: pytest.MonkeyPatch) -> None:
+    projecting, reader_ready = Event(), Event()
+    mutex = Lock()
+    record: dict[str, object] = {}
+
+    class ObservedLock:
+        def __enter__(self) -> None:
+            if not mutex.acquire(blocking=False):
+                reader_ready.set()
+                mutex.acquire()
+
+        def __exit__(self, *args: object) -> None:
+            mutex.release()
+
+    class PausedTrace(Trace):
+        def _project(self, voiced: int | None, endpoint: int) -> None:
+            projecting.set()
+            # Resume once the reader has either blocked or returned a snapshot.
+            reader_ready.wait()
+            super()._project(voiced, endpoint)
+
+    def observe() -> None:
+        projecting.wait()
+        try:
+            record.update(trace.snapshot())
+        finally:
+            reader_ready.set()
+
+    clock = Clock()
+    trace = PausedTrace(clock)
+    monkeypatch.setattr(trace, "_lock", ObservedLock())
+    trace.mark("server_first_usable_pcm", sample=10)
+    clock.now += 100
+    reader = Thread(target=observe)
+    reader.start()
+    try:
+        trace.mark("server_endpoint_decided", sample=11)
+    finally:
+        projecting.set()
+        reader.join()
+    assert record == trace.snapshot()
+    assert record["server_capture_samples"] == {"anchor": 10, "last_voiced": 11}
+
+
+def test_snapshot_copies_one_instant(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = Clock()
+    trace = Trace(clock)
+    trace.mark("server_first_usable_pcm", sample=10)
+    before = trace.snapshot()
+    clock.now += 100
+    mutex = Lock()
+
+    class UpdateOnRelease:
+        updated = False
+
+        def __enter__(self) -> None:
+            mutex.acquire()
+
+        def __exit__(self, *args: object) -> None:
+            mutex.release()
+            if not self.updated:
+                # Model the owner resuming as soon as the reader releases the lock.
+                self.updated = True
+                trace.mark("server_endpoint_decided", sample=11)
+                trace.increment("stale_effects")
+
+    monkeypatch.setattr(trace, "_lock", UpdateOnRelease())
+    assert trace.snapshot() == before
+    assert trace.counters["stale_effects"] == 1
+    assert "server_capture_samples" in trace.snapshot()

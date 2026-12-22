@@ -20,12 +20,12 @@ one cleanup deadline. An exception from a child or effect that started live
 fails its owning turn even if the stream retired during execution.
 WorkerAdmission.try_acquire reserves before submission. SV-052 owns blocking
 work, hard containment and slot recovery. Local cleanup must be cancellable
-at every await. Reserve 20 ms of the 100 ms limit for timer lag and joining.
-At 80 ms the session closes a stalled socket and interrupts cleanup until
-joined. Owner cancellation propagates after join. Work that can suppress
-interruptions requires containment. on_cancel returns a hook per provider or
-None. Call hook.release() on normal completion. Dispatch receives the remote
-1 s target and passes session.local_deadline_us to WorkerLease.cancel.
+at every await. At 65 ms interrupt remaining cleanup and close the socket.
+The remaining 35 ms must cover scheduler lag, unwinding and group join.
+Unbounded cleanup requires containment. Abort writes expire at 80 ms.
+Owner cancellation propagates after join. on_cancel returns a hook or None.
+Release it on completion. Dispatch receives the remote 1 s target. Pass
+local_deadline_us to WorkerLease.cancel. It is None until this turn aborts.
 hook.post_cancel(fence, step) records acknowledged or completed once from
 any thread on the original trace only, even after the next turn opens.
 

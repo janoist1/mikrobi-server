@@ -10,7 +10,7 @@ from mikrobi.sessions.core.ports import Clock, Fence, Frame, Priority, Socket
 
 WRITE_US = 250_000
 ABORT_US = 100_000
-# Leave room for loop lag and repeated interrupts before the FEN-7 limit.
+# Leave room for loop lag and transport abort before the FEN-7 limit.
 WAKE_MARGIN_US = 20_000
 CUTOFF_US = ABORT_US - WAKE_MARGIN_US
 
@@ -171,7 +171,9 @@ class Writer:
             self._committed(item)
 
         async def expire() -> None:
-            await self._clock.delay(max(0, deadline - self._clock.now))
+            # An early wake must not disarm the only timer on a stalled drain.
+            while (remaining := deadline - self._clock.now) > 0:
+                await self._clock.delay(remaining)
             self._within_budget(deadline, trace)
 
         if not allowed():

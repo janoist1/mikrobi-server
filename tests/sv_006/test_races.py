@@ -36,12 +36,12 @@ async def test_interrupt_cleanup_at_local_deadline() -> None:
         f = session.start(1, run, "stop")
         await clock.advance(42)
         assert session.peer_cancel(f, "ack")
-        await clock.advance(79_999)
+        await clock.advance(64_999)
         assert peer.sent == ["ack"] and not finished
         await clock.advance(1)
         stopped = session.trace.markers["server_abort_local_work_stopped"]
         await clock.advance(100_000)
-        assert finished == [80_042] and stopped == 80_043
+        assert finished == [65_042] and stopped == 65_043
 
 
 async def test_callback_rechecks_after_handoff() -> None:
@@ -277,12 +277,12 @@ async def test_nested_cleanup_at_local_deadline() -> None:
         f = session.start(1, run, "stop")
         await settle()
         assert session.peer_cancel(f, "ack")
-        await clock.advance(79_999)
+        await clock.advance(64_999)
         assert peer.sent == ["ack"] and not stopped
         await clock.advance(1)
         mark = session.trace.markers["server_abort_local_work_stopped"]
         await clock.advance(200_000)
-        assert stopped == [80_000] and mark == 80_001
+        assert stopped == [65_000] and mark == 65_001
         assert peer.closed == [1011]
         assert clock.pending == 0
 
@@ -453,7 +453,7 @@ async def test_owner_cancel_during_disconnect_join(repeat: bool) -> None:
     await clock.advance(50_000)
     assert peer.closed == [1000] and not task.done()
     task.cancel()
-    await clock.advance(29_999)
+    await clock.advance(14_999)
     assert not task.done()
     if repeat:
         task.cancel()
@@ -462,8 +462,8 @@ async def test_owner_cancel_during_disconnect_join(repeat: bool) -> None:
     await clock.advance(300_000)
     with pytest.raises(asyncio.CancelledError):
         await task
-    assert stopped == [80_000] and joined
-    assert session.trace.markers["server_abort_local_work_stopped"] == 80_001
+    assert stopped == [65_000] and joined
+    assert session.trace.markers["server_abort_local_work_stopped"] == 65_001
     assert not clock.pending and not peer.sent
 
 

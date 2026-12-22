@@ -69,7 +69,9 @@ class Trace:
     observations may arrive from workers. Neither can schedule effects.
 
     Post: first observation wins. Unobserved applicable stages remain null.
-    Inv: exported fields are detached, bounded and contain no caller-defined keys.
+    Inv: one lock publishes a complete observation, including its projection.
+    A snapshot copies markers, samples and counters from the same instant.
+    Exported fields are detached, bounded and contain no caller-defined keys.
     """
 
     def __init__(self, clock: Timeline, applicable: Iterable[str] = SPEECH) -> None:
@@ -86,7 +88,10 @@ class Trace:
     @property
     def markers(self) -> dict[str, int | None]:
         with self._lock:
-            marks = self._marks.copy()
+            return self._markers_locked()
+
+    def _markers_locked(self) -> dict[str, int | None]:
+        marks = self._marks.copy()
         dispatches = [
             marks.get(f"server_{p}_cancel_dispatched")
             for p in PROVIDERS
@@ -105,6 +110,12 @@ class Trace:
             return self._counts.copy()
 
     def expect(self, names: Iterable[str]) -> None:
+        # A caller's iterator may itself read the trace.
+        selected = tuple(names)
+        with self._lock:
+            self._expect_locked(selected)
+
+    def _expect_locked(self, names: tuple[str, ...]) -> None:
         for name in names:
             if type(name) is not str or name not in MARKERS:
                 raise ValueError("invalid marker")
@@ -127,14 +138,15 @@ class Trace:
             or not 0 <= sample < 2**32
         ):
             raise ValueError("invalid sample")
-        self.expect((name,))
-        stamp = self._stamp()
-        if self._marks[name] is None:
-            self._marks[name] = stamp
-            if name == "server_first_usable_pcm":
-                self._anchor = sample
-            elif name == "server_endpoint_decided":
-                self._project(sample, stamp)
+        with self._lock:
+            self._expect_locked((name,))
+            stamp = self._stamp()
+            if self._marks[name] is None:
+                self._marks[name] = stamp
+                if name == "server_first_usable_pcm":
+                    self._anchor = sample
+                elif name == "server_endpoint_decided":
+                    self._project(sample, stamp)
 
     def _project(self, voiced: int | None, endpoint: int) -> None:
         pcm = self._marks.get("server_first_usable_pcm")
@@ -147,11 +159,12 @@ class Trace:
 
     def dispatch(self, provider: str, sent: bool) -> None:
         """One observation per applicable class after the last required dispatch."""
-        if provider not in PROVIDERS or self._marks.get("server_abort_received") is None:
-            raise ValueError("invalid dispatch")
-        prefix = f"server_{provider}_cancel_"
-        self.expect((prefix + "acknowledged", prefix + "completed"))
-        self._marks[prefix + "dispatched"] = self._stamp() if sent else None
+        with self._lock:
+            if provider not in PROVIDERS or self._marks.get("server_abort_received") is None:
+                raise ValueError("invalid dispatch")
+            prefix = f"server_{provider}_cancel_"
+            self._expect_locked((prefix + "acknowledged", prefix + "completed"))
+            self._marks[prefix + "dispatched"] = self._stamp() if sent else None
 
     def post_cancel(self, provider: str, step: str) -> bool:
         """Bounded first observation. Never move the loop's monotonic cursor."""
@@ -169,14 +182,22 @@ class Trace:
 
     def media_written(self) -> None:
         """Keep the last successful reply drain until the producer is done."""
-        self.mark("server_socket_write")
-        self._last_media = self._last + 1
+        with self._lock:
+            self._last_media = self._stamp()
+            if self._marks.get("server_socket_write") is None:
+                self._marks["server_socket_write"] = self._last_media
 
     def finish_output(self) -> None:
-        if self._last_media is not None and "server_output_drained" in self._marks:
-            self._marks["server_output_drained"] = self._last_media
+        with self._lock:
+            name = "server_output_drained"
+            if self._last_media is not None and name in self._marks and self._marks[name] is None:
+                self._marks[name] = self._last_media
 
     def sample(self, name: str, value: int) -> None:
+        with self._lock:
+            self._sample_locked(name, value)
+
+    def _sample_locked(self, name: str, value: int) -> None:
         if (
             type(name) is not str
             or type(value) is not int
@@ -187,19 +208,21 @@ class Trace:
 
     def increment(self, name: str, delta: int = 1) -> None:
         with self._lock:
-            self.sample(name, self._counts.get(name, 0) + delta)
+            self._sample_locked(name, self._counts.get(name, 0) + delta)
 
     def queue(self, depth: int, age: int) -> None:
-        self.sample("queue_high_water", max(depth, self._counts.get("queue_high_water", 0)))
-        self.sample("server_queue_age_us", max(age, self._counts.get("server_queue_age_us", 0)))
-        self._marks["server_queue_sampled"] = self._stamp()
+        with self._lock:
+            for name, value in (("queue_high_water", depth), ("server_queue_age_us", age)):
+                self._sample_locked(name, max(value, self._counts.get(name, 0)))
+            self._marks["server_queue_sampled"] = self._stamp()
 
     def snapshot(self) -> dict[str, object]:
-        result: dict[str, object] = {
-            "revision": "metrics-v1.0",
-            "markers": {"server": self.markers},
-            "counters": {"stale_outputs": None, "stale_effects": None, **self.counters},
-        }
-        if self._samples:
-            result["server_capture_samples"] = self._samples.copy()
-        return result
+        with self._lock:
+            result: dict[str, object] = {
+                "revision": "metrics-v1.0",
+                "markers": {"server": self._markers_locked()},
+                "counters": {"stale_outputs": None, "stale_effects": None, **self._counts},
+            }
+            if self._samples:
+                result["server_capture_samples"] = self._samples.copy()
+            return result

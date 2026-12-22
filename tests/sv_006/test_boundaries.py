@@ -277,7 +277,9 @@ async def test_worker_deadline_and_retired_completion() -> None:
 
     def dispatch(deadline: int) -> None:
         remote.append(deadline)
-        local.append(session.local_deadline_us)
+        limit = session.local_deadline_us
+        assert limit is not None
+        local.append(limit)
 
     async with session.open():
         f = session.start(1, waiting, "stop")
@@ -305,3 +307,103 @@ async def test_worker_deadline_and_retired_completion() -> None:
         assert trace.markers["server_asr_cancel_completed"] == 120_043
         assert "server_asr_cancel_completed" not in session.trace.markers
         assert session.live(second) and peer.sent == ["ack"]
+
+
+@pytest.mark.parametrize(("depth", "load_us"), [(5, 0), (32, 0), (5, 3_000)])
+async def test_deep_cleanup_includes_loaded_join(depth: int, load_us: int) -> None:
+    """Charge each ready-queue pass, including the group and owner callbacks."""
+    clock = LateClock()
+    loop = asyncio.get_running_loop()
+    entries: list[int] = []
+    aborted: list[int] = []
+
+    def load(passes: int) -> None:
+        clock.now += load_us
+        if passes > 1:
+            loop.call_soon(load, passes - 1)
+
+    class LoadedPeer(Peer):
+        def abort(self, code: int) -> None:
+            aborted.append(clock.now)
+            loop.call_soon(load, depth + 3)
+            super().abort(code)
+
+    async def nested(f: Fence, level: int) -> str:
+        if not level:
+            return await waiting(f)
+        try:
+            return await nested(f, level - 1)
+        finally:
+            entries.append(level)
+            await clock.delay(200_000)
+
+    peer = LoadedPeer()
+    session = make(peer, clock)
+    async with session.open():
+        f = session.start(1, lambda token: nested(token, depth), "stop")
+        await settle()
+        assert session.peer_cancel(f, "ack")
+        await clock.advance(500_000)
+        assert entries == list(range(1, depth + 1))
+        assert peer.closed == [1011] and aborted[0] <= 100_000
+        marks = session.trace.markers
+        start, stop = marks["server_abort_received"], marks["server_abort_local_work_stopped"]
+        assert start is not None and stop is not None
+        assert stop - start <= 100_000
+        assert stop - 1 <= aborted[0] + (depth + 3) * load_us
+        assert clock.pending == 0
+
+
+async def test_write_timer_rearms_after_early_wake() -> None:
+    class EarlyClock(Clock):
+        async def delay(self, us: int) -> None:
+            await super().delay(us - 1 if us > 1 else us)
+
+    clock, peer = EarlyClock(), Peer()
+    session = make(peer, clock)
+    peer.ready.clear()
+    async with session.open():
+        f = session.start(1, waiting, "stop")
+        assert session.send(f, "blocked")
+        await clock.advance(249_999)
+        assert peer.busy and not peer.closed
+        await clock.advance(1)
+        assert peer.closed == [1011] and not peer.sent
+        assert session.trace.counters["timeouts"] == 1
+
+
+async def test_local_deadline_belongs_to_one_turn() -> None:
+    clock, peer = Clock(), Peer()
+    session = make(peer, clock)
+    assert session.local_deadline_us is None
+    async with session.open():
+        first = session.start(1, waiting, "stop")
+        await clock.advance(17)
+        assert session.peer_cancel(first, "ack")
+        await settle()
+        assert session.local_deadline_us == 100_017
+        session.start(2, waiting, "stop")
+        assert session.local_deadline_us is None
+
+
+@pytest.mark.parametrize("reason", ["replacement", "cancel", "retire"])
+async def test_queued_stale_effect_counted_once(reason: str) -> None:
+    clock, peer = Clock(), Peer()
+    session = make(peer, clock)
+    delivered: list[int] = []
+    async with session.open():
+        f = session.start(1, waiting, "stop")
+        await settle()
+        stream = session.stream(f, 2)
+        assert session.post(stream, lambda: delivered.append(1), Priority.HEALTH)
+        assert session.post(f, lambda: delivered.append(2))
+        if reason == "replacement":
+            peer.current = False
+        elif reason == "cancel":
+            assert session.peer_cancel(f, "ack")
+        else:
+            assert session.retire(stream)
+        await settle()
+        assert delivered == ([2] if reason == "retire" else [])
+        assert session.trace.counters.get("stale_effects") == (1 if reason == "retire" else 2)
+        assert session.mailbox_depth == 0

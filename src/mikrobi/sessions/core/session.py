@@ -1,6 +1,6 @@
 """Single-loop ownership of one admitted socket and its latest turn."""
 
-from asyncio import CancelledError, Event, Task, TaskGroup
+from asyncio import CancelledError, Event, Task, TaskGroup, sleep
 from collections.abc import AsyncIterator, Callable, Iterable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -21,6 +21,8 @@ from mikrobi.sessions.core.ports import (
 from mikrobi.sessions.core.writer import ABORT_US, CUTOFF_US, Write, Writer
 
 REMOTE_US = 1_000_000
+# Allow a late timer and multiple ready-queue passes for unwinding and join.
+JOIN_RESERVE_US = 35_000
 
 
 @dataclass(slots=True, eq=False, repr=False)
@@ -79,6 +81,7 @@ class Session:
         self._admission = admission
         self._is_current = is_current
         self._epoch = object()
+        self.local_deadline_us: int | None = None
         self.socket_fence = Fence(self._epoch, 0)
         self._socket_trace = Trace(clock, ())
         self._stopped = Event()
@@ -210,6 +213,7 @@ class Session:
         ):
             raise RuntimeError("turn unavailable")
         self.trace = Trace(self._clock, applicable)
+        self.local_deadline_us = None
         self._dispatch = {}
         self._latest = token = Fence(self._epoch, number, _trace=self.trace)
         self._stopped = Event()
@@ -256,12 +260,14 @@ class Session:
         return self._opened and self._mail.offer(fence, effect, priority)
 
     def _deliver(self, fence: Fence, effect: Effect) -> None:
-        if self.live(fence):
-            owner = self._latest
-            try:
-                effect()
-            except (Exception, CancelledError):
-                self._fail(owner)
+        if not self.live(fence):
+            fence.discarded()
+            return
+        owner = self._latest
+        try:
+            effect()
+        except (Exception, CancelledError):
+            self._fail(owner)
 
     def mark(self, fence: Fence, name: str, *, sample: int | None = None) -> bool:
         if not self.live(fence):
@@ -394,7 +400,8 @@ class Session:
             self._joined(self._task)
         else:
             self._cancel_members()
-            self._cutoff = self._group.create_task(self._interrupt(self._task, start + CUTOFF_US))
+            cutoff = self.local_deadline_us - JOIN_RESERVE_US
+            self._cutoff = self._group.create_task(self._interrupt(self._task, cutoff))
         pending = tuple(self._dispatch.values())
         self._dispatch.clear()
         for hook in pending:
@@ -406,15 +413,17 @@ class Session:
             member.cancel()
 
     async def _interrupt(self, task: Task[None], deadline: int) -> None:
-        """Interrupt cooperative cleanup that exhausted the original local budget."""
-        await self._clock.delay(max(0, deadline - self._clock.now))
+        """Leave time for all cancellation handlers and the supervisor to exit."""
+        while (remaining := deadline - self._clock.now) > 0:
+            await self._clock.delay(remaining)
         if self._task is task and not task.done():
             self.trace.increment("timeouts")
             self.close(1011)
-            # Each cancellation can enter another asynchronous finally.
+            # Each cancellation can enter another finally. Yield directly to
+            # ready tasks without scheduling a new timer per nesting level.
             while not task.done():
                 self._cancel_members()
-                await self._clock.delay(0)
+                await sleep(0)
 
     def cancel(self, fence: Fence, frame: str) -> bool:
         """Local detection. Allow the owner to interrupt a queued turn_end too."""

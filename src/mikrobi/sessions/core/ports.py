@@ -79,8 +79,9 @@ class Outbound(Protocol):
 class TurnWork(Protocol):
     """Return a terminal control only after output is ready to end.
 
-    Local work and each cleanup await must yield to cancellation. Route any
-    work without this guarantee through killable SV-052 containment.
+    Local work and each cleanup await must yield to cancellation. All cleanup
+    levels and the group join must fit the remaining abort budget under load.
+    Route work without that bound through killable SV-052 containment.
     """
 
     async def __call__(self, fence: Fence, /) -> str:

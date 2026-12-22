@@ -15,7 +15,8 @@ class Mailbox:
     """Pre: bind on owner loop, offer from any thread, effects only on owner.
 
     Post: bind accounts for pending observations on the prior trace before
-    changing tokens and purging stale entries. A wake holds no payload.
+    changing tokens. Each purged effect is counted on its original attempt.
+    A wake holds no payload.
     Inv: <=32 entries, <=28 ordinary, <=2 health, FIFO within lanes, one wake.
     No callbacks or admission lookups while holding the thread lock.
     """
@@ -46,9 +47,13 @@ class Mailbox:
             if tokens:
                 self._epoch = tokens[0].epoch
             old = (self._controls, self._ordinary)
-            self._controls, self._ordinary = (
-                deque(item for item in lane if item[0] in tokens) for lane in old
-            )
+            self._controls, self._ordinary = deque(), deque()
+            for source, target in zip(old, (self._controls, self._ordinary), strict=True):
+                for item in source:
+                    if item[0] in tokens:
+                        target.append(item)
+                    else:
+                        item[0].discarded()
             self._trace = trace
 
     def offer(self, fence: Fence, effect: Effect, priority: Priority) -> bool:
