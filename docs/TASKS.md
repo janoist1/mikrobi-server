@@ -303,7 +303,7 @@ Decode mono Opus, reblock to 512-sample Silero windows, carry recurrent state pe
 
 Start one recognizer per turn with bounded PCM, callbacks, partial freshness, per-scope phrases and eligible empty-result retry.
 
-- **Accept** An eligible empty stream retries once. Late final is fenced, recognizer closes on error and no phrase set crosses scopes. After the owner approves the speech SDK (`azure-speech-sdk` in the provenance ledger), its pinned ARM64 import smoke passes. Until then the recognizer double is the only adapter.
+- **Accept** An eligible empty stream retries once. Late final is fenced, recognizer closes on error and no phrase set crosses scopes. The speech SDK approved by the owner (`azure-speech-sdk` in the provenance ledger) must pass its pinned ARM64 import smoke. Until then the recognizer double is the only adapter.
 - **Verify** Use deterministic callback ordering, reconnect and stalled SDK tests plus an approved provider smoke in PR-023.
 - **Source** `S/core/providers/asr/azure_stream.py`, `S/core/providers/asr/phrases.py`, `S/tests/test_azure_stream_turns.py`
 

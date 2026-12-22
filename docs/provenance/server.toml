@@ -563,20 +563,29 @@ distribution = ""
 
 [[candidate]]
 id = "azure-speech-sdk"
-source = "PyPI azure-cognitiveservices-speech via the legacy streaming ASR import; coordinator metadata reports proprietary Microsoft terms and no SPDX identifier"
+source = "PyPI azure-cognitiveservices-speech wheels, Python >=3.7, Requires-Dist azure-core>=1.33.0"
 revision = "1.53.2"
-owner = "Microsoft (publisher); component rights to verify"
-license = "NOASSERTION"
-license_kind = "unresolved"
-permitted_use = "Offline reference and synthetic doubles while held."
-notice_duty = "No distribution under this record. Record all applicable notices before approval."
-disposition = "hold"
+owner = "Microsoft Corporation and the rightsholders in ThirdPartyNotices.md"
+license = "Microsoft Software License Terms for Microsoft Cognitive Services Speech SDK (1.53.2 wheel LICENSE.md)"
+license_kind = "terms"
+permitted_use = "Development, tests and running our own server application with Azure Speech, approved by the owner on 2026-12-22. No standalone SDK offering, Embedded Speech, live or paid calls. Separate service terms remain on hold."
+notice_duty = "Preserve LICENSE.md, REDIST.txt, ThirdPartyNotices.md and all supplier notices. No distribution of any image containing the SDK until SV-047 verifies redistribution rights and obligations under sections 2 and 4."
+disposition = "use"
 consumers = ["SV-004", "SV-012", "SV-047"]
-evidence = ["server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/asr/azure_stream.py:37", "docs/ARCHITECTURE.md:20", "docs/evidence/SV-003.md:7"]
-verified = false
-approval = "pending-owner"
-replacement = "Use the deterministic recognizer double until a permitted SDK or owner-approved service adapter is selected."
-verification_step = "Qualify the Linux ARM64 SDK wheel for the interpreter and ABI selected by SV-004. Inspect the exact Microsoft SDK terms, redistribution rights, bundled libraries and notices for owner approval."
+evidence = [
+    "server/xiaozhi-esp32-server/main/xiaozhi-server/core/providers/asr/azure_stream.py:37",
+    "docs/provenance/README.md#speech-sdk-1532",
+    "py3-none-manylinux2014_aarch64 sha256:1397c3fe9754c985e64f3aa0c6f6f184545dedb149f2714a6e4820adddf90fd1",
+    "py3-none-macosx_11_0_arm64 sha256:f7f713da21a4098a38a9d98b5e2ccf23a05720f3b3e763877c1407d3ecd30ea0",
+    "py3-none-manylinux1_x86_64 sha256:db3aef790e556adb3227d33e32d0b86893d245e55787a5d811f91ef3475cf4be (local digest only)",
+    "LICENSE.md sha256:3339202801c0a08939229159994a66bc18425f87218ba176f220f61d340679a3",
+    "REDIST.txt sha256:6f2f4d743515f000bcab4e56724ff281288ce00d48a21a1519c3c56870486358",
+    "ThirdPartyNotices.md sha256:c52a0b57d3e1b19ab24f93dc4e01ba82386de360b9c96bae0c1ec0b05f57b700",
+]
+verified = true
+approval = "approved"
+replacement = "Use the deterministic recognizer double for offline tests."
+verification_step = "Checked wheel tags for the interpreter and ABI selected by SV-004, hashes, native inventory, terms and notices on 2026-12-22. Repeat on version change. SV-012 owns the pinned ARM64 import smoke."
 distribution = "azure-cognitiveservices-speech"
 
 [[candidate]]
@@ -682,13 +691,13 @@ revision = "as bundled in onnxruntime 1.32.0"
 owner = "Eigen contributors"
 license = "MPL-2.0"
 license_kind = "spdx"
-permitted_use = "Local and CI builds. No image distribution while held."
-notice_duty = "Keep ThirdPartyNotices.txt and tell recipients where to get the Eigen source."
-disposition = "hold"
+permitted_use = "Bundled in the server's onnxruntime wheels and image, approved by the owner on 2026-12-22."
+notice_duty = "Keep onnxruntime/ThirdPartyNotices.txt and give recipients a working pointer to the corresponding Eigen source under MPL-2.0, including any modifications. SV-047 must verify the source for this build."
+disposition = "use"
 consumers = ["SV-004", "SV-047"]
 evidence = ["onnxruntime/ThirdPartyNotices.txt:373-754 in the wheel", "docs/evidence/SV-004.md"]
 verified = true
-approval = "pending-owner"
+approval = "approved"
 replacement = "Build onnxruntime without Eigen kernels, or select another inference runtime."
 distribution = ""
 
@@ -723,13 +732,13 @@ revision = "as bundled in numpy 2.5.5"
 owner = "Free Software Foundation"
 license = "GPL-3.0-or-later WITH GCC-exception-3.1"
 license_kind = "spdx"
-permitted_use = "Local and CI builds. No image distribution while held."
+permitted_use = "Bundled in the server's Linux numpy wheels and image, approved by the owner on 2026-12-22."
 notice_duty = "Keep the wheel's LICENSE.txt, which carries the GPL text and the runtime exception."
-disposition = "hold"
+disposition = "use"
 consumers = ["SV-004", "SV-047"]
 evidence = ["licenses/LICENSE.txt:131-135 in the wheel", "docs/evidence/SV-004.md"]
 verified = true
-approval = "pending-owner"
+approval = "approved"
 replacement = "Build numpy without a Fortran BLAS."
 distribution = ""
 
