@@ -2,7 +2,8 @@
 
 import json
 import signal
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import cast
 
@@ -43,6 +44,7 @@ class TestPolicy:
     def __init__(self, output: Path):
         self.output = output
         self.passed: set[str] = set()
+        self.skipped: set[str] = set()
         self.collected: set[str] = set()
         self.collection_omissions = 0
         self.examples: dict[str, int] = {}
@@ -79,8 +81,9 @@ class TestPolicy:
             signal.setitimer(signal.ITIMER_REAL, 0)
             signal.signal(signal.SIGALRM, previous)
 
-    @pytest.hookimpl(wrapper=True, trylast=True)
-    def pytest_runtest_call(self, item: pytest.Item) -> Generator[None, object, None]:
+    @contextmanager
+    def observing(self, item: pytest.Item, required: bool = False) -> Iterator[None]:
+        """Hold every property that runs in this phase to the example minimum."""
         stats_collector = cast(DynamicVariable[Callable[[StatisticsDict], None] | None], collector)
         prior = stats_collector.value
         observed: list[int] = []
@@ -92,23 +95,38 @@ class TestPolicy:
 
         with stats_collector.with_value(observe):
             yield
+        for count in observed or [0] * required:
+            enforce_examples(item.nodeid, count)
+            self.examples[item.nodeid] = min(count, self.examples.get(item.nodeid, count))
+
+    @pytest.hookimpl(wrapper=True, trylast=True)
+    def pytest_runtest_setup(self, item: pytest.Item) -> Generator[None, object, None]:
+        with self.observing(item):
+            yield
+
+    @pytest.hookimpl(wrapper=True, trylast=True)
+    def pytest_runtest_call(self, item: pytest.Item) -> Generator[None, object, None]:
         is_property = isinstance(item, pytest.Function) and is_hypothesis_test(item.obj)
-        if observed or is_property or item.nodeid in REQUIRED_PROPERTIES:
-            for count in observed or [0]:
-                enforce_examples(item.nodeid, count)
-            self.examples[item.nodeid] = min(observed)
+        with self.observing(item, is_property or item.nodeid in REQUIRED_PROPERTIES):
+            yield
+
+    @pytest.hookimpl(wrapper=True, trylast=True)
+    def pytest_runtest_teardown(self, item: pytest.Item) -> Generator[None, object, None]:
+        with self.observing(item):
+            yield
 
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
         if report.when == "call" and report.passed and not hasattr(report, "wasxfail"):
             self.passed.add(report.nodeid)
-        if report.skipped:
-            self.passed.discard(report.nodeid)
+        if report.skipped:  # A subtest reports its skip under the ID of the enclosing test.
+            self.skipped.add(report.nodeid)
 
     def pytest_sessionfinish(self, session: pytest.Session, exitstatus: int) -> None:
         if exitstatus:
             return
-        if self.passed != self.collected or REQUIRED_PROPERTIES.keys() - self.examples.keys():
-            print(f"Test gate: incomplete tests {sorted(self.collected - self.passed)}")
+        incomplete = (self.collected - self.passed) | self.skipped
+        if incomplete or REQUIRED_PROPERTIES.keys() - self.examples.keys():
+            print(f"Test gate: incomplete tests {sorted(incomplete)}")
             session.exitstatus = pytest.ExitCode.TESTS_FAILED
             return
         self.output.write_text(

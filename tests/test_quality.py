@@ -26,7 +26,7 @@ from tools.gates.dependencies import (
 from tools.gates.inventory import ROOT, inventory, is_authored, size_check
 from tools.gates.network import NetworkBlocked
 from tools.gates.run_tests import CONFIG, clean_env, require_reports, validate_test_counts
-from tools.gates.source import check_edges, check_exclusions
+from tools.gates.source import LOOP_CAPABILITIES, check_edges, check_exclusions
 from tools.gates.test_policy import TestPolicy as GateTestPolicy
 from tools.gates.test_policy import enforce_examples
 
@@ -414,12 +414,7 @@ async def probe() -> None:
     async with TaskGroup() as group:
         loop = group.create_task(sleep(0)).get_loop()
 """
-    capabilities = """
-        create_connection create_datagram_endpoint create_server create_unix_connection
-        create_unix_server open_connection start_server subprocess_exec subprocess_shell
-        sock_connect sock_sendto getaddrinfo connect_accepted_socket
-    """.split()
-    for capability in capabilities:
+    for capability in sorted(LOOP_CAPABILITIES):
         for expression in (
             f"loop.{capability}()",
             f"getattr(loop, {capability!r})",

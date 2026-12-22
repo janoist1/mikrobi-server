@@ -67,6 +67,23 @@ The SV-049 closing pass uses the same base and interface revision. Its reserved 
 
 `LC_ALL=C tools/ci.sh` passed on macOS ARM64 and in a new Linux ARM64 container derived from the same pinned Python base above, with Git installed, hash-verified uv, a shallow snapshot at `a4aaca0`, and empty project caches. Both runs passed 48/48 tests with zero failures, 4/4 statements, 2/2 smoke branches and at least 200 generated examples for each of four properties. Product timing percentiles and frozen-baseline deltas are unavailable for this offline scenario. Hosted CI and different-model approval remain open.
 
+## Fifth review at the W0 exit
+
+A different model checked the closing pass on `23a0218`. The fourth-review findings are fixed or tracked below. It found three ways for ordinary code to pass a gate it should fail. `tests/test_gate_policy.py` holds the regressions and fails on the gates of that revision.
+
+| Finding | Fix and regression |
+|---|---|
+| H1 · Unlisted loop methods | `getnameinfo`, `sock_sendall`, eight other network methods, reader and writer registration and the two pipe methods need an exact grant. `test_every_loop_method_is_classified` fails when a public loop method is neither a capability nor listed as harmless. |
+| H2 · Skipped subtests | A skip is final for its test ID, also when the enclosing test passes. `test_a_skipped_subtest_fails` runs both variants through pytest. |
+| H3 · Properties in fixtures | The example minimum applies during setup, call and teardown. `test_properties_count_in_every_phase` runs 2 and 200 examples in each phase. |
+
+| Round | Reviewer model | Score |
+|---|---|---|
+| 1 to 4 | gpt-6.3-astra | 6/10, 7/10, 7.5/10 and 7.5/10, changes requested |
+| 5 | gpt-6.3-astra | 7.5/10, changes requested at `23a0218` |
+
+The author model of SV-049 is `gpt-6.1-sol`. Claude Opus 5.6 wrote the fifth-review fixes.
+
 ## Open items
 
 | Follow-up | Owner | Suggested task |
@@ -75,6 +92,7 @@ The SV-049 closing pass uses the same base and interface revision. Its reserved 
 | Hypothesis private-API compatibility | SV-065 server quality tests owner | Qualify Hypothesis upgrades with end-to-end generation and state-machine probes, and migrate to a supported statistics interface when available. |
 | Generated wheel inventory | SV-003 rights owner with SV-049 CI owner | Generate mechanical lock and platform inventory updates while retaining human license and notice approvals. Review legacy license terms against the verified notice text. |
 | Secondary notice completeness (review 4 M3) | SV-003 rights owner | Reconcile installed `License-File` metadata and independently review bundled notices, including coverage, mypy typeshed and librt's PSF terms. |
+| Required property registry | SV-065 server quality tests owner | A change that removes a state machine together with its declaration passes. Compare the registry with the previous revision or a reviewed inventory. |
 | Critical coverage registration (review 4 M5) | SV-065 server quality tests owner | Pin implemented writer-fencing and provider cancellation modules and reject blank patterns. |
 | Task-local Opus fixtures (review 4 Low) | SV-020 media test owner | Add a narrow Git ignore exception for approved synthetic Opus files in task-local fixture directories. |
 | Action notice identity (review 4 Low) | SV-003 rights owner with SV-049 CI owner | Review declared notice text against each pinned action and consider binding approved notice digests. |

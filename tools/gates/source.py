@@ -22,11 +22,14 @@ COMPONENT_STDLIB = """
     time.monotonic_ns typing.Any typing.Protocol typing.TypedDict
 """.split()
 LOOP_NETWORK = """
-    create_connection create_datagram_endpoint create_server create_unix_connection
-    create_unix_server open_connection start_server sock_connect sock_sendto getaddrinfo
-    connect_accepted_socket
+    add_reader add_writer connect_accepted_socket create_connection create_datagram_endpoint
+    create_server create_unix_connection create_unix_server getaddrinfo getnameinfo
+    open_connection sendfile sock_accept sock_connect sock_recv sock_recv_into sock_recvfrom
+    sock_recvfrom_into sock_sendall sock_sendfile sock_sendto start_server start_tls
 """.split()
-LOOP_PROCESS = ["subprocess_exec", "subprocess_shell"]
+LOOP_PROCESS = """
+    connect_read_pipe connect_write_pipe subprocess_exec subprocess_shell
+""".split()
 NETWORK_GRANTS = """
     asyncio.streams.open_connection ftplib http.client smtplib socket ssl urllib.request
 """.split()
