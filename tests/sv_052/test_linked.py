@@ -15,7 +15,7 @@ from mikrobi.sessions.core.session import WorkerTimeout
 from tests.harness.clock import Clock, settle
 from tests.sv_006.test_boundaries import LoadedClock
 from tests.sv_006.test_session import Peer, make, waiting
-from tests.sv_052.test_link import Endless
+from tests.sv_052.test_link import Endless, Resetting
 from tests.sv_052.test_workers import Stuck, blocking
 
 pytestmark = pytest.mark.asyncio
@@ -266,6 +266,28 @@ async def test_last_words_end_with_the_fence(children: list[Linked], ending: str
         await asyncio.sleep(0)  # The receive has begun, and still sees the fence.
         endings[ending]()
         assert await pending == b"" and await lease.link.receive(4) == b""
+
+
+async def test_reset_before_the_exit_is_no_failure(children: list[Linked]) -> None:
+    """A child may succeed without reading everything. On Linux its end is then a reset."""
+    clock = Clock()
+    session = make(Peer(), clock)
+    async with Workers(clock, linked=serve, warm=load) as pool, session.open(), reaping(children):
+        turn = session.start(1, waiting, "stop")
+        await settle()
+        lease = pool.bind_linked(session).try_acquire(turn, 500_000, serve)
+        assert lease and lease.link._sock
+        await settle()
+        lease.link._sock = Resetting(lease.link._sock)  # type: ignore[assignment]
+        children[0].end.sendall(b"partial")
+        assert await lease.link.receive(7) == b"partial"
+        children[0].end.sendall(b"final")
+        children[0].end.close()
+        children[0].status = 0
+        children[0].exited.set()
+        await lease.join()
+        assert session.live(turn) and await lease.link.receive(5) == b"final"
+        assert await lease.link.receive(5) == b""
 
 
 async def test_late_success_leaves_nothing(children: list[Linked]) -> None:

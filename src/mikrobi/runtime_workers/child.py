@@ -2,6 +2,7 @@
 
 import socket
 import sys
+from collections.abc import Callable
 from importlib import import_module
 from os import close, dup, dup2, write
 
@@ -14,6 +15,17 @@ def adopt(number: bytes) -> socket.socket:
     return link
 
 
+# Marks of an awaitable, a generator (also one made awaitable) and an async generator.
+BODIES = ("__await__", "gi_code", "ag_code")
+
+
+def warm_up(hook: Callable[[], object]) -> None:
+    """A hook may return a value, but not a body that nobody would run."""
+    kind = type(hook())
+    if any(hasattr(kind, name) for name in BODIES):
+        raise TypeError("expected a synchronous hook")
+
+
 def main() -> None:
     # Reserve the pipe for status bytes alone, including during native imports.
     ready = dup(1)
@@ -24,8 +36,8 @@ def main() -> None:
     entries = vars(import_module(module))
     work = entries[name]
     try:
-        if warm and hasattr(entries[warm](), "__await__"):
-            raise TypeError("expected a synchronous hook")  # Nobody would run it.
+        if warm:
+            warm_up(entries[warm])
         write(ready, b"R")
         if commands.read(1) != b"G":
             raise SystemExit(1)

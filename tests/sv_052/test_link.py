@@ -3,6 +3,7 @@
 import asyncio
 import os
 import socket
+import tracemalloc
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import nullcontext
 from functools import wraps
@@ -266,6 +267,112 @@ async def test_pending_receive_keeps_the_tail(
     assert await receiving == b"12345678last"
 
 
+@pytest.mark.parametrize("held", [4, 5])
+@pytest.mark.parametrize("exits", ["after the cancel", "before the cancel"])
+async def test_cancelled_receive_leaves_a_bounded_tail(
+    pair: tuple[Link, socket.socket], monkeypatch: pytest.MonkeyPatch, exits: str, held: int
+) -> None:
+    """Once nobody waits for them, the bytes of a cancelled receive are tail as well."""
+    link, child = pair
+    monkeypatch.setattr("mikrobi.runtime_workers.link.TAIL_BYTES", 4)
+    receiving = asyncio.create_task(link.receive(9))
+    child.sendall(b"12345"[: held - 1])
+    await passes()
+    child.sendall(b"!")
+    child.close()
+    if exits == "before the cancel":
+        link.finish()
+    receiving.cancel()
+    await asyncio.wait([receiving])
+    assert receiving.cancelled()
+    if exits == "after the cancel":
+        link.finish()
+    if held == 4:
+        assert await link.receive(4) == b"123!"
+    else:
+        assert not link._unread
+        with pytest.raises(ConnectionResetError):
+            await link.receive(4)
+    assert await link.receive(4) == b""
+
+
+async def test_small_receive_takes_no_tail_beyond_the_bound(
+    pair: tuple[Link, socket.socket], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    link, child = pair
+    monkeypatch.setattr("mikrobi.runtime_workers.link.TAIL_BYTES", 4)
+    first = asyncio.create_task(link.receive(9))
+    child.sendall(b"12345678")
+    await passes()
+    first.cancel()
+    await asyncio.wait([first])
+    second = asyncio.create_task(link.receive(2))
+    await asyncio.sleep(0)
+    link.finish()  # Six bytes beyond the pending read.
+    with pytest.raises(ConnectionResetError):
+        await second
+    assert not link._unread
+
+
+class Resetting:
+    """Linux, when the child left our bytes unread: its data first, then one reset."""
+
+    def __init__(self, sock: socket.socket, error: type[OSError] = ConnectionResetError) -> None:
+        self._sock = sock
+        self._error: type[OSError] | None = error
+
+    def recv(self, size: int) -> bytes:
+        data = self._sock.recv(size)
+        if not data and self._error:
+            error, self._error = self._error, None
+            raise error
+        return data
+
+    def send(self, data: bytes) -> int:
+        raise ConnectionResetError
+
+    def fileno(self) -> int:
+        return self._sock.fileno()
+
+    def close(self) -> None:
+        self._sock.close()
+
+
+@pytest.mark.parametrize("live", [False, True])
+async def test_reset_is_an_end(pair: tuple[Link, socket.socket], live: bool) -> None:
+    link, child = pair
+    link._sock = Resetting(link._sock)  # type: ignore[assignment, arg-type]
+    child.sendall(b"words")
+    child.close()
+    if not live:
+        link.finish()
+    assert await link.receive(5) == b"words"
+    assert await link.receive(1) == b""
+    with pytest.raises(ConnectionResetError):
+        await link.send(b"x")
+
+
+async def test_other_errors_are_no_end(pair: tuple[Link, socket.socket]) -> None:
+    link, child = pair
+    link._sock = Resetting(link._sock, ConnectionAbortedError)  # type: ignore[assignment, arg-type]
+    child.close()
+    with pytest.raises(ConnectionAbortedError):
+        await link.receive(1)
+
+
+async def test_frame_is_copied_once(pair: tuple[Link, socket.socket]) -> None:
+    link, _ = pair
+    size = 1 << 18
+    link._unread = bytearray(size + 1)
+    tracemalloc.start()
+    try:
+        assert len(await link.receive(size)) == size
+        assert size <= tracemalloc.get_traced_memory()[1] < size * 3 // 2
+    finally:
+        tracemalloc.stop()
+    assert link._unread == bytes(1)
+
+
 async def test_dead_fence_gets_nothing(pair: tuple[Link, socket.socket]) -> None:
     link, child = pair
     live = True
@@ -279,15 +386,16 @@ async def test_dead_fence_gets_nothing(pair: tuple[Link, socket.socket]) -> None
 
 
 class Endless:
-    """A child on another core: always more to read, always room to write."""
+    """A child on another core: always more to read, always room to write, or a little of it."""
 
-    def __init__(self) -> None:
+    def __init__(self, most: int = 1 << 30) -> None:
         self.steps: list[int] = []
+        self._most = most
 
     def recv(self, size: int) -> bytes:
         self.steps.append(size)
         assert len(self.steps) < 1_000, "the loop never got its turn"
-        return bytes(size)
+        return bytes(min(size, self._most))
 
     def send(self, data: bytes) -> int:
         return len(self.recv(len(data)))
@@ -301,12 +409,13 @@ class Endless:
 
 @pytest.mark.parametrize("size", [1, 5, STEP_BYTES, 16 * STEP_BYTES])
 @pytest.mark.parametrize("sends", [False, True])
-async def test_busy_child_cannot_hold_the_loop(size: int, sends: bool) -> None:
+@pytest.mark.parametrize("most", [1, 1 << 30])
+async def test_busy_child_cannot_hold_the_loop(size: int, sends: bool, most: int) -> None:
     link, child = open_link()
     assert link._sock
     link._sock.close()
     child.close()
-    peer = Endless()
+    peer = Endless(most)
     link._sock = peer  # type: ignore[assignment]
     seen: list[int] = []
     loop = asyncio.get_running_loop()

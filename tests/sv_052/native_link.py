@@ -11,7 +11,8 @@ import stat
 import sys
 import time
 from asyncio import subprocess
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from statistics import median
 from typing import Any
@@ -30,6 +31,9 @@ KEY = b"synthetic-key-0123456789"
 FRAME = 640
 FRAMES = 500
 READY: list[bytes] = []
+TURNS = 110
+BUSY_TURNS = 40
+LATE_US = 20_000  # One timer wake of the supported envelope.
 
 
 class RealClock:
@@ -220,15 +224,34 @@ async def test_slow_reader_holds_the_sender() -> str:
             return f"{sent} bytes accepted in 300 ms"
 
 
-async def ends_with(work: LinkedWork, first: int) -> list[int]:
-    """Fence a hanging child in every turn. Its receiver, link and process must all end."""
+def spread(took: list[int], limit: int, total: int) -> str:
+    text = f"valid={len(took)}/{total} over {limit} us={sum(us > limit for us in took)}"
+    if not took:
+        return text
+    took = sorted(took)
+    p95, p99 = (took[-(-len(took) * p // 100) - 1] for p in (95, 99))
+    return f"{text} p50={median(took):g} p95={p95} p99={p99} max={took[-1]} us"
+
+
+@contextmanager
+def measured(name: str, limit: int, total: int) -> Iterator[list[int]]:
+    """Print the samples before judging them, also those of a cohort that broke off."""
     took: list[int] = []
+    try:
+        yield took
+    finally:
+        print(name, "|", spread(took, limit, total))
+    assert len(took) == total and max(took) <= limit
+
+
+async def ends_with(work: LinkedWork, first: int, took: list[int]) -> None:
+    """Fence a hanging child in every turn. Its receiver, link and process must all end."""
     clock = RealClock()
     async with Workers(clock, linked=work) as pool:
         session = device(pool)
         async with session.open():
             idle = 0
-            for turn in range(1, 111):
+            for turn in range(1, TURNS + 1):
                 lease = await turn_lease(pool, session, turn, work)
                 await lease.link.send(KEY)
                 assert len(await lease.link.receive(first)) == first
@@ -248,32 +271,34 @@ async def ends_with(work: LinkedWork, first: int) -> list[int]:
                 await refilled(pool, lease)
                 idle = idle or descriptors()
                 assert descriptors() == idle
-    return took
 
 
 async def test_fenced_children() -> str:
-    lines = []
     for work, first in ((silent, 0), (stubborn, 1)):
-        took = await ends_with(work, first)
-        assert max(took) <= 100_000
-        lines.append(f"{work.__name__} {spread(took)}")
-    return ", ".join(lines)
-
-
-def spread(took: list[int]) -> str:
-    took = sorted(took)
-    p95, p99 = (took[-(-len(took) * p // 100) - 1] for p in (95, 99))
-    failed = sum(us > 100_000 for us in took)
-    return f"n={len(took)} failed={failed} p50={median(took)} p95={p95} p99={p99} max={took[-1]} us"
+        with measured(f"{work.__name__} abort", ABORT_US, TURNS) as took:
+            await ends_with(work, first, took)
+    return "all within the limit"
 
 
 async def busy_link(work: LinkedWork, use: Callable[[LinkedLease], Awaitable[object]]) -> str:
-    """End 20 turns by fence and 20 by expiry while the link is never idle. All must be on time."""
-    late: list[int] = []
-    took: list[int] = []
+    """End half the turns by fence, half by expiry, while the link is never idle."""
+    with (
+        measured(f"{work.__name__} lateness", LATE_US, BUSY_TURNS) as late,
+        measured(f"{work.__name__} abort", ABORT_US, BUSY_TURNS) as took,
+    ):
+        await busy_turns(work, use, late, took)
+    return "all within the limits"
+
+
+async def busy_turns(
+    work: LinkedWork,
+    use: Callable[[LinkedLease], Awaitable[object]],
+    late: list[int],
+    took: list[int],
+) -> None:
     idle = 0
     async with Workers(RealClock(), linked=work) as pool:
-        for turn in range(40):
+        for turn in range(BUSY_TURNS):
             session = device(pool)
             async with session.open():
                 due = pool.clock.now + 50_000
@@ -296,17 +321,15 @@ async def busy_link(work: LinkedWork, use: Callable[[LinkedLease], Awaitable[obj
                 async with asyncio.timeout(5):
                     await session._stopped.wait()
                 await refilled(pool, lease)
-                assert calls > 100 and session.local_deadline_us is not None
+                assert session.local_deadline_us is not None
                 late.append(session.local_deadline_us - ABORT_US - due)
-                assert session.trace.counters.get("timeouts", 0) == turn % 2
                 start = session.trace.markers["server_abort_received"]
                 stop = session.trace.markers["server_abort_local_work_stopped"]
                 assert start is not None and stop is not None
                 took.append(stop - start)
+                assert calls > 100 and session.trace.counters.get("timeouts", 0) == turn % 2
             idle = idle or descriptors()
             assert descriptors() == idle
-    assert max(late) <= 20_000 and max(took) <= 100_000
-    return f"lateness {spread(late)}, abort {spread(took)}"
 
 
 async def test_flooding_child() -> str:

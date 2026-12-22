@@ -9,7 +9,7 @@ from mikrobi.sessions.core.ports import Effect
 
 # More than any kernel socket buffer, so only a broken child can reach it.
 TAIL_BYTES = 1 << 20
-# The most that one step of the loop copies.
+# The most that one step of the loop moves through the socket.
 STEP_BYTES = 1 << 16
 
 
@@ -33,8 +33,10 @@ class Link:
 
     Inv: no write buffer. A send holds its caller until the kernel took every
     byte, and a receive reads no byte beyond its size. So a stalled child costs
-    one kernel buffer. Every call gives the loop a pass, and one more for each
-    STEP_BYTES, so a child that floods or drains cannot hold it. No byte
+    one kernel buffer. Every call gives the loop a pass, and one more after each
+    socket call of at most STEP_BYTES, however little it moved, so a child that
+    floods, drains or trickles cannot hold it. The last step of a receive also
+    copies its whole frame once, so the caller's size bounds that step. No byte
     reaches a repr or an exception.
     Post: close and finish free the descriptor in the calling step and wake
     every waiter. Nothing is registered with the loop outside a waiting call.
@@ -45,7 +47,7 @@ class Link:
         self._sock: socket.socket | None = sock
         self._loop = get_running_loop()
         self._sending = Lock()
-        self._receiving = False
+        self._wanted: int | None = None  # The size of the pending receive.
         self._waiting: set[Event] = set()
         # Left over from a cancelled receive or a child that exited.
         self._unread = bytearray()
@@ -87,9 +89,9 @@ class Link:
         result that needs a successful worker only after the lease's join.
         A cancelled receive keeps what it already read for the next one.
         """
-        if self._receiving:
+        if self._wanted is not None:
             raise RuntimeError("link already has a receiver")
-        self._receiving = True
+        self._wanted = size
         try:
             await sleep(0)
             while (missing := size - len(self._unread)) > 0 and self._sock is not None:
@@ -99,17 +101,22 @@ class Link:
                 except BlockingIOError:
                     await self._ready(self._loop.add_reader, self._loop.remove_reader)
                 else:
-                    if missing > STEP_BYTES:
+                    if len(self._unread) < size:
                         await sleep(0)
+        except CancelledError:
+            if self._sock is None and len(self._unread) > TAIL_BYTES:
+                self._tear()  # Nobody waits for these bytes any more.
+            raise
         finally:
-            self._receiving = False
+            self._wanted = None
         if not self._live():
             self.close()
         if len(self._unread) < size and (self._unread or self._torn):
             self._unread.clear()
             self._torn = False
             raise ConnectionResetError("link ended inside a read")
-        data = bytes(self._unread[:size])
+        with memoryview(self._unread)[:size] as frame:
+            data = bytes(frame)
         del self._unread[:size]
         return data
 
@@ -117,8 +124,8 @@ class Link:
         assert self._sock is not None
         try:
             data = self._sock.recv(size)
-        except ConnectionError:
-            return 0  # A peer that left bytes unread resets instead of ending.
+        except ConnectionResetError:
+            return 0  # On Linux a peer that left bytes unread resets instead of ending.
         self._unread += data
         return len(data)
 
@@ -146,18 +153,22 @@ class Link:
         """The child succeeded and was reaped. Keep its last words and free the descriptor.
 
         More than TAIL_BYTES beyond a pending read cannot be kept whole. Then
-        nothing is, and the next receive raises.
+        nothing is, and the next receive raises. What a cancelled receive left
+        counts as well.
         """
-        left = TAIL_BYTES + 1
+        left = TAIL_BYTES + 1 - max(0, len(self._unread) - (self._wanted or 0))
         try:
-            while self._sock is not None and (size := self._read(left)):
+            while left > 0 and self._sock is not None and (size := self._read(left)):
                 left -= size
-                if not left:
-                    self.close()
-                    self._torn = True
         except BlockingIOError:
             pass
         self._release()
+        if left <= 0:
+            self._tear()
+
+    def _tear(self) -> None:
+        self.close()
+        self._torn = True
 
     def _release(self) -> None:
         if self._sock is None:

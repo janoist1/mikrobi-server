@@ -5,8 +5,11 @@ import os
 import signal
 import socket
 import sys
+from collections.abc import AsyncGenerator, Callable, Generator
+from contextlib import suppress
 from io import BytesIO
 from types import SimpleNamespace
+from types import coroutine as coroutine_type
 from typing import Any
 from unittest.mock import AsyncMock, Mock
 
@@ -14,6 +17,7 @@ import pytest
 
 from mikrobi.runtime_workers.link import Pipe
 from mikrobi.runtime_workers.process import prewarm
+from tests.sv_052 import native_link
 
 
 @pytest.mark.asyncio
@@ -269,7 +273,32 @@ def test_short_descriptor_number_is_refused(number: bytes) -> None:
         adopt(number)
 
 
-@pytest.mark.parametrize("fails", ["", "warm", "async", "work"])
+async def coroutine() -> None: ...
+
+
+@coroutine_type
+def awaitable_generator() -> Generator[None]:
+    yield
+
+
+def generator() -> Generator[None]:
+    yield
+
+
+async def async_generator() -> AsyncGenerator[None]:
+    yield
+
+
+# Hooks whose body nobody would run.
+BODIES: dict[str, Callable[[], Any]] = {
+    "async": coroutine,
+    "coroutine": awaitable_generator,
+    "generator": generator,
+    "async generator": async_generator,
+}
+
+
+@pytest.mark.parametrize("fails", ["", "warm", *BODIES, "work"])
 def test_linked_command(monkeypatch: pytest.MonkeyPatch, fails: str) -> None:
     from mikrobi.runtime_workers import child
 
@@ -278,12 +307,15 @@ def test_linked_command(monkeypatch: pytest.MonkeyPatch, fails: str) -> None:
     os.set_inheritable(number, True)
     theirs.close()
     events: list[bytes] = []
+    body = BODIES[fails]() if fails in BODIES else None
+    if body and fails != "async generator":
+        body.close()  # Never run, so it would warn.
 
     def load() -> object:
         events.append(b"warm")
         if fails == "warm":
             raise ImportError
-        return SimpleNamespace(__await__=None) if fails == "async" else None
+        return body or iter([SimpleNamespace()])  # A plain result, even an iterator, is fine.
 
     def work(pipe: socket.socket) -> None:
         assert not pipe.get_inheritable()
@@ -306,10 +338,49 @@ def test_linked_command(monkeypatch: pytest.MonkeyPatch, fails: str) -> None:
                 child.main()
         else:
             child.main()
-        assert (
-            events
-            == [b"warm", b"R", b"S", b"D"][: {"warm": 1, "async": 1, "work": 3}.get(fails, 4)]
-        )
-        assert ours.recv(9) == (b"" if fails in ("warm", "async") else b"echo")
-        if fails in ("", "work"):
+        count = {"": 4, "work": 3}.get(fails, 1)
+        assert events == [b"warm", b"R", b"S", b"D"][:count]
+        if count > 1:
+            assert ours.recv(9) == b"echo"
             assert ours.recv(9) == b""
+        else:
+            # The child left our bytes unread, which Linux reports as a reset.
+            with suppress(ConnectionResetError):
+                assert ours.recv(9) == b""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("breaks", [False, True])
+async def test_native_samples_are_printed_before_they_are_judged(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], breaks: bool
+) -> None:
+    async def ends_with(work: object, first: int, took: list[int]) -> None:
+        took += [1_000] * 109
+        if breaks:
+            raise ConnectionError
+        took.append(100_001)
+
+    monkeypatch.setattr(native_link, "ends_with", ends_with)
+    with pytest.raises(ConnectionError if breaks else AssertionError):
+        await native_link.test_fenced_children()
+    valid, over, worst = (109, 0, 1_000) if breaks else (110, 1, 100_001)
+    assert capsys.readouterr().out == (
+        f"silent abort | valid={valid}/110 over 100000 us={over}"
+        f" p50=1000 p95=1000 p99=1000 max={worst} us\n"
+    )
+
+
+def test_native_cohort_must_be_complete(capsys: pytest.CaptureFixture[str]) -> None:
+    with native_link.measured("late", 20_000, 2) as took:
+        took += [5, 20_000]
+    samples: list[int]
+    for samples in ([], [5]):
+        with (
+            pytest.raises(AssertionError),
+            native_link.measured("late", 20_000, 2) as took,
+        ):
+            took += samples
+    printed = capsys.readouterr().out.splitlines()
+    assert [line.split(" p50")[0] for line in printed] == [
+        f"late | valid={count}/2 over 20000 us=0" for count in (2, 0, 1)
+    ]
