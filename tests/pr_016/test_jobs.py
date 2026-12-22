@@ -63,13 +63,12 @@ def update(msg: Object) -> Update:
 def test_job_vectors(case: Object) -> None:
     key = Key(Scope(**case["owner"]), "j")
     job = Job(key)
-    box = Outbox(key)
     socket = 1
     for step in case["steps"]:
         if step["action"] == "restart":
             job = job.restart()
             socket += 1
-            assert box.reconnect(f"s{socket}") == step.get("resend", {})
+            assert job.outbox.reconnect(f"s{socket}") == step.get("resend", {})
             assert step["expect"] == "restarted"
             continue
         actor = Scope(**step["actor"])
@@ -83,12 +82,12 @@ def test_job_vectors(case: Object) -> None:
             case "resolve":
                 outcome = job.resolve(actor, msg["name"], msg["args"]["id"])
             case "queue":
-                outcome = box.queue(sender, update(msg))
+                outcome = job.queue(sender, update(msg))
             case "job_ack":
-                outcome = box.ack(actor, msg["id"], sender, msg["revision"], msg["sid"])
+                outcome = job.outbox.ack(actor, msg["id"], sender, msg["revision"], msg["sid"])
                 if "progress" in step:
-                    assert outcome == "sent" and "D" in box.outstanding
-                    assert box.outstanding["D"].progress == step["progress"]
+                    assert outcome == "sent" and "D" in job.outbox.outstanding
+                    assert job.outbox.outstanding["D"].progress == step["progress"]
             case _:
                 pytest.fail("unknown job event")
         assert outcome == step["expect"]
@@ -147,7 +146,7 @@ class Jobs(RuleBasedStateMachine):
             elif prior and prior.state in ("done", "cancelled", "failed"):
                 assert reply.outcome == "readback"
             elif prior and progress < prior.progress:
-                assert reply.outcome == "stale"
+                assert reply.outcome == "readback"
             else:
                 assert reply.ack and self.job.checkpoint == update
         if not reply.ack:

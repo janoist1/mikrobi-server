@@ -14,7 +14,7 @@
       "202": "application/json"
     },
     "response_bytes": 8192,
-    "origins": [
+    "listeners": [
       "robot",
       "sim"
     ]
@@ -33,7 +33,7 @@
       "200": "application/octet-stream"
     },
     "response_bytes": 1048576,
-    "origins": [
+    "listeners": [
       "robot",
       "sim"
     ],
@@ -54,7 +54,7 @@
       "204": "none"
     },
     "response_bytes": 8192,
-    "origins": [
+    "listeners": [
       "robot",
       "sim"
     ]
@@ -73,7 +73,7 @@
       "204": "none"
     },
     "response_bytes": 8192,
-    "origins": [
+    "listeners": [
       "robot"
     ]
   },
@@ -90,7 +90,7 @@
       "200": "application/octet-stream"
     },
     "response_bytes": 3670016,
-    "origins": [
+    "listeners": [
       "robot"
     ],
     "stall_ms": 10000
@@ -108,7 +108,7 @@
       "204": "none"
     },
     "response_bytes": 0,
-    "origins": [
+    "listeners": [
       "demo"
     ]
   }

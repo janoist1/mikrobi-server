@@ -1,4 +1,4 @@
-"""In-memory reference for E1–E5 and N1. Times are injected ms."""
+"""In-memory reference for E1–E6 and N1. Times are injected ms."""
 
 from __future__ import annotations
 
@@ -9,6 +9,9 @@ from contracts.services.check import read
 from tools.schema.validator import Object, canonical
 
 REGISTRY = read(Path("contracts/services/catalog.json"))["call"]["registry"]
+MINUTE = 60_000
+RETENTION = 900_000
+QUARANTINE = 900_000
 
 
 @dataclass(frozen=True)
@@ -42,7 +45,7 @@ class Sender:
 
     def send(self, key: Key, now: int, new: bool = False) -> str:
         if new:
-            if key in self.first:
+            if key in self.first or key in self.readback:
                 return "blocked"
             self.first[key] = now
         if key not in self.first or key in self.readback:
@@ -51,6 +54,10 @@ class Sender:
             self.readback.add(key)
             return "unknown"
         return "sent"
+
+    def restart(self) -> Sender:
+        """Only unresolved sends are tracked here. No clock survives S restart."""
+        return Sender(readback=self.readback.union(self.first))
 
 
 @dataclass(frozen=True)
@@ -64,9 +71,17 @@ class Entry:
 
 @dataclass
 class Ledger:
+    """A fresh identity starts empty. An open quarantine survives separately."""
+
     records: dict[Key, Entry] = field(default_factory=dict)
-    lost: bool = False
+    quarantine_until: int = 0
     uptime: int = 0
+    saved_ms: int = 0
+
+    def detect_loss(self) -> None:
+        self.records.clear()
+        self.saved_ms = 0
+        self.quarantine_until = self.uptime + QUARANTINE
 
     def call(
         self, actor: Scope, key: Key, body: Object, now: int, refusal: str | None = None
@@ -78,7 +93,7 @@ class Ledger:
         kind = REGISTRY.get(body["name"])
         if not kind:
             return Result("invalid")
-        if kind == "mutation" and self.lost:
+        if kind == "mutation" and self.quarantine_until:
             return Result("busy")
         fingerprint = canonical({name: body[name] for name in ("name", "args", "ttl_ms")})
         if entry := self.records.get(key):
@@ -105,7 +120,7 @@ class Ledger:
 
     def _settle(self, key: Key, result: Result) -> str:
         self.records[key] = replace(
-            self.records[key], result=result, retain_until=self.uptime + 900000
+            self.records[key], result=result, retain_until=self.uptime + RETENTION
         )
         return result.status
 
@@ -125,9 +140,14 @@ class Ledger:
 
     def expire(self, now: int) -> None:
         """E5. Only elapsed terminal retention releases a slot."""
+        if now >= self.quarantine_until:
+            self.quarantine_until = 0
+        # A jump may cross several checkpoint ticks. Only the last one matters.
+        latest = max((e.retain_until for e in self.records.values() if e.result), default=0)
+        tick = min(now, latest) // MINUTE * MINUTE
+        if tick > self.uptime:
+            self.saved_ms = tick
         self.uptime = now
-        if now >= 600000:
-            self.lost = False
         for key, entry in list(self.records.items()):
             if entry.result:
                 if now >= entry.retain_until:
@@ -136,12 +156,15 @@ class Ledger:
                 self._settle(key, Result("unknown" if entry.claimed else "failed"))
 
     def restart(self, lost: bool = False) -> Ledger:
-        if lost or self.lost:
-            return Ledger(lost=True)
+        if lost or self.quarantine_until:
+            return Ledger(quarantine_until=QUARANTINE)
         recovered = Ledger()
         for key, entry in self.records.items():
             status = entry.result or Result("unknown" if entry.claimed else "failed")
-            recovered.records[key] = replace(entry, result=status, retain_until=900000)
+            # Only completed minutes at the checkpoint count toward retention.
+            age = max(0, self.saved_ms - (entry.retain_until - RETENTION)) if entry.result else 0
+            remaining = RETENTION - age // MINUTE * MINUTE
+            recovered.records[key] = replace(entry, result=status, retain_until=remaining)
         return recovered
 
 

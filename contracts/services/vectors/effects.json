@@ -92,9 +92,9 @@
     {"action":"claim","expect":"dispatch","id":"a"},
     {"action":"advance","expect":"advanced","ms":1,"count":1},
     {"action":"finish","expect":"ok","message":{"type":"result","v":1,"sid":"s1","id":"a","status":"ok"}},
-    {"action":"advance","expect":"advanced","ms":899999,"count":1},
+    {"action":"advance","expect":"advanced","ms":899999,"count":1,"saved_ms":900000},
     {"action":"restart","expect":"restarted"},
-    {"action":"advance","expect":"advanced","ms":899999,"count":1},
+    {"action":"advance","expect":"advanced","ms":59999,"count":1},
     {"action":"advance","expect":"advanced","ms":1,"count":0}
   ]},
   {"id":"capacity","owner":{"household":"h1","device":"d1","mode":"robot"}, "steps":[
@@ -119,6 +119,7 @@
     {"action":"call","expect":"read","actor":{"household":"h1","device":"d1","mode":"robot"},"message":{"type":"call","v":1,"sid":"s2","id":"r","name":"status","args":{},"ttl_ms":10}},
     {"action":"advance","expect":"advanced","ms":1,"count":0},
     {"action":"send","expect":"unknown","id":"a","new":false,"readback":true},
+    {"action":"advance","expect":"advanced","ms":300000,"count":0},
     {"action":"call","expect":"reserved","actor":{"household":"h1","device":"d1","mode":"robot"},"message":{"type":"call","v":1,"sid":"s2","id":"b","name":"volume","args":{"level":1},"ttl_ms":10}},
     {"action":"claim","expect":"dispatch","id":"b"}
   ]},
@@ -136,5 +137,87 @@
     {"action":"advance","expect":"advanced","ms":300000,"count":0},
     {"action":"send","expect":"blocked","id":"a","new":false,"readback":true},
     {"action":"send","expect":"blocked","id":"a","new":true,"readback":true}
+  ]},
+  {"id":"delayed-arrival","owner":{"household":"h1","device":"d1","mode":"robot"}, "steps":[
+    {"action":"send","expect":"sent","id":"a","new":true,"readback":false},
+    {"action":"advance","expect":"advanced","ms":1},
+    {"action":"call","expect":"reserved","actor":{"household":"h1","device":"d1","mode":"robot"},"message":{"type":"call","v":1,"sid":"s1","id":"a","name":"volume","args":{"level":1},"ttl_ms":10}},
+    {"action":"claim","expect":"dispatch","id":"a"},
+    {"action":"advance","expect":"advanced","ms":1},
+    {"action":"loss","expect":"restarted","count":0},
+    {"action":"advance","expect":"advanced","ms":599997},
+    {"action":"send","expect":"sent","id":"a","new":false,"readback":false},
+    {"action":"advance","expect":"advanced","ms":3},
+    {"action":"call","expect":"busy","actor":{"household":"h1","device":"d1","mode":"robot"},"message":{"type":"call","v":1,"sid":"s2","id":"a","name":"volume","args":{"level":1},"ttl_ms":10}},
+    {"action":"claim","expect":"blocked","id":"a"}
+  ]},
+  {"id":"quarantine-reboot","owner":{"household":"h1","device":"d1","mode":"robot"}, "steps":[
+    {"action":"loss","expect":"restarted","count":0},
+    {"action":"advance","expect":"advanced","ms":899999},
+    {"action":"restart","expect":"restarted"},
+    {"action":"call","expect":"busy","actor":{"household":"h1","device":"d1","mode":"robot"},"message":{"type":"call","v":1,"sid":"s3","id":"a","name":"volume","args":{"level":1},"ttl_ms":10}},
+    {"action":"advance","expect":"advanced","ms":899999},
+    {"action":"call","expect":"busy","actor":{"household":"h1","device":"d1","mode":"robot"},"message":{"type":"call","v":1,"sid":"s3","id":"a","name":"volume","args":{"level":1},"ttl_ms":10}},
+    {"action":"advance","expect":"advanced","ms":1},
+    {"action":"restart","expect":"restarted"},
+    {"action":"call","expect":"reserved","actor":{"household":"h1","device":"d1","mode":"robot"},"message":{"type":"call","v":1,"sid":"s4","id":"a","name":"volume","args":{"level":1},"ttl_ms":10}}
+  ]},
+  {"id":"runtime-loss","owner":{"household":"h1","device":"d1","mode":"robot"}, "steps":[
+    {"action":"advance","expect":"advanced","ms":7200000,"saved_ms":0},
+    {"action":"call","expect":"reserved","actor":{"household":"h1","device":"d1","mode":"robot"},"message":{"type":"call","v":1,"sid":"s1","id":"a","name":"volume","args":{"level":1},"ttl_ms":10}},
+    {"action":"claim","expect":"dispatch","id":"a"},
+    {"action":"finish","expect":"ok","message":{"type":"result","v":1,"sid":"s1","id":"a","status":"ok"}},
+    {"action":"detect-loss","expect":"quarantined","count":0},
+    {"action":"call","expect":"busy","actor":{"household":"h1","device":"d1","mode":"robot"},"message":{"type":"call","v":1,"sid":"s1","id":"a","name":"volume","args":{"level":1},"ttl_ms":10}},
+    {"action":"advance","expect":"advanced","ms":899999},
+    {"action":"call","expect":"busy","actor":{"household":"h1","device":"d1","mode":"robot"},"message":{"type":"call","v":1,"sid":"s1","id":"b","name":"volume","args":{"level":1},"ttl_ms":10}},
+    {"action":"advance","expect":"advanced","ms":1},
+    {"action":"call","expect":"reserved","actor":{"household":"h1","device":"d1","mode":"robot"},"message":{"type":"call","v":1,"sid":"s1","id":"b","name":"volume","args":{"level":1},"ttl_ms":10}}
+  ]},
+  {"id":"unclaimed-restart","owner":{"household":"h1","device":"d1","mode":"robot"}, "steps":[
+    {"action":"call","expect":"reserved","actor":{"household":"h1","device":"d1","mode":"robot"},"message":{"type":"call","v":1,"sid":"s1","id":"a","name":"volume","args":{"level":1},"ttl_ms":10}},
+    {"action":"restart","expect":"restarted"},
+    {"action":"call","expect":"failed","actor":{"household":"h1","device":"d1","mode":"robot"},"message":{"type":"call","v":1,"sid":"s2","id":"a","name":"volume","args":{"level":1},"ttl_ms":10}},
+    {"action":"claim","expect":"blocked","id":"a"}
+  ]},
+  {"id":"changed-ttl","owner":{"household":"h1","device":"d1","mode":"robot"}, "steps":[
+    {"action":"call","expect":"reserved","actor":{"household":"h1","device":"d1","mode":"robot"},"message":{"type":"call","v":1,"sid":"s1","id":"a","name":"volume","args":{"level":1},"ttl_ms":10}},
+    {"action":"call","expect":"invalid","actor":{"household":"h1","device":"d1","mode":"robot"},"message":{"type":"call","v":1,"sid":"s1","id":"a","name":"volume","args":{"level":1},"ttl_ms":11}},
+    {"action":"claim","expect":"dispatch","id":"a"},
+    {"action":"finish","expect":"ok","message":{"type":"result","v":1,"sid":"s1","id":"a","status":"ok"}},
+    {"action":"call","expect":"invalid","actor":{"household":"h1","device":"d1","mode":"robot"},"message":{"type":"call","v":1,"sid":"s1","id":"a","name":"volume","args":{"level":1},"ttl_ms":11}}
+  ]},
+  {"id":"server-restart","owner":{"household":"h1","device":"d1","mode":"robot"}, "steps":[
+    {"action":"advance","expect":"advanced","ms":700000},
+    {"action":"send","expect":"sent","id":"a","new":true,"readback":false},
+    {"action":"call","expect":"reserved","actor":{"household":"h1","device":"d1","mode":"robot"},"message":{"type":"call","v":1,"sid":"s1","id":"a","name":"volume","args":{"level":1},"ttl_ms":10}},
+    {"action":"claim","expect":"dispatch","id":"a"},
+    {"action":"send","expect":"sent","id":"b","new":true,"readback":false},
+    {"action":"server-restart","expect":"restarted","unknown":["a","b"]},
+    {"action":"send","expect":"blocked","id":"a","new":false,"readback":true},
+    {"action":"send","expect":"blocked","id":"b","new":false,"readback":true},
+    {"action":"send","expect":"blocked","id":"a","new":true,"readback":true},
+    {"action":"send","expect":"sent","id":"c","new":true,"readback":false}
+  ]},
+  {"id":"accumulate-uptime","owner":{"household":"h1","device":"d1","mode":"robot"}, "steps":[
+    {"action":"call","expect":"reserved","actor":{"household":"h1","device":"d1","mode":"robot"},"message":{"type":"call","v":1,"sid":"s1","id":"a","name":"volume","args":{"level":1},"ttl_ms":10}},
+    {"action":"claim","expect":"dispatch","id":"a"},
+    {"action":"finish","expect":"ok","message":{"type":"result","v":1,"sid":"s1","id":"a","status":"ok"}},
+    {"action":"advance","expect":"advanced","ms":59999,"saved_ms":0},
+    {"action":"advance","expect":"advanced","ms":1,"saved_ms":60000},
+    {"action":"advance","expect":"advanced","ms":59999,"saved_ms":60000},
+    {"action":"restart","expect":"restarted"},
+    {"action":"advance","expect":"advanced","ms":600000,"count":1,"saved_ms":600000},
+    {"action":"restart","expect":"restarted"},
+    {"action":"advance","expect":"advanced","ms":239999,"count":1},
+    {"action":"advance","expect":"advanced","ms":1,"count":0}
+  ]},
+  {"id":"fresh-provisioning","owner":{"household":"h1","device":"d1","mode":"robot"}, "steps":[
+    {"action":"call","expect":"reserved","actor":{"household":"h1","device":"d1","mode":"robot"},"message":{"type":"call","v":1,"sid":"s1","id":"a","name":"volume","args":{"level":1},"ttl_ms":10}},
+    {"action":"claim","expect":"dispatch","id":"a"},
+    {"action":"finish","expect":"ok","message":{"type":"result","v":1,"sid":"s1","id":"a","status":"ok"}},
+    {"action":"call","expect":"ok","actor":{"household":"h1","device":"d1","mode":"robot"},"message":{"type":"call","v":1,"sid":"s1","id":"a","name":"volume","args":{"level":1},"ttl_ms":10}},
+    {"action":"advance","expect":"advanced","ms":900000,"count":0},
+    {"action":"advance","expect":"advanced","ms":120000,"count":0,"saved_ms":900000}
   ]}
 ]}

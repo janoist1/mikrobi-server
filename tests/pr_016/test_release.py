@@ -22,12 +22,12 @@ FORWARD = {
     "offered": "download",
     "downloading": "finish",
     "verified": "select",
-    "selected": "reset",
+    "selected": "boot-candidate",
     "pending-boot": "healthy",
 }
 
 
-def check_release(state: Release) -> None:
+def check_slots(state: Release) -> None:
     assert state.marker == Release().marker, "NVS erased"
     assert any(slot.valid and slot.confirmed and slot.content for slot in state.slots), (
         "lost fallback"
@@ -39,14 +39,22 @@ def check_release(state: Release) -> None:
     if state.phase in ("selected", "pending-boot"):
         assert state.manifest
         assert sha256(state.slots[state.selected].content).hexdigest() == state.manifest["sha256"]
+
+
+def check_release(state: Release) -> None:
+    check_slots(state)
     assert state.step("server-down") == state, "server changed health"
+    if state.phase == "selected":
+        candidate = state.step("boot-candidate")
+        assert candidate.phase == "pending-boot" and candidate.running == state.selected
+        fallback = state.step("boot-previous")
+        assert fallback.outcome == "rolled-back" and fallback.running == state.running
+        return
     recovered = state.step("reset")
     if state.phase == "pending-boot":
         assert recovered.outcome == "rolled-back" and recovered.running != state.running, (
             "no rollback"
         )
-    elif state.phase == "selected":
-        assert recovered.phase == "pending-boot" and recovered.running == state.selected
     elif state.phase == "downloading":
         assert recovered.attempts == state.attempts + 1
         assert recovered.phase == ("idle" if recovered.attempts == 3 else "offered")
@@ -57,7 +65,7 @@ def check_release(state: Release) -> None:
 @pytest.mark.parametrize("case", CASES, ids=lambda c: c["id"])
 def test_release_vectors(case: Object) -> None:
     state = Release()
-    check_release(state)
+    check_slots(state)
     for step in case["steps"]:
         if "elapsed_ms" in step:
             state = state.health(step["action"] == "healthy", step["elapsed_ms"])
@@ -67,19 +75,19 @@ def test_release_vectors(case: Object) -> None:
         for field in ("last", "outcome", "attempts", "running", "selected"):
             if field in step:
                 assert getattr(state, field) == step[field]
-        check_release(state)
+        check_slots(state)
 
 
 def test_release_boundaries() -> None:
     state = Release()
-    assert state.step("offer", OFFER | {"pack": "foreign"}) == state
+    assert state.step("offer", OFFER | {"pack": "foreign"}).phase == "idle"
     state = state.step("offer", OFFER).step("download")
     assert state.step("select") == state
     failed = state.step("timeout").step("withdraw").step("offer", OFFER)
     assert failed.attempts == 1
     state = state.step("finish", image=b"abc").step("select")
     assert state.running == 0 and state.selected == 1
-    state = state.step("reset")
+    state = state.step("boot-candidate")
     assert state.health(True, 30000).outcome == "confirmed"
     assert state.health(True, 30001).outcome == "rolled-back"
     assert state.health(False, 1).outcome == "rolled-back"
@@ -125,7 +133,7 @@ class Releases(RuleBasedStateMachine):
     @rule(
         event=st.sampled_from(
             [
-                "reset",
+                "boot-previous",
                 "timeout",
                 "stall",
                 "withdraw",
@@ -148,9 +156,12 @@ class Releases(RuleBasedStateMachine):
             assert self.state.attempts == before.attempts + 1
         assert self.state.last >= before.last
 
-    @rule()
-    def crash(self) -> None:
-        self.state = self.state.step("reset")
+    @rule(candidate=st.booleans())
+    def crash(self, candidate: bool) -> None:
+        if self.state.phase == "selected":
+            self.state = self.state.step("boot-candidate" if candidate else "boot-previous")
+        else:
+            self.state = self.state.step("reset")
 
     @invariant()
     def boot_safety(self) -> None:

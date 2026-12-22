@@ -1,4 +1,4 @@
-"""E1–E4. Record actual handoffs independently of the durable ledger."""
+"""E1–E6. Record actual handoffs independently of the durable ledger."""
 
 from collections import Counter
 from dataclasses import replace
@@ -190,7 +190,21 @@ def test_sender_loss_boundary() -> None:
     assert device.call(HOME, KEY, BODY, 599998) == Result("busy")
     assert sender.send(KEY, 600000) == "unknown"
     assert sender.send(KEY, 900000) == "blocked"
+    assert device.call(HOME, KEY, BODY, 600000) == Result("busy")
     assert device.restart().call(HOME, KEY, BODY, 1) == Result("busy")
+
+
+def test_short_sessions() -> None:
+    device = Ledger()
+    for session in range(10):
+        for i in range(8):
+            key = Key(HOME, f"k{session}_{i}")
+            assert device.call(HOME, key, BODY, i) == Result("reserved")
+            assert device.claim(key, i)
+            device.finish(key, Result("ok"))
+        device.expire(600000)
+        device = device.restart()
+        assert len(device.records) == 8
 
 
 @pytest.mark.parametrize(
@@ -209,6 +223,14 @@ def test_effect_vectors(case: Object) -> None:
                 target = Key(owner, step["id"])
                 outcome = sender.send(target, now, step["new"])
                 assert (target in sender.readback) is step["readback"]
+            case "server-restart":
+                sender = sender.restart()
+                now = 0
+                assert sorted(key.id for key in sender.readback) == step["unknown"]
+                outcome = "restarted"
+            case "detect-loss":
+                ledger.detect_loss()
+                outcome = "quarantined"
             case "call":
                 key = Key(owner, msg["id"])
                 result = ledger.call(Scope(**step["actor"]), key, msg, uptime, step.get("refusal"))
@@ -239,6 +261,8 @@ def test_effect_vectors(case: Object) -> None:
                 outcome = "reserved"
             case _:
                 pytest.fail("unknown event")
+        if "saved_ms" in step:
+            assert ledger.saved_ms == step["saved_ms"]
         if "count" in step:
             assert len(ledger.records) == step["count"]
         assert outcome == step["expect"]

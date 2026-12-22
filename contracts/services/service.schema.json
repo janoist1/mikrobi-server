@@ -82,10 +82,10 @@
     "http": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["profile","origin","method","path","content_type","bytes","response_bytes","elapsed_ms"],
+      "required": ["profile","listener","method","path","content_type","bytes","response_bytes","elapsed_ms"],
       "properties": {
         "profile": {"enum":["robot","sim","demo"]},
-        "origin": {"enum":["robot","sim","demo","other"]},
+        "listener": {"enum":["robot","sim","demo","other"]},
         "method": {"enum":["GET","POST","PUT"]},
         "path": {"type":"string","maxLength":160},
         "content_type": {"type":"string","maxLength":64},
@@ -96,6 +96,8 @@
         "range": {"type":"boolean"},
         "auth": {"enum":["invalid","revoked","missing"]},
         "maintenance": {"type":"boolean"},
+        "origin_header": {"enum":["match","foreign"]},
+        "bindings": {"$ref":"#/$defs/uint"},
         "challenge": {"type":"boolean"},
         "purpose": {"enum":["vision","bag"]},
         "condition": {"enum":["queued","empty","conflict","wrong_target","bad_digest","size_mismatch"]},
@@ -117,12 +119,13 @@
         {"properties":{"action":{"const":"finish"}},"required":["message"]},
         {"properties":{"action":{"enum":["send"]}},"required":["id","new","readback"]},
         {"properties":{"action":{"enum":["claim","cancel"]}},"required":["id"]},
-        {"properties":{"action":{"enum":["loss","restart"]}},"required":[]},
+        {"properties":{"action":{"enum":["loss","restart","detect-loss"]}},"required":[]},
+        {"properties":{"action":{"const":"server-restart"}},"required":["unknown"]},
         {"properties":{"action":{"enum":["fill"]}},"required":["message"]},
         {"properties":{"action":{"enum":["advance"]}},"required":["ms"]}
       ],
       "properties": {
-        "action": {"enum":["call","finish","send","claim","restart","loss","cancel","advance","fill"]},
+        "action": {"enum":["call","finish","send","claim","restart","loss","server-restart","detect-loss","cancel","advance","fill"]},
         "actor": {"$ref":"#/$defs/scope"},
         "message": {"type":"object"},
         "expect": {
@@ -141,11 +144,14 @@
             "ignored",
             "busy",
             "read",
+            "quarantined",
             "advanced",
             "sent"
           ]
         },
         "ms": {"$ref":"#/$defs/uint"},
+        "saved_ms": {"$ref":"#/$defs/uint"},
+        "unknown": {"type":"array","items":{"$ref":"#/$defs/opaque"},"uniqueItems":true},
         "count": {"type":"integer","minimum":0,"maximum":64},
         "id": {"$ref":"#/$defs/opaque"},
         "refusal": {"enum":["busy","invalid","denied"]},
@@ -241,6 +247,8 @@
             "download",
             "finish",
             "select",
+            "boot-candidate",
+            "boot-previous",
             "reset",
             "timeout",
             "stall",
@@ -272,6 +280,8 @@
               "enum": [
                 "download",
                 "select",
+                "boot-candidate",
+                "boot-previous",
                 "reset",
                 "timeout",
                 "stall",

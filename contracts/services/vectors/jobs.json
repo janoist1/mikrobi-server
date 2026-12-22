@@ -16,7 +16,6 @@
     {"action":"job","expect":"stored","actor":{"household":"h1","device":"d1","mode":"robot"},"sender":"D","message":{"type":"job","v":1,"sid":"s1","id":"j","revision":1,"state":"waiting_idle","progress":20},"ack":true},
     {"action":"job","expect":"stored","actor":{"household":"h1","device":"d1","mode":"robot"},"sender":"D","message":{"type":"job","v":1,"sid":"s1","id":"j","revision":1,"state":"uploading","progress":60},"ack":true},
     {"action":"job","expect":"duplicate","actor":{"household":"h1","device":"d1","mode":"robot"},"sender":"D","message":{"type":"job","v":1,"sid":"s1","id":"j","revision":1,"state":"uploading","progress":60},"ack":true},
-    {"action":"job","expect":"stale","actor":{"household":"h1","device":"d1","mode":"robot"},"sender":"D","message":{"type":"job","v":1,"sid":"s1","id":"j","revision":1,"state":"uploading","progress":30},"ack":false},
     {"action":"job","expect":"stored","actor":{"household":"h1","device":"d1","mode":"robot"},"sender":"D","message":{"type":"job","v":1,"sid":"s1","id":"j","revision":1,"state":"done","progress":100},"ack":true},
     {"action":"restart","expect":"restarted"},
     {"action":"job","expect":"duplicate","actor":{"household":"h1","device":"d1","mode":"robot"},"sender":"D","message":{"type":"job","v":1,"sid":"s2","id":"j","revision":1,"state":"done","progress":100},"ack":true},
@@ -34,6 +33,7 @@
     {"action":"job","expect":"stale","actor":{"household":"h1","device":"d1","mode":"robot"},"sender":"S","message":{"type":"job","v":1,"sid":"s1","id":"j","revision":1,"state":"running","progress":0},"ack":false},
     {"action":"job","expect":"conflict","actor":{"household":"h1","device":"d1","mode":"robot"},"sender":"S","message":{"type":"job","v":1,"sid":"s1","id":"j","revision":2,"state":"running","progress":0},"ack":false},
     {"action":"job","expect":"duplicate","actor":{"household":"h1","device":"d1","mode":"robot"},"sender":"S","message":{"type":"job","v":1,"sid":"s1","id":"j","revision":2,"state":"queued","progress":0},"ack":true},
+    {"action":"job","expect":"conflict","actor":{"household":"h1","device":"d1","mode":"robot"},"sender":"S","message":{"type":"job","v":1,"sid":"s1","id":"j","revision":3,"state":"queued","progress":0},"ack":false},
     {"action":"resolve","expect":"revision+1","actor":{"household":"h1","device":"d1","mode":"robot"},"message":{"type":"call","v":1,"sid":"s1","id":"q2","name":"job.status","args":{"id":"j"},"ttl_ms":10}},
     {"action":"job","expect":"stored","actor":{"household":"h1","device":"d1","mode":"robot"},"sender":"S","message":{"type":"job","v":1,"sid":"s1","id":"j","revision":3,"state":"queued","progress":0},"ack":true}
   ]},
@@ -73,5 +73,42 @@
     {"action":"job_ack","expect":"acked","sender":"D","actor":{"household":"h1","device":"d1","mode":"robot"},"message":{"type":"job_ack","id":"j","revision":1,"sid":"s1","v":1}},
     {"action":"job_ack","expect":"ignored","sender":"S","actor":{"household":"h1","device":"d1","mode":"robot"},"message":{"type":"job_ack","id":"j","revision":2,"sid":"s1","v":1}},
     {"action":"job_ack","expect":"acked","sender":"S","actor":{"household":"h1","device":"d1","mode":"robot"},"message":{"type":"job_ack","id":"j","revision":1,"sid":"s1","v":1}}
+  ]},
+  {"id":"crossed-report","owner":{"household":"h1","device":"d1","mode":"robot"}, "steps":[
+    {"action":"job","expect":"stored","actor":{"household":"h1","device":"d1","mode":"robot"},"sender":"S","message":{"type":"job","v":1,"sid":"s1","id":"j","revision":1,"state":"queued","progress":0},"ack":true},
+    {"action":"queue","expect":"sent","actor":{"household":"h1","device":"d1","mode":"robot"},"sender":"D","message":{"type":"job","v":1,"sid":"s1","id":"j","revision":1,"state":"uploading","progress":20}},
+    {"action":"queue","expect":"waiting","actor":{"household":"h1","device":"d1","mode":"robot"},"sender":"D","message":{"type":"job","v":1,"sid":"s1","id":"j","revision":1,"state":"uploading","progress":40}},
+    {"action":"queue","expect":"sent","actor":{"household":"h1","device":"d1","mode":"robot"},"sender":"S","message":{"type":"job","v":1,"sid":"s1","id":"j","revision":1,"state":"queued","progress":0}},
+    {"action":"job","expect":"stored","actor":{"household":"h1","device":"d1","mode":"robot"},"sender":"S","message":{"type":"job","v":1,"sid":"s1","id":"j","revision":2,"state":"queued","progress":0},"ack":true},
+    {"action":"job","expect":"stale","actor":{"household":"h1","device":"d1","mode":"robot"},"sender":"D","message":{"type":"job","v":1,"sid":"s1","id":"j","revision":1,"state":"uploading","progress":20},"ack":false},
+    {"action":"job_ack","expect":"ignored","sender":"S","actor":{"household":"h1","device":"d1","mode":"robot"},"message":{"type":"job_ack","id":"j","revision":1,"sid":"s1","v":1}},
+    {"action":"job_ack","expect":"ignored","sender":"D","actor":{"household":"h1","device":"d1","mode":"robot"},"message":{"type":"job_ack","id":"j","revision":1,"sid":"s1","v":1}},
+    {"action":"queue","expect":"sent","actor":{"household":"h1","device":"d1","mode":"robot"},"sender":"D","message":{"type":"job","v":1,"sid":"s1","id":"j","revision":2,"state":"done","progress":100}},
+    {"action":"job_ack","expect":"acked","sender":"S","actor":{"household":"h1","device":"d1","mode":"robot"},"message":{"type":"job_ack","id":"j","revision":2,"sid":"s1","v":1}},
+    {"action":"restart","expect":"restarted","resend":{"D":100}}
+  ]},
+  {"id":"conflicting-intent","owner":{"household":"h1","device":"d1","mode":"robot"}, "steps":[
+    {"action":"job","expect":"stored","actor":{"household":"h1","device":"d1","mode":"robot"},"sender":"S","message":{"type":"job","v":1,"sid":"s1","id":"j","revision":1,"state":"queued","progress":0},"ack":true},
+    {"action":"queue","expect":"sent","actor":{"household":"h1","device":"d1","mode":"robot"},"sender":"S","message":{"type":"job","v":1,"sid":"s1","id":"j","revision":1,"state":"running","progress":0}},
+    {"action":"queue","expect":"sent","actor":{"household":"h1","device":"d1","mode":"robot"},"sender":"D","message":{"type":"job","v":1,"sid":"s1","id":"j","revision":1,"state":"uploading","progress":10}},
+    {"action":"job","expect":"conflict","actor":{"household":"h1","device":"d1","mode":"robot"},"sender":"S","message":{"type":"job","v":1,"sid":"s1","id":"j","revision":1,"state":"running","progress":0},"ack":false},
+    {"action":"queue","expect":"conflict","actor":{"household":"h1","device":"d1","mode":"robot"},"sender":"S","message":{"type":"job","v":1,"sid":"s1","id":"j","revision":2,"state":"queued","progress":0}},
+    {"action":"resolve","expect":"revision+1","actor":{"household":"h1","device":"d1","mode":"robot"},"message":{"type":"call","v":1,"sid":"s1","id":"q","name":"job.status","args":{"id":"j"},"ttl_ms":10}},
+    {"action":"queue","expect":"sent","actor":{"household":"h1","device":"d1","mode":"robot"},"sender":"S","message":{"type":"job","v":1,"sid":"s1","id":"j","revision":2,"state":"queued","progress":0}},
+    {"action":"job_ack","expect":"ignored","sender":"D","actor":{"household":"h1","device":"d1","mode":"robot"},"message":{"type":"job_ack","id":"j","revision":1,"sid":"s1","v":1}},
+    {"action":"job_ack","expect":"ignored","sender":"S","actor":{"household":"h1","device":"d1","mode":"robot"},"message":{"type":"job_ack","id":"j","revision":1,"sid":"s1","v":1}},
+    {"action":"job","expect":"stored","actor":{"household":"h1","device":"d1","mode":"robot"},"sender":"S","message":{"type":"job","v":1,"sid":"s1","id":"j","revision":2,"state":"queued","progress":0},"ack":true},
+    {"action":"job_ack","expect":"acked","sender":"D","actor":{"household":"h1","device":"d1","mode":"robot"},"message":{"type":"job_ack","id":"j","revision":2,"sid":"s1","v":1}},
+    {"action":"restart","expect":"restarted","resend":{"S":0}}
+  ]},
+  {"id":"progress-regression","owner":{"household":"h1","device":"d1","mode":"robot"}, "steps":[
+    {"action":"job","expect":"stored","actor":{"household":"h1","device":"d1","mode":"robot"},"sender":"S","message":{"type":"job","v":1,"sid":"s1","id":"j","revision":1,"state":"queued","progress":0},"ack":true},
+    {"action":"job","expect":"stored","actor":{"household":"h1","device":"d1","mode":"robot"},"sender":"D","message":{"type":"job","v":1,"sid":"s1","id":"j","revision":1,"state":"uploading","progress":60},"ack":true},
+    {"action":"queue","expect":"sent","actor":{"household":"h1","device":"d1","mode":"robot"},"sender":"D","message":{"type":"job","v":1,"sid":"s1","id":"j","revision":1,"state":"failed","progress":0}},
+    {"action":"job","expect":"readback","actor":{"household":"h1","device":"d1","mode":"robot"},"sender":"D","message":{"type":"job","v":1,"sid":"s1","id":"j","revision":1,"state":"failed","progress":0},"ack":false},
+    {"action":"resolve","expect":"revision+1","actor":{"household":"h1","device":"d1","mode":"robot"},"message":{"type":"call","v":1,"sid":"s1","id":"q","name":"job.status","args":{"id":"j"},"ttl_ms":10}},
+    {"action":"job","expect":"stored","actor":{"household":"h1","device":"d1","mode":"robot"},"sender":"S","message":{"type":"job","v":1,"sid":"s1","id":"j","revision":2,"state":"queued","progress":0},"ack":true},
+    {"action":"job_ack","expect":"ignored","sender":"S","actor":{"household":"h1","device":"d1","mode":"robot"},"message":{"type":"job_ack","id":"j","revision":1,"sid":"s1","v":1}},
+    {"action":"queue","expect":"sent","actor":{"household":"h1","device":"d1","mode":"robot"},"sender":"D","message":{"type":"job","v":1,"sid":"s1","id":"j","revision":2,"state":"running","progress":0}}
   ]}
 ]}

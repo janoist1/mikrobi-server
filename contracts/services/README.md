@@ -1,4 +1,4 @@
-# PR-016 · services-v1.0-rc4
+# PR-016 · services-v1.0-rc5
 
 Use [Device services](../../docs/PROTOCOL.md#device-services) and the numbered
 [lifecycle](lifecycle.md) together. Only synthetic examples are present. No
@@ -43,31 +43,41 @@ actor and message ID. Restart preserves durable state only.
   Call injects receipt independently, including malformed retry scenarios.
   Refusal injects a pre-reservation decision. Claim acquires the only
   dispatch right. Finish offers a handler result. Replays include saved data.
-  Advance adds ms to both clocks. Restart and loss reset only D uptime.
-  Loss simulates unreadable storage. Fill reserves 63 copies of its message,
-  appending decimal 0 through 62 to its ID. Count observes ledger occupancy
+  `advance` adds ms to both clocks. Start with a newly provisioned empty
+  ledger. Both `restart` and `loss` reset only D uptime. The latter injects
+  loss at boot. Use `detect-loss` at current uptime. A `server-restart`
+  resets only S time. Its `unknown` array lists IDs requiring readback.
+  The reference model checkpoints all terminal ages together at each whole
+  minute of boot uptime while they exist. At reboot credit only complete
+  minutes of each record's age at the last checkpoint. The `saved_ms` field
+  gives the last checkpoint time in this boot, initially zero. The `fill`
+  step reserves 63 copies of its message, appending decimal 0 through 62
+  to its ID. Count observes ledger occupancy
   with reclamation at the first eligible instant. Other implementations may
   retain longer if they reclaim eligible slots under pressure.
 - [Jobs](vectors/jobs.json) distinguish receiver input (job, with ack indicating
   the required reply) from sender input (queue, with job_ack delivered back).
   Restart increments the socket from s1 to s2 and so on. Resend lists latest
   progress by direction. Progress on an ack step identifies the newly sent
-  checkpoint. Resolve completes the indicated status readback and gives S's
-  next publication rule. Each case uses job j.
+  checkpoint. Higher revisions retire older reports in both directions on
+  queue and on authorized receipt. The `resolve` step completes status
+  readback and gives S's next publication rule. Each case uses job j.
 - [Releases](vectors/release.json) start idle, running and selecting confirmed
   slot 0 containing ASCII old, with empty slot 1 and synthetic marker 1.
   Last starts at -1 (no concluded selection). Use ASCII image bytes. Local
   compatibility is t25s, dual, esp-app, rollback, app2, pack1 and store1.
   Compare running and selected slot indexes after each step. Preserve the
   marker and confirmed fallback. Expect names a phase, outcome a durable
-  conclusion. Timeout in pending-boot supplies no healthy local observation.
+  conclusion. Use `boot-candidate` or `boot-previous` to identify the app
+  that started after selection. A reset during pending-boot returns to the previous
+  app. Timeout in pending-boot supplies no healthy local observation.
 - [Notifications](vectors/notify.json) begin with an unfinished turn. A new
   sid means reconnect. Blocked suppresses D's send. Skip suppresses S's
   effect and spoken response. End records receipt of turn_end. Advance adds ms.
 
 ## HTTPS
 
-[Routes](routes.json) list per-origin methods and paths, allowed principals,
+[Routes](routes.json) list per-listener methods and paths, allowed principals,
 request and response media types and caps, deadlines and success codes.
 Substitute one opaque ID per placeholder. Sim uses isolated doubles. Demo
 has only its challenge POST. Never follow redirects. Range is denied.
@@ -76,11 +86,17 @@ Restart partial downloads from byte zero within the R2 attempt budget.
 For each [case](vectors/http.json), copy the named request, shallowly replace
 fields with change and remove null fields. The base name grants no authority.
 Use synthetic h1/d1 in the admitted mode, generation 1 and time 50 ms.
+The `listener` field selects the handler. Use `origin_header` for the demo
+Origin check. The `bindings` count gives the number of enabled device and
+household matches, defaulting to one.
 Stop at the first failure in this order.
 
-1. Origin allowlist, path and method (404).
+1. Listener allowlist, path and method (404).
 2. Query, Range or malformed headers (400).
-3. Credential (401), scope or grant (403), quota (429), overload (503).
+3. Device credential (401), scope, grant or foreign demo Origin (403),
+   device binding (409), quota (429), overload (503). Binding requires
+   exactly one enabled device and household. The anonymous demo skips
+   device credentials and binding.
 4. Media type (415), declared length (413).
 5. Atomically consume a capture grant before the first body byte.
 6. Actual bytes or response_bytes over cap (413), timeout, body schema (400),

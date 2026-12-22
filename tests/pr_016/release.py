@@ -49,7 +49,7 @@ class Release:
     last: int = -1
     outcome: str | None = None
     manifest: Object | None = None
-    attempt_selection: int = -1
+    highest: int = -1
     attempts: int = 0
 
     def write(self, index: int, slot: Slot) -> Release:
@@ -64,12 +64,14 @@ class Release:
 
     def offer(self, manifest: Object) -> Release:
         selection = manifest["selection"]
-        if selection <= self.last or not compatible(manifest):
+        if selection <= self.last or selection < self.highest:
             return self
-        attempts = self.attempts if selection == self.attempt_selection else 0
-        offered = replace(
-            self, phase="offered", manifest=manifest, attempt_selection=selection, attempts=attempts
+        observed = (
+            replace(self, highest=selection, attempts=0) if selection > self.highest else self
         )
+        if not compatible(manifest):
+            return observed
+        offered = replace(observed, phase="offered", manifest=manifest)
         current = self.slots[self.running]
         if current.confirmed and sha256(current.content).hexdigest() == manifest["sha256"]:
             return offered.conclude("confirmed")
@@ -89,10 +91,13 @@ class Release:
         if local_ok and elapsed_ms <= 30000:
             valid = self.write(self.running, replace(self.slots[self.running], confirmed=True))
             return valid.conclude("confirmed")
-        invalid = self.write(self.running, replace(self.slots[self.running], valid=False))
-        return replace(invalid, running=1 - self.running, selected=1 - self.running).conclude(
-            "rolled-back"
-        )
+        return self.rollback()
+
+    def rollback(self) -> Release:
+        """The candidate may have failed before it ever reached pending-boot."""
+        previous = 1 - self.selected
+        invalid = self.write(self.selected, replace(self.slots[self.selected], valid=False))
+        return replace(invalid, running=previous, selected=previous).conclude("rolled-back")
 
     def step(self, event: str, manifest: Object | None = None, image: bytes = b"") -> Release:
         match self.phase, event:
@@ -106,8 +111,10 @@ class Release:
                 return self.transfer(event, image)
             case "verified", "select" if self.slots[1 - self.running].valid:
                 return replace(self, phase="selected", selected=1 - self.running)
-            case "selected", "reset":
+            case "selected", "boot-candidate":
                 return replace(self, phase="pending-boot", running=self.selected)
+            case (("selected" | "pending-boot"), "boot-previous"):
+                return self.rollback()
             case "pending-boot", ("healthy" | "reset" | "fail" | "timeout"):
                 return self.health(event == "healthy", 30000)
             case _:

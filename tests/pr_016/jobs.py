@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from copy import deepcopy
+from dataclasses import dataclass, field
 
 from tests.pr_016.models import Key, Scope
 
@@ -28,9 +29,13 @@ class Job:
     checkpoint: Update | None = None
     conflict: bool = False
     resolved: bool = False
+    outbox: Outbox = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.outbox = Outbox(self.key)
 
     def restart(self) -> Job:
-        return replace(self)
+        return deepcopy(self)
 
     def assign(self, update: Update) -> None:
         self.intent = update
@@ -51,6 +56,16 @@ class Job:
         self.resolved = True
         return "revision+1"
 
+    def can_publish(self, revision: int) -> bool:
+        if not self.intent or not self.conflict:
+            return True
+        return self.resolved and revision == self.intent.revision + 1
+
+    def queue(self, sender: str, update: Update) -> str:
+        if sender == "S" and not self.can_publish(update.revision):
+            return "conflict"
+        return self.outbox.queue(sender, update)
+
     def receive(self, actor: Scope, identifier: str, sender: str, update: Update) -> Reply:
         if not self.key.permits(actor, identifier):
             return Reply("denied")
@@ -58,14 +73,11 @@ class Job:
             return Reply("invalid")
         if self.intent and update.revision < self.intent.revision:
             return Reply("stale")
+        self.outbox.retire_older(update.revision)
         if not self.intent or update.revision > self.intent.revision:
             if sender == "D":
                 return self.readback()
-            if (
-                self.conflict
-                and self.intent
-                and (not self.resolved or update.revision != self.intent.revision + 1)
-            ):
+            if not self.can_publish(update.revision):
                 return Reply("conflict")
             self.assign(update)
             return Reply("stored", True)
@@ -79,7 +91,7 @@ class Job:
         if prior and prior.state in ("done", "failed", "cancelled"):
             return self.readback()
         if prior and update.progress < prior.progress:
-            return Reply("stale")
+            return self.readback()
         self.checkpoint = update
         return Reply("stored", True)
 
@@ -93,7 +105,15 @@ class Outbox:
     latest: dict[str, Update] = field(default_factory=dict)
     outstanding: dict[str, Update] = field(default_factory=dict)
 
+    def retire_older(self, revision: int) -> None:
+        """A superseded report may never get an ack, even on a healthy socket."""
+        for sender in ("S", "D"):
+            if sender in self.latest and self.latest[sender].revision < revision:
+                del self.latest[sender]
+                self.outstanding.pop(sender, None)
+
     def queue(self, sender: str, update: Update) -> str:
+        self.retire_older(update.revision)
         self.latest[sender] = update
         if sender in self.outstanding:
             return "waiting"

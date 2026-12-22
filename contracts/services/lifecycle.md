@@ -1,4 +1,4 @@
-# PR-016 · services-v1.0-rc4
+# PR-016 · services-v1.0-rc5
 
 These rules supplement [Device services](../../docs/PROTOCOL.md#device-services)
 and [ENV-1 through ENV-5](../v1/lifecycle.md). Each durable transition is a
@@ -9,11 +9,12 @@ crash boundary. Use independent monotonic clocks in milliseconds.
 1. **E1 Scope and class.** Pre: check current admission, household, device,
    mode, capability and typed arguments. Deny missing, demo or foreign scope
    before lookup. Post: each [registered](catalog.json) read executes anew
-   without persistence. E2–E5 govern mutations. Invariant: key by authenticated
+   without persistence. E2–E6 govern mutations. Invariant: key by authenticated
    (household, device, mode, ID) across sessions. Sim uses separate doubles.
 2. **E2 Sender.** Pre: S assigns a never-reused ID and retains first-send time.
    Post: send the same operation again only at elapsed time below 600 s. At
-   600 s settle unresolved work unknown and use readback. Invariant: neither
+   600 s or on any S restart, settle every unresolved mutation unknown and use
+   readback. Never compare monotonic clocks across boots. Invariant: neither
    reconnect nor retry renews that window. Never auto-retry unknown.
 3. **E3 Reserve.** Pre: validate name, args and ttl_ms. All numbers anywhere
    in args must be digit-only integers per ENV-4. Compare parsed values by
@@ -25,34 +26,45 @@ crash boundary. Use independent monotonic clocks in milliseconds.
 4. **E4 Claim.** Pre: live unclaimed reservation before deadline. Post: commit
    the sole dispatch right before handoff. Cancellation before claim settles
    failed. After claim ignore cancellation and await definitive completion or
-   deadline. Expiry or restart settles unclaimed work failed and claimed work
+   deadline. Expiry or D restart settles unclaimed work failed and claimed work
    unknown. Invariant: only ok, accepted, failed and unknown can finish a
    claim. Persist before reply. Ignore late completions and reconcile unknown
    by separate readback.
-5. **E5 Retention.** Pre: D has 64 slots. Post: retain each terminal record
-   for at least 900 s of D uptime from completion, restarting that count on
-   reboot. Never evict an open or younger record. If none can be freed, refuse
-   new mutations as busy. Lost or unreadable ledger means busy for every
-   mutation during the first 600 s of uptime, then start empty. Invariant:
-   with E2, at most one external dispatch per key.
+5. **E5 Retention.** Pre: provisioning a new identity creates an empty
+   64-entry ledger. Post: retain each terminal record for at least 900 s of
+   accumulated D uptime after completion. Checkpoint elapsed uptime across
+   boots at most once per minute, rounded down, only while terminal records
+   exist. If no slot can be freed, refuse new mutations as busy. Invariant:
+   exclude powered-off time and never evict open or younger records.
+6. **E6 Loss.** Pre: after provisioning, a missing or unreadable ledger is a
+   loss. Persist an open quarantine independently of the lost ledger.
+   Post: return busy for all mutations until 900 s after the later of boot
+   and loss detection. Each reboot restarts an open quarantine. At expiry
+   create a fresh empty ledger and durably close quarantine. Subsequent
+   boots use E5. Invariant: with E2 and E5, dispatch at most once per key
+   within the retry and delivery margin.
 
 ## Jobs
 
 1. **J1 Assignment.** Pre: matching scope and job ID. Only S advances durable
    intent. Post: a higher uint32 revision replaces the assignment and retires
-   its checkpoint. Ignore stale revisions. D retains its assignment without
-   ack on different S content at the same revision. Invariant: never wrap.
+   its checkpoint. Silently ignore only lower revisions. D retains its
+   assignment without ack on different S content at the same revision.
+   Invariant: never wrap.
 2. **J2 Progress.** Pre: D quotes the assigned revision. Post: store the
    checkpoint separately. Accept equal or higher progress and allow nonterminal
-   states to alternate. Ignore lower progress. Invariant: identical reports are
+   states to alternate. Lower progress in the current revision triggers S
+   readback without acknowledgement. Invariant: identical reports are
    duplicates. After done, failed or cancelled every other report conflicts,
-   even at lower progress. On conflict or a future D revision S calls
+   even at lower progress. On conflict, lower progress or a future D revision S calls
    job.status, then publishes revision + 1 or uses a new job ID at 4294967295.
 3. **J3 Delivery.** Pre: at most one outstanding report per job per direction
    on this socket. Post: replace any waiting checkpoint with the latest,
    send it when the outstanding report is acknowledged. A job_ack confirms
    only that socket's outstanding report at that revision. On reconnect
-   discard the old flight and resend the latest durable state. Invariant:
+   discard the old flight and resend the latest durable state. Sending or
+   receiving a higher job revision retires older outstanding and waiting
+   reports in both directions. Ignore retired acks. Invariant:
    acknowledge every durably accepted report and identical duplicate, never
    stale or conflicting reports. An ack never advances a revision.
 
@@ -60,8 +72,10 @@ crash boundary. Use independent monotonic clocks in milliseconds.
 
 1. **R1 Offer.** Pre: S increases uint32 selection on each owner choice,
    including reselection of a build. D accepts only a selection above its
-   persisted last conclusion and checks board, layout, format, bootloader
-   and app/pack/store compatibility. Ignore unknown manifest members.
+   persisted last conclusion and no lower than the highest selection seen.
+   Persist that high-water mark even across withdrawal, replacement and reboot.
+   D checks board, layout, format, bootloader and app/pack/store compatibility.
+   Ignore unknown manifest members.
    Post: idle becomes offered, or immediately confirmed for the running
    confirmed digest. Withdrawal or replacement before selected returns to
    idle without concluding. Invariant: confirmed, rolled-back and failed
@@ -72,20 +86,28 @@ crash boundary. Use independent monotonic clocks in milliseconds.
    other artifact failure spends one persisted attempt. Return to offered
    after failures one and two, conclude failed on the third. Invariant:
    withdrawals and reboots cannot replenish a selection's attempts.
-3. **R3 Select.** Pre: verified, quiescent and rollback available. Post:
-   write the boot slot (selected). Reset there starts the first trial boot
-   (pending-boot). Invariant: never boot unverified bytes. At every boundary
-   retain a bootable compatible confirmed slot and its assets. Never erase NVS.
+3. **R3 Select once.** Pre: verified, quiescent and rollback available.
+   Post: persist selected and request the candidate slot once. On boot
+   inspect the running app. Only the candidate's first boot in selected
+   enters pending-boot. If the previous confirmed app boots in selected or
+   pending-boot, persist rolled-back immediately, including when the trial
+   died before recording its first boot. Never select that candidate again
+   for this selection. Invariant: never boot unverified bytes. At every
+   boundary retain a bootable compatible confirmed slot and its assets.
+   Never erase NVS.
 4. **R4 Decide.** Pre: pending-boot. Post: healthy local checks within 30 s
-   confirm. Local failure, reset or 30 s without local health rolls back.
-   Invariant: server failure alone never invalidates local health. Reset
-   preserves all other phases except the R2 and R3 cases.
+   confirm. Local failure, another reset or 30 s without local health rolls
+   back. Invariant: server failure alone never invalidates local health.
+   Reset preserves all other phases except the R2 and R3 cases.
 
 ## HTTPS and notifications
 
-1. **H1 Order.** Pre: match method and path on the exact origin. Post: stop
+1. **H1 Order.** Pre: match method and path on the exact listener. Post: stop
    at the first failure in the [ordered list](README.md#https). Invariant:
-   another listener's route gives 404. Count from the first request byte
+   another listener's route gives 404. A foreign demo Origin gives 403.
+   After scope and before quota, a device principal without exactly one
+   enabled device and household gives 409 (ADM-5). The revision conflict
+   check remains last. Count from the first request byte
    after TLS. Asset and artifact have a 10 s receive stall limit and total
    budgets of 30 s and 300 s respectively.
 2. **H2 Capture.** Pre: check live unused grant, generation, scope, ID and

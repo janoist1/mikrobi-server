@@ -9,7 +9,7 @@ from tools.schema.validator import Object
 def allowed(request: Object, name: str, resource: str, now: int) -> bool:
     """Require the current principal, resource and purpose. Expiry is exclusive."""
     if name == "demo_session":
-        return request.get("challenge") is True
+        return request.get("origin_header") == "match" and request.get("challenge") is True
     if name == "artifact" and not request.get("maintenance"):
         return False
     if not resource:
@@ -38,21 +38,23 @@ def endpoint(routes: Object, method: str, path: str) -> tuple[str, str] | None:
 
 
 def decide(routes: Object, request: Object, now: int) -> int | str:
-    """Match exact origin and route first. Only admitted captures consume a grant."""
+    """Match listener and route first. Only admitted captures consume a grant."""
     path, query, _ = request["path"].partition("?")
     target = endpoint(routes, request["method"], path)
-    if not target or request["origin"] not in routes[target[0]]["origins"]:
+    if not target or request["listener"] not in routes[target[0]]["listeners"]:
         return 404
     name, resource = target
     route = routes[name]
     if query or request.get("range") or request.get("malformed"):
         return 400
-    if request.get("auth"):
+    if name != "demo_session" and request.get("auth"):
         return 401
-    if request["profile"] != request["origin"] or request["profile"] not in route["sender"]:
+    if request["profile"] != request["listener"] or request["profile"] not in route["sender"]:
         return 403
     if not allowed(request, name, resource, now):
         return 403
+    if name != "demo_session" and request.get("bindings", 1) != 1:
+        return 409
     if request.get("quota"):
         return 429
     if request.get("full"):

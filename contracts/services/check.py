@@ -19,7 +19,7 @@ def pin(root: Path, voice: str) -> Object:
         for path in [root / "lifecycle.md", *root.rglob("*.json")]
         if path != root / "lock.json"
     }
-    revisions = dict(service_revision="services-v1.0-rc4", voice_digest=voice)
+    revisions = dict(service_revision="services-v1.0-rc5", voice_digest=voice)
     payload = canonical({**revisions, "files": files})
     return {**revisions, "digest": sha256(payload.encode()).hexdigest()}
 
