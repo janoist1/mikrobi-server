@@ -1,0 +1,143 @@
+"""What survives a session: acknowledged text and durable job revisions, nothing else."""
+
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
+from typing import Protocol
+
+from mikrobi.identity.principals import Redacted, Scope
+
+WINDOW_US = 60_000_000
+MAX_TURNS = 24
+MAX_BYTES = 32_768
+# A device that retries at the shortest delay of 0.5 s makes at most 120 in the window.
+MAX_RECORDS = 128
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Exchange(Redacted):
+    """The text of one turn: what was recognized and what the speaker really got."""
+
+    heard: str
+    spoken: str
+
+    @property
+    def size(self) -> int:
+        return len(self.heard.encode()) + len(self.spoken.encode())
+
+
+type Context = tuple[Exchange, ...]
+type Turns = tuple[tuple[int, Exchange], ...]
+
+
+def newest(entries: Iterable[Exchange]) -> Context:
+    """The longest gapless run of the latest exchanges inside both limits."""
+    kept: list[Exchange] = []
+    size = 0
+    for entry in reversed(tuple(entries)):
+        size += entry.size
+        if len(kept) == MAX_TURNS or size > MAX_BYTES:
+            break
+        kept.append(entry)
+    return tuple(reversed(kept))
+
+
+class Offer(Protocol):
+    """The validated `resume` object of a hello."""
+
+    @property
+    def sid(self) -> str:
+        """The session that the device last had."""
+
+    @property
+    def turn(self) -> int:
+        """The latest turn whose end the device saw."""
+
+    @property
+    def jobs(self) -> tuple[tuple[str, int], ...]:
+        """The job revisions that the device holds."""
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Record(Redacted):
+    """RES-1. `turns` are the session's own, all at or below `settled`."""
+
+    scope: Scope
+    settled: int
+    ended_us: int
+    inherited: Context
+    turns: Turns
+
+    def restore(self, turn: int) -> Context:
+        """RES-3: exactly the turns up to the offered one, after what the session resumed."""
+        return newest((*self.inherited, *(text for number, text in self.turns if number <= turn)))
+
+
+class Records:
+    """Inv: insertion order is end order. At most MAX_RECORDS per principal."""
+
+    def __init__(self) -> None:
+        self._by_sid: dict[str, Record] = {}
+
+    def __contains__(self, sid: str) -> bool:
+        return sid in self._by_sid
+
+    def __len__(self) -> int:
+        return len(self._by_sid)
+
+    @property
+    def oldest_us(self) -> int | None:
+        return next((record.ended_us for record in self._by_sid.values()), None)
+
+    def add(self, sid: str, record: Record) -> None:
+        """Pre: a sid without a record. The oldest one of the same principal makes room."""
+        principal = record.scope.principal
+        same = [s for s, old in self._by_sid.items() if old.scope.principal == principal]
+        for oldest in same[: max(0, len(same) + 1 - MAX_RECORDS)]:
+            del self._by_sid[oldest]
+        self._by_sid[sid] = record
+
+    def forget(self, dead: Callable[[Record], bool]) -> None:
+        self._by_sid = {sid: old for sid, old in self._by_sid.items() if not dead(old)}
+
+    def expire(self, now: int) -> None:
+        self.forget(lambda record: now - record.ended_us > WINDOW_US)
+
+    def find(self, scope: Scope, offer: Offer, now: int) -> Context | None:
+        """RES-2. None for any rejected offer, without a reason and without an effect."""
+        record = self._by_sid.get(offer.sid)
+        if (
+            record is None
+            or record.scope != scope
+            or now - record.ended_us > WINDOW_US
+            or type(offer.turn) is not int
+            or not 0 <= offer.turn <= record.settled
+        ):
+            return None
+        return record.restore(offer.turn)
+
+
+class DurableJobs(Protocol):
+    """The job store. It alone advances a revision (J1)."""
+
+    def revisions(self, scope: Scope) -> Mapping[str, int]:
+        """The current revision of every open job of exactly this scope."""
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class JobPlan(Redacted):
+    """J3 after a reconnect. `deliver` has S's latest revisions. `readback` needs job.status."""
+
+    deliver: tuple[tuple[str, int], ...]
+    readback: tuple[str, ...]
+
+
+def plan_jobs(durable: Mapping[str, int], acknowledged: Mapping[str, int]) -> JobPlan:
+    """Offered IDs that this scope does not have are ignored, without telling the device."""
+    deliver, readback = [], []
+    for job, revision in durable.items():
+        seen = acknowledged.get(job, -1)
+        if seen > revision:
+            readback.append(job)
+        elif seen < revision:
+            deliver.append((job, revision))
+    return JobPlan(tuple(deliver), tuple(readback))

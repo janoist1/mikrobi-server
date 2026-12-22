@@ -90,6 +90,9 @@ branch_modules = [
     "src/mikrobi/sessions/core/ports.py",
     "src/mikrobi/sessions/core/session.py",
     "src/mikrobi/sessions/core/writer.py",
+    "src/mikrobi/sessions/resume/ownership.py",
+    "src/mikrobi/sessions/resume/records.py",
+    "src/mikrobi/sessions/resume/telemetry.py",
 ]
 critical_patterns = [
     "mikrobi.gate_smoke",
@@ -102,6 +105,7 @@ critical_patterns = [
     "mikrobi.runtime.service",
     "mikrobi.runtime.signals",
     "mikrobi.sessions.core",
+    "mikrobi.sessions.resume",
     "mikrobi.sessions.*transition*",
     "mikrobi.sessions.*abort*",
     "mikrobi.sessions.*fenc*",
@@ -205,6 +209,20 @@ critical_patterns = [
     "mikrobi.metrics.trace",
     "threading.Lock",
     "typing.Any",
+    "typing.Protocol",
+]
+"mikrobi.sessions.resume" = [
+    "asyncio.Event",
+    "collections.abc.Callable",
+    "collections.abc.Iterable",
+    "collections.abc.Mapping",
+    "dataclasses.dataclass",
+    "json.loads",
+    "mikrobi.__init__",
+    "mikrobi.identity",
+    "mikrobi.metrics",
+    "mikrobi.metrics.trace",
+    "mikrobi.sessions.core",
     "typing.Protocol",
 ]
 "mikrobi.media" = ["collections.deque", "math.isfinite", "time.monotonic"]

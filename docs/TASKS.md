@@ -419,6 +419,8 @@ Implement authenticated path and subprotocol, feature intersection, frame offers
 
 **Own** `src/mikrobi/sessions/resume/`
 
+**Status** Implemented in W1, see [evidence](evidence/SV-022.md).
+
 Replace old socket ownership after auth, retain only bounded acknowledged context and issue fresh IDs. Correlate health and timing without permanent identifiers.
 
 - **Accept** Previous scope mismatch and expired resume restore no context. No media or external effect replays. Numeric markers join PR-002.

@@ -22,6 +22,7 @@ REQUIRED_PROPERTIES = {
     "tests/test_gate_smoke.py::TestSignCounter::runTest": "stateful",
     "tests/sv_019/test_control.py::test_round_trip": "property",
     "tests/sv_019/test_negotiation.py::test_shared_limits": "property",
+    "tests/sv_022/test_reference.py::test_histories_match_the_reference": "property",
 }
 REQUIRED_TESTS = {
     *REQUIRED_PROPERTIES,
@@ -32,6 +33,9 @@ REQUIRED_TESTS = {
     "tests/sv_019/test_admission.py::test_silent_timeout",
     "tests/sv_019/test_admission.py::test_replacement_at_commit",
     "tests/sv_019/test_admission.py::test_native_scope_and_commit",
+    "tests/sv_022/test_ownership.py::test_replacement_fences_before_the_claim_returns",
+    "tests/sv_022/test_ownership.py::test_window_equality[60000000-context]",
+    "tests/sv_022/test_ownership.py::test_forged_and_future_turns[3-expired]",
 }
 
 

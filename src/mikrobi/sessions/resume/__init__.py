@@ -1,0 +1,58 @@
+"""SV-022 interface 1. One Owners registry per device listener process, on its loop.
+
+Rules ADM-5, ADM-6, SES-1, SES-3, SES-4, RES-1 to RES-4 and J3 of the frozen v1.0
+contract. Import Owners from .ownership, Exchange and DurableJobs from .records and
+Media from .telemetry. Pass owners.lookup to native().
+
+Composition, in this order:
+
+    async with native(..., lookup=owners.lookup) as peer:      # or a Denial
+        owner = owners.claim(peer)                             # None: refuse with 401
+        with owner:
+            peer.upgraded()                                    # commits the 101
+            socket = owner.guard(transport)                    # the only way to the wire
+            ... peer.receive(hello), await peer.send_ack(socket)
+            owner.bind(peer.session)                           # at ack commitment
+            async with peer.session.open(): ...
+
+Claim. Pre: a device admission that is still current. Post: the older socket of the
+principal has ended before claim returns. Its gate is shut, its record is stored, its
+turn is fenced, its transport is aborted with 1008 and it says itself that it is over.
+Without that proof the claim raises and the older owner stays registered, so nobody
+else gets in either. Inv: at most one owner per principal can write, confirm, remember,
+report or look up. An ended owner never becomes live again. Join of its cancelled local
+work follows inside the FEN-7 budget and cannot emit anything.
+
+check(). Call it after every directory change (ADM-6). It ends each owner whose
+admission is no longer current and deletes the records of every void scope.
+
+Record. Post: a session leaves one only if its hello_ack was committed and its scope
+still holds. It has the scope, the last turn whose turn_end, cancel or cancelled the
+transport took, and the text of exactly those turns. Never media, calls, unsent speech
+or an unfinished turn. Inv: at most 60,000 ms old, equality included, on the registry's
+one monotonic clock. Bounded in turns, bytes and records per principal. Memory only, so
+a restart forgets everything. Run owners.expire() in a task to erase unused text too.
+
+lookup. Pre: the calling scope has a claimed owner before its ack. Post: True only for
+a record of the identical scope, epoch included, in time, with an offered turn that is
+not above the recorded one. It changes no record. Every other offer looks the same.
+
+confirm(). Call it for each valid client message after hello, except a fatal error.
+The first one spends every older record of the scope if this session resumed one. A
+fresh or expired session spends none, and a replaced one cannot.
+
+remember(turn, exchange) keeps the text for a later resume. Repeat it for the latest
+turn, for example with what was really heard after a cancel. It is acknowledged only
+once that turn's end is committed. context has what this session itself resumed.
+
+jobs(store) compares the acknowledged revisions with the durable ones of the owner's
+own scope. The offer never moves a durable revision. A future one asks for readback.
+
+health() and timing() raise ValueError for a breach of ENV-6 or SES-4. The adapter
+answers with fatal invalid_control. Their records and server_record() carry a process
+local session number and join with PR-002. The harness adds run, attempt and context.
+No sid, scope, text or uptime leaves in a record.
+
+The registry clock spans all sessions and never restarts while records exist. All calls
+are synchronous and belong to the owning loop, apart from expire() and the socket.
+"""
