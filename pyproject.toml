@@ -78,10 +78,14 @@ branch_modules = [
     "src/mikrobi/identity_migration/directory.py",
     "src/mikrobi/identity_migration/file.py",
     "src/mikrobi/identity_migration/storage.py",
+    "src/mikrobi/metrics/trace.py",
     "src/mikrobi/runtime/config.py",
     "src/mikrobi/runtime/lifecycle.py",
     "src/mikrobi/runtime/service.py",
     "src/mikrobi/runtime/signals.py",
+    "src/mikrobi/sessions/core/mailbox.py",
+    "src/mikrobi/sessions/core/session.py",
+    "src/mikrobi/sessions/core/writer.py",
 ]
 critical_patterns = [
     "mikrobi.gate_smoke",
@@ -157,6 +161,28 @@ critical_patterns = [
 "mikrobi.adapters.__init__" = []
 "mikrobi.adapters.v1" = ["dataclasses.dataclass", "enum.Enum", "json.dumps", "json.loads"]
 "mikrobi.sessions" = ["asyncio.CancelledError", "asyncio.Queue", "asyncio.TaskGroup", "time.monotonic"]
+"mikrobi.sessions.core" = [
+    "asyncio.CancelledError",
+    "asyncio.Event",
+    "asyncio.Task",
+    "asyncio.TaskGroup",
+    "asyncio.get_running_loop",
+    "collections.abc.AsyncIterator",
+    "collections.abc.Callable",
+    "collections.abc.Coroutine",
+    "collections.abc.Iterable",
+    "collections.deque",
+    "contextlib.asynccontextmanager",
+    "dataclasses.dataclass",
+    "enum.Enum",
+    "mikrobi.__init__",
+    "mikrobi.identity",
+    "mikrobi.metrics",
+    "mikrobi.metrics.trace",
+    "threading.Lock",
+    "typing.Any",
+    "typing.Protocol",
+]
 "mikrobi.media" = ["collections.deque", "math.isfinite", "time.monotonic"]
 "mikrobi.providers" = ["asyncio.CancelledError", "asyncio.timeout", "typing.Protocol"]
 "mikrobi.dialogue" = ["dataclasses.dataclass", "enum.Enum"]
@@ -171,6 +197,7 @@ critical_patterns = [
 "mikrobi.admin" = ["json.dumps", "json.loads", "typing.TypedDict"]
 "mikrobi.demo" = ["asyncio.Lock", "time.monotonic"]
 "mikrobi.metrics" = ["collections.abc.Mapping", "time.monotonic_ns"]
+"mikrobi.metrics.trace" = ["collections.abc.Iterable", "typing.Protocol"]
 
 [tool.mikrobi.quality.adapter_imports]
 # Exact repository file paths and exact imported modules or members.

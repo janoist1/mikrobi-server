@@ -1,0 +1,97 @@
+"""Transport, turn and worker ownership contracts."""
+
+from collections.abc import Callable, Coroutine
+from dataclasses import dataclass
+from enum import Enum
+from typing import Any, Protocol
+
+type Frame = str | bytes
+type Effect = Callable[[], None]
+type Child = Callable[[Fence], Coroutine[Any, Any, None]]
+
+
+class Clock(Protocol):
+    """One monotonic instance. delay waits relative microseconds and is cancellable."""
+
+    @property
+    def now(self) -> int:
+        """Return whole microseconds from the local origin."""
+        ...
+
+    async def delay(self, us: int) -> None:
+        """Suspend for at least us microseconds unless cancelled."""
+        ...
+
+
+class Socket(Protocol):
+    """One reader and writer. EOF raises EOFError. Abort synchronously stops both.
+
+    After any suspension check allowed immediately before irrevocable commit.
+    Return on success only. Never commit after abort or a failed check.
+    """
+
+    async def receive(self) -> Frame:
+        """Read one complete message or raise EOFError."""
+        ...
+
+    async def send(self, frame: Frame, allowed: Callable[[], bool]) -> None:
+        """Check allowed at the commit point, then return on success."""
+        ...
+
+    def abort(self, code: int) -> None:
+        """Invalidate pending writes and wake the reader."""
+        ...
+
+
+@dataclass(frozen=True, slots=True, eq=False, repr=False)
+class Fence:
+    """Identity token. Copies, other sockets and retired streams never authorize work."""
+
+    epoch: object
+    turn: int
+    stream: int | None = None
+
+
+class Priority(Enum):
+    NORMAL = "normal"
+    FILLER = "filler"
+    HEALTH = "health"
+    CANCEL = "cancel"
+    CLOSE = "close"
+
+
+class Outbound(Protocol):
+    def send(self, fence: Fence, frame: Frame, priority: Priority = Priority.NORMAL) -> bool:
+        """Return False on backpressure or stale ownership."""
+        ...
+
+
+class TurnWork(Protocol):
+    """Return a terminal control only after output is ready to end."""
+
+    async def __call__(self, fence: Fence, /) -> str:
+        """Return the encoded terminal control on success."""
+        ...
+
+
+class WorkerLease(Protocol):
+    """Cancel is synchronous and idempotent. Local work ends by the absolute deadline.
+
+    The worker owner releases capacity only after actual exit, including on timeout.
+    """
+
+    def cancel(self, deadline_us: int) -> None:
+        """Dispatch cancellation without awaiting teardown."""
+        ...
+
+    async def join(self) -> None:
+        """Wait for actual worker exit."""
+        ...
+
+
+class WorkerAdmission(Protocol):
+    """Atomically reserve and submit live work or return None without starting it."""
+
+    def try_acquire(self, fence: Fence, deadline_us: int, work: Effect) -> WorkerLease | None:
+        """Return the admitted lease or None on refusal."""
+        ...

@@ -243,6 +243,8 @@ Run the locked [server quality commands](QUALITY.md#required-ci-on-every-commit)
 
 **Own** `src/mikrobi/sessions/core/`, `src/mikrobi/metrics/`
 
+**Status** Implemented in W1, see [evidence](evidence/SV-006.md).
+
 Build the per-socket mailbox, ordered writer, structured turn lifetime and numeric traces. Use the fixed admission interface supplied to SV-052 for workers.
 
 - **Accept** 100 connect/cancel cycles return to initial active task count. Normal writes expire at 250 ms, cancel fences and interrupts the socket within 100 ms of local receipt, and stale callbacks cannot send. Queue caps observable, every completed test turn reports all applicable stage marks.
