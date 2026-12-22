@@ -1,4 +1,4 @@
-"""Independent v1.0-rc4 field inventory. Relocking must not approve changed controls."""
+"""Independent v1.0 field inventory. Relocking must not approve changed controls."""
 
 import json
 from pathlib import Path

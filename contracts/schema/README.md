@@ -1,4 +1,4 @@
-# PR-028 · v1.0-rc4
+# PR-028 · schema-v1.0
 
 Use the control schema root for either sender or select `#/$defs/D` (device)
 or `#/$defs/S` (server). The direction comes from the transport. Objects are

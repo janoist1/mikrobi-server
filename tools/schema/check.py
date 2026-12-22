@@ -9,7 +9,7 @@ from tools.schema.media import validate_layout
 from tools.schema.validator import Object, Schema, canonical, document, require
 from tools.schema.vectors import EXCEPTIONS, check_vector
 
-REVISION = "schema-v1.0-rc4"
+REVISION = "schema-v1.0"
 
 
 @dataclass(frozen=True)
