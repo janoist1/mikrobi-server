@@ -33,7 +33,8 @@ class FileStore(Redacted):
     """
 
     def __init__(self, root: str) -> None:
-        self._root = root
+        # A trailing slash makes the link an ancestor, outside O_NOFOLLOW's check.
+        self._root = root.rstrip("/") or root
 
     def load(self) -> Snapshot | None:
         return self._access(None, None)

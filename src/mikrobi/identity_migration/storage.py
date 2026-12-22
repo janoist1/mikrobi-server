@@ -12,6 +12,10 @@ from mikrobi.identity.principals import Board, Redacted
 MAX_BYTES = 4 * 1024 * 1024
 
 
+def valid_identifier(value: object) -> bool:
+    return type(value) is str and bool(value.strip())
+
+
 class StorageError(Exception):
     """Stop admission and reopen under exclusive ownership before retrying."""
 
@@ -110,6 +114,10 @@ def decode(state: Snapshot) -> dict[str, _Enrollment]:
             raise ValueError
         for name, board, binding, epoch, newest, active, retired in rows:
             device, home = binding
+            if not all(valid_identifier(key) for key in (name, device, home)):
+                raise ValueError
+            if not active and not retired:
+                raise ValueError
             require_integers(epoch, newest)
             if name in records or epoch < 1 or newest < 1:
                 raise ValueError

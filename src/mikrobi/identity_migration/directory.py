@@ -7,11 +7,29 @@ from mikrobi.identity.admission import Denial, Headers, Reason, _bearer
 from mikrobi.identity.credentials import Credential, Digest
 from mikrobi.identity.directory import Clocks, Device, Directory, Household, _Enrollment
 from mikrobi.identity.principals import Board, Redacted, Scope
-from mikrobi.identity_migration.storage import StorageError, Store, decode, encode
+from mikrobi.identity_migration.storage import (
+    Snapshot,
+    StorageError,
+    Store,
+    decode,
+    encode,
+    valid_identifier,
+)
 
 
-def _identifier(value: str) -> bool:
-    return type(value) is str and bool(value.strip())
+def _open_state(store: Store, create: bool) -> Snapshot:
+    """Creation owns exactly the version it wrote, even if another writer intervenes."""
+    try:
+        if create is True:
+            initial = encode({})
+            store.replace(None, initial)
+            return initial
+        state = store.load()
+    except OSError:
+        raise StorageError("identity storage unavailable") from None
+    if state is None:
+        raise StorageError("identity state missing")
+    return state
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -51,24 +69,20 @@ class NativeDirectory(Directory):
         self._approves = approves
         self._ready = False
         for home in households:
-            if home.id in self._households or not _identifier(home.id):
+            if home.id in self._households or not valid_identifier(home.id):
                 raise ValueError("invalid household inventory")
             super().put_household(home)
         for device in devices:
             if (
                 device.id in self._devices
                 or not all(
-                    _identifier(key) for key in (device.id, device.principal, device.household)
+                    valid_identifier(key) for key in (device.id, device.principal, device.household)
                 )
                 or type(device.board) is not Board
             ):
                 raise ValueError("invalid device inventory")
             super().put_device(device)
-        if create is True:
-            store.replace(None, encode({}))
-        self._state = store.load()
-        if self._state is None:
-            raise StorageError("identity state missing")
+        self._state = _open_state(store, create)
         self._enrollments = decode(self._state)
         for record in self._enrollments.values():
             if self._binding(record) != record.bound:
@@ -85,12 +99,14 @@ class NativeDirectory(Directory):
         return self._ready and super().holds(scope)
 
     def enroll(self, principal: str, board: Board, credential: Credential) -> None:
+        self._require_ready()
         approved = self._approved(principal, board, credential)
         candidate = self._stage()
         candidate.enroll(principal, board, approved)
         self._commit(candidate)
 
     def rotate(self, principal: str, credential: Credential, overlap_until_ms: int) -> None:
+        self._require_ready()
         board = self._enrollment(principal).board
         approved = self._approved(principal, board, credential)
         candidate = self._stage()
@@ -127,9 +143,11 @@ class NativeDirectory(Directory):
             return Denial(Reason.PROFILE)
         return result
 
-    def _approved(self, principal: str, board: Board, credential: Credential) -> Credential:
+    def _require_ready(self) -> None:
         if not self._ready:
             raise StorageError("reopen identity storage")
+
+    def _approved(self, principal: str, board: Board, credential: Credential) -> Credential:
         identifiers = (
             "",
             *self._devices,
@@ -162,8 +180,7 @@ class NativeDirectory(Directory):
 
     def _stage(self) -> Directory:
         """Run SV-005 transitions on a detached copy. Keep live session budgets in place."""
-        if not self._ready:
-            raise StorageError("reopen identity storage")
+        self._require_ready()
         candidate = Directory(self.clocks)
         candidate._devices = self._devices
         candidate._households = self._households
@@ -188,8 +205,7 @@ class NativeDirectory(Directory):
 
     def _retire_ended(self) -> int:
         """SV-005 calls this even on missing or bad authentication. Persist only on change."""
-        if not self._ready:
-            raise StorageError("reopen identity storage")
+        self._require_ready()
         now = self.clocks.utc_ms()
         if any(c.until_ms <= now for r in self._enrollments.values() for c in r.active):
             candidate = self._stage()

@@ -1,5 +1,6 @@
 """Synthetic owner and clients. Both transports use the actual SV-005 directory."""
 
+import fcntl
 import json
 import os
 import pickle
@@ -27,7 +28,14 @@ from mikrobi.identity.principals import Board, DemoPrincipal, Scope
 from mikrobi.identity.quotas import Quota
 from mikrobi.identity_migration.directory import Companion, NativeDirectory
 from mikrobi.identity_migration.file import FileStore
-from mikrobi.identity_migration.storage import MemoryStore, Snapshot, StorageError, Store
+from mikrobi.identity_migration.storage import (
+    MemoryStore,
+    Snapshot,
+    StorageError,
+    Store,
+    decode,
+    encode,
+)
 
 QUOTA = Quota(10)
 HOMES = (Household("h1", frozenset(), QUOTA), Household("h2", frozenset(), QUOTA))
@@ -463,3 +471,95 @@ def test_identifiers_are_never_native_credentials(owner: Owner) -> None:
     for label in ("", ONE.id, TWO.id, ONE.principal, TWO.household):
         with pytest.raises(ValueError):
             native.enroll("p1", ONE.board, credential(label))
+
+
+@pytest.mark.parametrize("suffix", ["", "/", "//"])
+def test_root_symlink_is_refused(tmp_path: Path, suffix: str) -> None:
+    real = tmp_path / "real"
+    real.mkdir(mode=0o700)
+    link = tmp_path / "link"
+    link.symlink_to(real, target_is_directory=True)
+    assert FileStore(f"{real}{suffix}").load() is None
+    with pytest.raises(StorageError):
+        FileStore(f"{link}{suffix}").load()
+
+
+@pytest.mark.parametrize("write", [False, True], ids=["load", "replace"])
+def test_external_directory_lock(tmp_path: Path, write: bool) -> None:
+    store = FileStore(str(tmp_path))
+    fd = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with pytest.raises(StorageError):
+            if write:
+                store.replace(None, encode({}))
+            else:
+                store.load()
+    finally:
+        os.close(fd)
+    assert store.load() is None
+    store.replace(None, encode({}))
+
+
+def test_missing_history_blocks_reopen() -> None:
+    store = MemoryStore()
+    row = [ONE.principal, ONE.board, [ONE.id, ONE.household], 1, 1, [], []]
+    body = json.dumps([1, [row]], separators=(",", ":")).encode()
+    store.replace(None, Snapshot(sha256(body).digest() + body))
+    with pytest.raises(StorageError):
+        Owner(store).open()
+
+
+@pytest.mark.parametrize("field", [0, 1, 2], ids=["principal", "device", "household"])
+@pytest.mark.parametrize("invalid", [1, "  "])
+def test_decode_rejects_invalid_identifiers(field: int, invalid: object) -> None:
+    ids: list[object] = [ONE.principal, ONE.id, ONE.household]
+    ids[field] = invalid
+    row = [ids[0], ONE.board, ids[1:], 1, 1, [], [Digest.of("alpha")._value.hex()]]
+    body = json.dumps([1, [row]], separators=(",", ":")).encode()
+    with pytest.raises(StorageError):
+        decode(Snapshot(sha256(body).digest() + body))
+
+
+def test_creation_keeps_its_own_snapshot() -> None:
+    other = MemoryStore()
+    Owner(other).migrated()
+    newer = other.load()
+
+    class InterleavedStore(MemoryStore):
+        def replace(self, expected: Snapshot | None, new: Snapshot) -> None:
+            super().replace(expected, new)
+            if expected is None:
+                assert newer is not None
+                super().replace(new, newer)
+
+    owner = Owner(InterleavedStore())
+    created = owner.open(create=True)
+    assert created.authenticate(Digest.of("alpha")) is None
+    with pytest.raises(StorageError):
+        created.enroll(ONE.principal, ONE.board, credential("alpha"))
+    assert owner.open().authenticate(Digest.of("alpha")) is not None
+
+
+@pytest.mark.parametrize("create", [False, True])
+def test_open_redacts_storage_errors(create: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    store = MemoryStore()
+
+    def fail(*args: object) -> None:
+        raise OSError("synthetic private detail")
+
+    monkeypatch.setattr(store, "replace" if create else "load", fail)
+    with pytest.raises(StorageError) as error:
+        Owner(store).open(create=create)
+    assert "private" not in str(error.value)
+    assert error.value.__suppress_context__
+
+
+def test_fenced_rotation_precedes_lookup() -> None:
+    owner = Owner(MemoryStore())
+    stale = owner.migrated()
+    owner.open().revoke("p1")
+    with pytest.raises(StorageError):
+        stale.revoke("p2")
+    with pytest.raises(StorageError, match="reopen identity storage"):
+        stale.rotate("unknown", credential("beta", 2), 25)
