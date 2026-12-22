@@ -15,6 +15,9 @@ from mikrobi.providers.tts.text import Segment, Style
 from mikrobi.sessions.core.ports import Clock, Fence
 from mikrobi.sessions.core.session import Session
 
+SENDS = 2
+"""How often one segment may be written: SV-015 repeats it once if the connection drops."""
+
 
 class Trial:
     """Pre: one object for all sessions of a trial, on their loop. Its length starts here.
@@ -29,7 +32,9 @@ class Trial:
     length_us           From the creation on.
     recognized_us       Audio sent to recognition. A retry sends it again.
     synthesized_chars   Text sent to synthesis, fillers and fixed phrases
-                        included. The markup of a provider is not counted.
+                        included. Each segment is charged SENDS times, because
+                        nothing tells whether SV-015 had to repeat it. So about
+                        half of the limit is heard. Markup is not counted.
     """
 
     def __init__(
@@ -121,7 +126,7 @@ class MeteredSynthesizer:
         *,
         filler: bool = False,
     ) -> AsyncIterator[AsyncIterator[Audio]]:
-        chars = len(segment.text)
+        chars = SENDS * len(segment.text)
         if not self._trial.synthesize(chars):
             raise SpeechError("trial over")
         entered = False
@@ -133,6 +138,7 @@ class MeteredSynthesizer:
                 yield audio
         except SpeechError:
             # SV-015: a refusal with a live fence has requested nothing. It is retried.
+            # A request that failed has fenced the turn, and may be billed.
             if not entered and session.live(fence):
                 self._trial.synthesized_chars_left += chars
             raise

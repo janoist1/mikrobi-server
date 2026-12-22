@@ -70,7 +70,11 @@ async def test_automatic_turns_complete_with_every_timing() -> None:
             marks = rig.markers()
             start, voice_end = marks["server_first_usable_pcm"], marks["server_last_voiced_sample"]
             assert start is not None and voice_end is not None
-            assert 0 <= voice_end - start - SPOKEN_MS * MS <= 32 * MS, "VAD missed the voice"
+            # A tolerance of this test, no limit of a contract. The voice ends inside the
+            # window 576-608 ms. The decoder delays it by 6.5 ms and rings until about 621 ms,
+            # so the window 608-640 has an RMS of 0.009 against the 0.01 of the detector, and
+            # another build of libopus may exceed it. The next window has 0.001.
+            assert 0 <= voice_end - start - SPOKEN_MS * MS <= 2 * 32 * MS, "VAD missed the voice"
         assert "timeouts" not in rig.session.trace.counters
 
 

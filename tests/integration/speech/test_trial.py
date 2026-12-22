@@ -7,6 +7,7 @@ from dataclasses import replace
 import pytest
 
 from addon.speech.path import Providers, Trial
+from addon.speech.trial import SENDS
 from mikrobi.metrics.trace import SPEECH
 from mikrobi.providers.asr.double import Script, ScriptedRecognizer
 from mikrobi.providers.tts.ports import PLAIN, Audio, SpeechError
@@ -139,12 +140,12 @@ async def test_a_retry_of_the_recognition_is_charged_again() -> None:
 )
 async def test_synthesized_text_is_bounded_to_the_character(spare: int, ending: str) -> None:
     rig, texts = Path(), ("Ma napos idő lesz.", "Vigyél sapkát!")
-    trial = generous(rig.clock, synthesized_chars=len("".join(texts)) + spare)
+    trial = generous(rig.clock, synthesized_chars=SENDS * len("".join(texts)) + spare)
     async with talking(rig=rig, trial=trial):
         rig.answer = (" ".join(texts),)
         assert await ask(rig) == ending
         assert f"cue:{texts[0]}" in rig.robot.flow
-        assert trial.synthesized_chars_left == (0 if spare == 0 else len(texts[1]) - 1)
+        assert trial.synthesized_chars_left == (0 if spare == 0 else SENDS * len(texts[1]) - 1)
         await check_refused(rig)
 
 
@@ -184,10 +185,10 @@ async def test_only_a_refused_request_of_synthesis_is_free() -> None:
     async with talking(lambda _, p: replace(p, synthesizer=busy), rig, trial):
         rig.answer = ("Napos idő.",)
         assert await ask(rig) == OK
-        assert busy.refusals == 0 and trial.synthesized_chars_left == 990
+        assert busy.refusals == 0 and trial.synthesized_chars_left == 1_000 - SENDS * 10
         rig.answer = ("Hiba.",)
         assert await ask(rig) == "cancel:timeout"
-        assert trial.synthesized_chars_left == 985
+        assert trial.synthesized_chars_left == 1_000 - SENDS * 15
 
 
 @pytest.mark.parametrize("name", ["turns", "length_us", "recognized_us", "synthesized_chars"])
