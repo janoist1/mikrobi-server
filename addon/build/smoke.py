@@ -372,7 +372,9 @@ async def blocked() -> None:
 
 
 def hold_the_loop() -> None:
-    time.sleep(3600)
+    # Not one long sleep: a signal that lands just before it would wait for its end.
+    while True:
+        time.sleep(0.05)
 
 
 async def calls_exit() -> None:

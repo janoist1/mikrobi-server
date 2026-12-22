@@ -9,6 +9,7 @@ import ssl
 from base64 import b64encode
 from collections.abc import Callable
 from os import urandom
+from socket import AF_INET, SO_RCVBUF, SOCK_STREAM, SOL_SOCKET, socket
 from typing import Any
 
 from mikrobi.media.codec.opus import Encoder, Format
@@ -114,6 +115,8 @@ class Robot:
         self.pongs: list[bytes] = []
         self.answers_pings = True
         self.plays = True
+        self.window = 0
+        """A fixed receive buffer in bytes, or 0 for what the system chooses."""
         self.on_message: Callable[[Message], None] = lambda m: None
         self._work = 0
         self._encoder = Encoder(Format(16_000, 20))
@@ -144,8 +147,15 @@ class Robot:
         self.log, self.stale, self.closed = [], [], None
         port = int(self.authority.rpartition(":")[2])
         loop = asyncio.get_running_loop()
+        cable = socket(AF_INET, SOCK_STREAM)
+        cable.setblocking(False)
+        if self.window:
+            # Before the connect. A smaller window on an open one makes Linux drop the
+            # acknowledgements of the peer.
+            cable.setsockopt(SOL_SOCKET, SO_RCVBUF, self.window)
+        await loop.sock_connect(cable, ("127.0.0.1", port))
         await loop.create_connection(
-            lambda: self.socket, "127.0.0.1", port, ssl=self.tls, server_hostname="127.0.0.1"
+            lambda: self.socket, sock=cable, ssl=self.tls, server_hostname="127.0.0.1"
         )
         self.socket.transport.write(self.request(**changes))
         await self.socket.answered.wait()
