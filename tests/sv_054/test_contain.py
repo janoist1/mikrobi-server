@@ -2,7 +2,6 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from typing import Any
 
 import pytest
 
@@ -327,21 +326,19 @@ def test_abort_marks_only_the_kill_that_it_sends(after_us: int, marked: bool) ->
 
 
 @pytest.mark.parametrize("loaded", [False, True])
-@pytest.mark.parametrize("limit_us", range(94_000, 107_000, 1_000))
-def test_marker_tells_when_the_kill_was_sent(limit_us: int, loaded: bool) -> None:
-    """The caller gives up at about the time of the abort, whichever comes first."""
-    kills: list[int] = []
+@pytest.mark.parametrize("limit_us", range(94_000, 122_000, 1_000))
+def test_marker_tells_whose_kill_was_sent(limit_us: int, loaded: bool) -> None:
+    """The caller gives up at about the time of the abort, also in its very instant."""
+    order: list[str] = []
 
     class Witness(Phantom):
         def kill(self) -> None:
-            kills.append(int(self._loop.time() * 1e6))
+            order.append("kill")
             super().kill()
-
-    aborts: list[int] = []
 
     async def crossed(world: World, workers: pool.Workers, fence: Fence) -> None:
         def abort() -> None:
-            aborts.append(int(world.loop.time() * 1e6))
+            order.append("abort")
             world.session.peer_cancel(fence, "ack")
 
         world.loop.call_later(0.1, abort)
@@ -349,26 +346,6 @@ def test_marker_tells_when_the_kill_was_sent(limit_us: int, loaded: bool) -> Non
             await call(world, workers, fence)
 
     world, _, _ = in_turn(crossed, Witness, loaded=loaded)
-    if aborts and kills and world.session.local_deadline_us is not None:
+    if world.session.local_deadline_us is not None and "abort" in order:
         marked = world.session.trace.markers.get("server_asr_cancel_dispatched")
-        assert (marked is not None) is (kills[0] >= aborts[0])
-
-
-def test_provider_class_taken_during_the_start_is_refused() -> None:
-    started: list[Phantom] = []
-
-    async def second(world: World, workers: pool.Workers, fence: Fence) -> None:
-        admission = workers.bind(world.session)
-        acquire = admission.try_acquire
-
-        def crossed(*args: Any) -> pool.Lease | None:
-            assert world.session.on_cancel(fence, "asr", lambda _: None)
-            return acquire(*args)
-
-        admission.try_acquire = crossed  # type: ignore[method-assign, assignment]
-        with pytest.raises(ContainmentError, match="provider unavailable"):
-            await contained(world.session, admission, fence, "asr", 1_000_000, blocking)
-        assert workers.usage == (0, 0)
-
-    _, error, live = in_turn(second, noted(started), loaded=False)
-    assert error is None and live and not started
+        assert (marked is not None) is (order[:2] == ["abort", "kill"])

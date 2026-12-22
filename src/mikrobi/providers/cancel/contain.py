@@ -4,7 +4,6 @@ from asyncio import CancelledError, get_running_loop
 
 from mikrobi.sessions.core.ports import Effect, Fence, WorkerAdmission, WorkerLease
 from mikrobi.sessions.core.session import CancelHook, Session, WorkerError
-from mikrobi.sessions.core.writer import ABORT_US
 
 
 class ContainmentError(Exception):
@@ -83,10 +82,7 @@ class _Call:
         # The fence cancels the workers of the turn before it runs any hook, so nothing is
         # left to do. The session drops a worker in the step that sees its exit.
         self._fenced = True
-        deadline_us = self._session.local_deadline_us
-        killed_us: int | None = getattr(self.lease, "killed_us", None)
-        assert deadline_us is not None
-        sent = killed_us is not None and killed_us >= deadline_us - ABORT_US
+        sent = getattr(self.lease, "killed_by_fence", False)
         if not self._started or not sent or self.lease not in self._session._workers:
             raise RuntimeError("nothing to cancel")
 

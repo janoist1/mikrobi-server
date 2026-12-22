@@ -264,8 +264,8 @@ class Lease:
         self._sleeps_to: int | None = None  # What the alarm's running timer was set to.
         self._alarm: Task[None] | None = None
         self._kill_timer: Task[None] | None = None
-        # When this lease sent the kill to its child, for whoever has to report it.
-        self.killed_us: int | None = None
+        # The fence of the turn sent the kill, not the caller's own cancel before it.
+        self.killed_by_fence = False
         self._observer: Task[None] | None = None
 
     def post(self, effect: Effect) -> bool:
@@ -525,7 +525,7 @@ class Lease:
         self._kill(child)
 
     def _kill(self, child: Child) -> None:
-        self.killed_us = self._clock.now
+        self.killed_by_fence = self._session.local_deadline_us is not None
         child.kill()
 
 
