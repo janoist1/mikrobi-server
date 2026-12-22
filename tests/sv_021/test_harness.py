@@ -110,6 +110,8 @@ class Reply:
 class Subject:
     async def serve(self, port: Port, services: Services, clock: Scheduler) -> None:
         class Talk:
+            conversation = 0
+
             def listen(self, wire: TurnWire, *, manual: bool) -> Reply:
                 return Reply(wire, services, clock)
 

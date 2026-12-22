@@ -109,6 +109,7 @@ class Stage:
 
     def __init__(self) -> None:
         self.acts: list[Act] = []
+        self.conversation = 0
 
     def listen(self, wire: TurnWire, *, manual: bool) -> Act:
         self.acts.append(Act(wire, manual=manual))

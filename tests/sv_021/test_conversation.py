@@ -177,6 +177,56 @@ async def test_a_cancelled_farewell_ends_nothing() -> None:
         assert restored(house) == ["Mi újság?", "Köszi, menj aludni."]
 
 
+LATER = 121 * SECOND  # SV-017 ends a conversation after 120 s of silence.
+
+
+@pytest.mark.parametrize("pause", [LATER, 60 * SECOND])
+async def test_a_question_after_a_long_silence_starts_the_text_anew(pause: int) -> None:
+    async with conversation() as house:
+        for text in ("Mi újság?", "És most?"):
+            await house.ask(text)
+            await house.run(5 * SECOND)
+        await house.run(pause)
+        assert restored(house) == ["Mi újság?", "És most?"], "no timer ends a conversation"
+        await house.ask("Itt vagy?")
+        await house.run(5 * SECOND)
+        before = [] if pause == LATER else ["Mi újság?", "És most?"]
+        assert restored(house) == [*before, "Itt vagy?"]
+
+
+async def test_a_greeting_after_a_long_silence_drops_the_text_when_it_starts() -> None:
+    async with conversation() as house:
+        await house.ask("Mi újság?")
+        await house.run(LATER + 5 * SECOND)
+        house.robot.playing = False
+        house.wake()
+        await house.run(100 * MS)
+        assert house.robot.flow[0] == "reply_begin:greeting" and restored(house) == []
+        house.robot.act("cancel", reason="button")
+        await house.run(1 * SECOND)
+        assert restored(house) == []
+
+
+@pytest.mark.parametrize("text", ["", "Itt vagy?"])
+async def test_a_voice_after_a_long_silence_counts_however_its_turn_ends(text: str) -> None:
+    """Cancelled before and after its words are known."""
+    async with conversation() as house:
+        await house.ask("Mi újság?")
+        await house.run(LATER + 5 * SECOND)
+        house.robot.playing = False
+        if text:
+            house.brain.steps = (4 * SECOND, "Igen.")
+            await house.ask(text)
+            await house.run(100 * MS)
+        else:
+            house.listen()
+            await house.hear(600, voiced=True)
+        house.robot.act("cancel", reason="button")
+        await house.run(1 * SECOND)
+        assert house.robot.flow[-1] == "cancelled"
+        assert restored(house) == ([text] if text else [])
+
+
 def restored(house: House) -> list[str]:
     """What the device would get back if the socket were lost now."""
     owner = house.room.link.owner

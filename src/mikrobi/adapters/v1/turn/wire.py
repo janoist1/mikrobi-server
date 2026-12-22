@@ -70,6 +70,8 @@ class Link:
     timers: TaskGroup
     """Outlives the session. Its tasks are cancelled without a join."""
     records: Records
+    conversation: Callable[[], int]
+    """SV-017's number. Text from before a change belongs to no later conversation."""
     sid: str
     caps: frozenset[str]
 
@@ -138,6 +140,8 @@ class TurnWire:
         self.asked = False  # Our cancel is out.
         self._opening: Reply | None = None
         self._heard = ""
+        self._conversation = link.conversation()
+        self._farewell = False
 
     def frame(self, kind: str, /, **fields: object) -> str:
         return self._link.control(kind, turn=self.number, **fields)
@@ -156,11 +160,13 @@ class TurnWire:
         self._send("listen_close", stream=self.upload, reason=reason, **counts)
 
     def transcript(self, text: str) -> None:
+        self.forget()  # First, because a record takes nothing for an earlier turn after this.
         self._heard = text
         self._send("transcript", text=shorten(text), final=True)
         self._remember("")
 
     def reply_begin(self, kind: Role) -> None:
+        self.forget()
         self._send("reply_begin", kind=kind)
 
     def cue(self, sample: int, emoji: str | None, caption: str) -> None:
@@ -215,6 +221,7 @@ class TurnWire:
         return samples
 
     def turn_end(self, outcome: Outcome, following: Next) -> str:
+        self._farewell = following is Next.SLEEP
         return self.frame("turn_end", outcome=outcome, next=following)
 
     def cancel(self, reason: Cancel) -> str:
@@ -253,8 +260,6 @@ class TurnWire:
             case "turn_end":
                 self.told = True
                 self._link.streams.fence()
-                if message["next"] == Next.SLEEP:  # The farewell is out, not cancelled.
-                    self._link.records.remember(self.number, GAP)
             case "cancel":
                 self.told = self.asked = True
                 self._link.streams.fence()
@@ -265,6 +270,16 @@ class TurnWire:
         # A greeting answers nothing, and a filler is not part of the answer.
         if self._heard and reply.role is Role.ANSWER and (spoken := reply.spoken(played)):
             self._remember(spoken)
+
+    def forget(self) -> None:
+        """If a conversation has ended in this turn, no resume gets its text any more.
+
+        Usually it ended before this turn's voice or greeting. A farewell is part of it.
+        """
+        if self._conversation != (number := self._link.conversation()):
+            self._conversation = number
+            last = self.number if self._farewell else self.number - 1
+            self._link.records.remember(last, GAP)
 
     def _remember(self, spoken: str) -> None:
         self._link.records.remember(self.number, Exchange(self._heard, spoken))

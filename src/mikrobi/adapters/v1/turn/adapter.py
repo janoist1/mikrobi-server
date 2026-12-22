@@ -46,6 +46,9 @@ class Turn(TurnWork, Protocol):
 class Talk(Protocol):
     """SV-017's Dialogue."""
 
+    @property
+    def conversation(self) -> int: ...
+
     def listen(self, wire: TurnWire, *, manual: bool) -> Turn: ...
 
     def greet(self, wire: TurnWire) -> TurnWork: ...
@@ -140,7 +143,16 @@ class Adapter:
         caps = frozenset(selection.caps)
         profile = selection.up, selection.down, selection.max_payload
         self._streams = Streams(*profile, silence="silence" in caps, new_input=new_input)
-        self._link = Link(session, clock, self._streams, timers, records, selection.sid, caps)
+        self._link = Link(
+            session,
+            clock,
+            self._streams,
+            timers,
+            records,
+            lambda: talk.conversation,
+            selection.sid,
+            caps,
+        )
         self._session = session
         self._records = records
         self._talk = talk
@@ -401,6 +413,8 @@ class Adapter:
             except BaseException:  # The fence or a fault. Either one retires the streams.
                 self._streams.fence()
                 raise
+            finally:
+                wire.forget()
 
         self._state = state
         failure = wire.cancel(Cancel.TIMEOUT)
