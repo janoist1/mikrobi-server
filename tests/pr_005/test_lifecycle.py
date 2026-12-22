@@ -12,9 +12,10 @@ from hypothesis import event, settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, initialize, invariant, precondition, rule
 
-from tests.pr_005.harness import ANSWER, TURNS, World
+from tests.pr_005.harness import World
 from tests.pr_005.mutants import ALL, Mutant
 from tests.pr_005.roles import Device, Server
+from tests.pr_005.scripts import ANSWER, TURNS
 from tests.pr_005.writer_mutants import WRITER
 
 DURATIONS = [(20, 20), (60, 60), (60, 20), (20, 60)]
@@ -71,13 +72,21 @@ class Lifecycle(RuleBasedStateMachine):
         script=st.sampled_from([*TURNS]),
         steps=st.integers(0, len(ANSWER) - 1),
         count=st.integers(1, 4),
-        cancel=st.booleans(),
+        cancel=st.sampled_from(["", "D", "S"]),
         forged=st.integers(0, 3),
     )
     def stall(
-        self, role: str, script: str, steps: int, count: int, cancel: bool, forged: int
+        self, role: str, script: str, steps: int, count: int, cancel: str, forged: int
     ) -> None:
         self.world.stall(role, script, steps, count, cancel, forged)
+
+    @rule(opener=st.sampled_from("DS"))
+    def cross_open(self, opener: str) -> None:
+        self.world.cross_open(opener)
+
+    @rule()
+    def reopen(self) -> None:
+        self.world.reopen()
 
     @rule(role=st.sampled_from("DS"), choice=st.integers(0, 3))
     def forge(self, role: str, choice: int) -> None:
@@ -124,13 +133,17 @@ def walk(seed: int, make_device: Callable[..., Device], make_server: Callable[[]
         elif choice < 0.4:
             script = rng.choice([*TURNS])
             steps, count = rng.randrange(len(TURNS[script])), rng.randint(1, 4)
-            world.stall(role, script, steps, count, rng.random() < 0.3, rng.randrange(4))
+            world.stall(role, script, steps, count, rng.choice(["", "D", "S"]), rng.randrange(4))
         elif choice < 0.42:
             world.forge(role, rng.randrange(4))
         elif choice < 0.65 and (actions := world.allowed(role)):
             world.act(rng.choice(actions))
         elif choice < 0.75:
             world.attempt_illegal()
+        elif choice < 0.76:
+            world.reopen()
+        elif choice < 0.77:
+            world.cross_open(role)
         elif choice < 0.8:
             world.cross_close(rng.choice(["", "D", "S"]), rng.randrange(4))
         elif choice < 0.88:
@@ -159,6 +172,8 @@ SITUATIONS = {
     "D discards call",
     "future offer names an unfinished turn",
     "spent offer",
+    "D reuses withdrawn IDs",
+    *(f"offer after an unwritten {terminal}" for terminal in ("turn_end", "cancel", "cancelled")),
     *(f"D withdraws {kind}" for kind in ("wake_event", "listen_open", "media", "listen_close")),
     *("D withdraws playout", "D ends with cancel waiting", "S ends with cancelled waiting"),
     *(f"S withdraws {kind}" for kind in ("listen_close", "media_begin", "media", "media_end")),

@@ -97,7 +97,7 @@ class Device(Endpoint):
         self.turn.opener = "notice"
         self._send_turn("notify", kind=kind, ref="r1", args={})
 
-    def do_listen(self, mode: str, pre: int) -> None:
+    def do_listen(self, mode: str, pre: int, work: int) -> None:
         reserved = self.active and self.turn.phase == "reserved"
         refuse_unless(reserved or self._may_open(), "TRN-2")
         refuse_unless(self.speaker == "idle", "HDX-1")
@@ -105,28 +105,29 @@ class Device(Endpoint):
             self._open_turn(self.turn.id + 1, "capture")
         self._open_stream("up", self._next_stream("up"))
         self.turn.phase, self.turn.mode, self.turn.pre = "capture", mode, pre
+        self.turn.work = work
         fields = {"origin": "button", "mode": mode, "pre_samples": pre}
         self._send_turn("listen_open", stream=self.turn.upload, **fields)
 
-    def _capture(self) -> Stream:
+    def _capture(self, work: int) -> Stream:
         stream = self.streams["up"]
-        refuse_unless(stream is not None, "CLO-1")
+        refuse_unless(stream is not None and work == self.turn.work, "FEN-6")
         assert stream is not None
         return stream
 
-    def do_frame(self, valid: int, payload: str) -> None:
-        refuse_unless(not self._capture().held, "MED-6")
+    def do_frame(self, valid: int, payload: str, work: int) -> None:
+        refuse_unless(not self._capture(work).held, "MED-6")
         self._emit_media("up", valid, payload)
 
-    def do_silence(self, samples: int) -> None:
-        stream = self._capture()
+    def do_silence(self, samples: int, work: int) -> None:
+        stream = self._capture(work)
         allowed = "silence" in self.caps and not stream.held and stream.position >= self.turn.pre
         refuse_unless(allowed, "MED-7")
         self._send_turn("silence", stream=stream.id, sample=stream.position, samples=samples)
         stream.position += samples
 
-    def do_stop(self, reason: str) -> None:
-        stream = self._capture()
+    def do_stop(self, reason: str, work: int) -> None:
+        stream = self._capture(work)
         refuse_unless(stream.position >= self.turn.pre, "CLO-1")
         self._close_upload(stream.packets, stream.position)
         fields = {"packets": stream.packets, "samples": stream.position}
@@ -257,6 +258,7 @@ class Server(Endpoint):
         self.records: dict[str, Record] = {}
         self.unconfirmed: tuple[str, ...] = ()  # Records to delete once this socket confirms.
         self.uptime = 0
+        self.closed = 0  # Latest turn whose end the socket took, so D can have settled it.
         self.context: tuple[tuple[str, int], ...] = ()
         super().__init__()
 
@@ -281,6 +283,11 @@ class Server(Endpoint):
     def _may_start(self, m: Message) -> bool:
         return bool(m["type"] == "hello")
 
+    def _commit(self, m: Message) -> None:
+        super()._commit(m)
+        if m["type"] in {"turn_end", "cancel", "cancelled"}:
+            self.closed = m["turn"]
+
     def _receive(self, m: Message) -> None:
         pending = self.unconfirmed
         super()._receive(m)
@@ -303,7 +310,7 @@ class Server(Endpoint):
         state, self.context = self._resume(m.get("resume"), "resume" in chosen["caps"])
         self.sessions += 1
         self._reset(f"s{self.sessions}", chosen["up"], chosen["down"], tuple(chosen["caps"]))
-        self.state = "open"
+        self.state, self.closed = "open", 0
         self._send("hello_ack", sid=self.sid, resume_state=state, utc_ms=0, **chosen)
         self.effects.append({"effect": "context", "turns": self.context})
 
@@ -328,8 +335,7 @@ class Server(Endpoint):
 
     def _end_session(self) -> None:
         if self.sid:
-            settled = self.turn.id - self.active
-            record = Record(self.scope, settled, self.now_ms, self.context)
+            record = Record(self.scope, self.closed, self.now_ms, self.context)
             self.records[self.sid] = record
         super()._end_session()
 

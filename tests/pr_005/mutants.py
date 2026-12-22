@@ -5,7 +5,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any, NoReturn
 
-from tests.pr_005.model import Endpoint, Event, Message, Step, Stream, Turn
+from tests.pr_005.model import Do, Endpoint, Event, Message, Step, Stream, Turn
 from tests.pr_005.roles import Device, Record, Scope, Server
 
 
@@ -23,8 +23,9 @@ def lying(base: type[Endpoint], effect: str, change: Change) -> Any:
     class Lying(Unchecked, base):  # type: ignore[misc, valid-type]
         def step(self, event: Event, now_ms: int = 0) -> Step:
             step = super().step(event, now_ms)
-            for shown in step.effects:
-                told = shown["message"] if shown["effect"] == "send" else shown
+            decided = () if event == Do("unblock") else step.effects
+            for shown in decided:
+                told = shown.get("message", shown)
                 if told.get("type", told.get("effect")) == effect:
                     told |= change(told)
             return step
@@ -214,10 +215,10 @@ class FillerIsAnswer(Unchecked, Server):
 class SecondUpload(Unchecked, Device):
     """The microphone opens again in a turn that already had its upload."""
 
-    def do_listen(self, mode: str, pre: int) -> None:
+    def do_listen(self, mode: str, pre: int, work: int) -> None:
         if self.active and self.turn.phase == "thinking":
             self.turn.phase = "reserved"
-        super().do_listen(mode, pre)
+        super().do_listen(mode, pre, work)
 
 
 class SecondTranscript(Unchecked, Server):
@@ -240,10 +241,10 @@ class CueAfterEnd(Unchecked, Server):
 class DuplexCapture(Unchecked, Device):
     """Capture opens during playback or while the speaker tail is still audible."""
 
-    def do_listen(self, mode: str, pre: int) -> None:
+    def do_listen(self, mode: str, pre: int, work: int) -> None:
         speaker, self.speaker = self.speaker, "idle"
         try:
-            super().do_listen(mode, pre)
+            super().do_listen(mode, pre, work)
         finally:
             self.speaker = speaker
 
@@ -292,7 +293,7 @@ class UnfinishedTurn(Unchecked, Server):
     """The turn that was active when the connection was lost is stored as retired."""
 
     def _end_session(self) -> None:
-        self.active = False
+        self.closed = self.turn.id
         super()._end_session()
 
 

@@ -404,6 +404,12 @@
    "preconditions": {"session": "negotiating", "offer": {"type": "hello", "v": 1, "minor": 0, "board": "t25s", "build": "b1", "up": [20, 60], "down": [20, 60], "max_payload": 512, "caps": ["half_duplex", "cancel", "playout", "resume"], "resume": {"sid": "s0", "turn": 3, "jobs": []}}},
    "input": [{"from": "S", "text": "{\"type\":\"hello_ack\",\"v\":1,\"sid\":\"s1\",\"minor\":0,\"up\":20,\"down\":20,\"max_payload\":512,\"caps\":[\"half_duplex\",\"cancel\",\"playout\",\"resume\"],\"resume_state\":\"expired\",\"utc_ms\":1767225600000}"}],
    "expected": [{"result": "accept", "selected": {"minor": 0, "up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout", "resume"], "resume_state": "expired"}}]},
+  {"id": "ack-reuses-offered-sid-unselected", "topic": "resume", "direction": "S->D",
+   "description": "The sid is new even if S did not select `resume`.",
+   "rules": ["NEG-5"],
+   "preconditions": {"session": "negotiating", "offer": {"type": "hello", "v": 1, "minor": 0, "board": "t25s", "build": "b1", "up": [20, 60], "down": [20, 60], "max_payload": 512, "caps": ["half_duplex", "cancel", "playout", "resume"], "resume": {"sid": "s0", "turn": 3, "jobs": []}}},
+   "input": [{"from": "S", "text": "{\"type\":\"hello_ack\",\"v\":1,\"sid\":\"s0\",\"minor\":0,\"up\":20,\"down\":20,\"max_payload\":512,\"caps\":[\"half_duplex\",\"cancel\",\"playout\"],\"resume_state\":\"fresh\",\"utc_ms\":1767225600000}"}],
+   "expected": [{"result": "close", "code": "unsupported_profile", "close": 1002}]},
   {"id": "ack-reuses-offered-sid", "topic": "resume", "direction": "S->D",
    "description": "A new session has a new sid.",
    "rules": ["NEG-5"],
@@ -421,6 +427,84 @@
    "rules": ["NEG-1"],
    "preconditions": {"session": "negotiating", "offer": {"type": "hello", "v": 1, "minor": 0, "board": "t25s", "build": "b1", "up": [20, 60], "down": [20, 60], "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
    "input": [{"from": "S", "text": "{\"type\":\"error\",\"v\":1,\"code\":\"busy\",\"fatal\":false}"}],
-   "expected": [{"result": "close", "code": "invalid_control", "close": 1002}]}
+   "expected": [{"result": "close", "code": "invalid_control", "close": 1002}]},
+  {"id": "resume-turn-end-unwritten", "topic": "resume", "direction": "D->S",
+   "description": "`turn_end` of turn 1 was never written, so D cannot have settled the turn.",
+   "rules": ["RES-1", "RES-2", "ADM-5"],
+   "preconditions": {"session": "negotiating", "server": {"board": "t25s", "minor": 0, "durations": [20, 60], "max_payload": 512, "caps": ["half_duplex", "cancel", "playout", "silence", "tools", "expressions", "resume"]}, "scope": {"principal": "robot-a", "device": "device-a", "household": "home-a"}, "records": {"old": {"scope": {"principal": "robot-a", "device": "device-a", "household": "home-a"}, "last_retired_turn": 3, "age_ms": 1000}}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"hello\",\"v\":1,\"minor\":0,\"board\":\"t25s\",\"build\":\"b1\",\"up\":[20,60],\"down\":[20,60],\"max_payload\":512,\"caps\":[\"half_duplex\",\"cancel\",\"playout\",\"resume\"]}"},
+   {"from": "D", "text": "{\"type\":\"wake_event\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"source\":\"button\",\"greeting\":true}"},
+   {"event": "block"},
+   {"from": "S", "text": "{\"type\":\"turn_end\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"outcome\":\"failed\",\"next\":\"idle\"}"},
+   {"event": "reconnect"},
+   {"from": "D", "text": "{\"type\":\"hello\",\"v\":1,\"minor\":0,\"board\":\"t25s\",\"build\":\"b1\",\"up\":[20,60],\"down\":[20,60],\"max_payload\":512,\"caps\":[\"half_duplex\",\"cancel\",\"playout\",\"resume\"],\"resume\":{\"sid\":\"s1\",\"turn\":1,\"jobs\":[]}}"}
+  ],
+   "expected": [
+   {"result": "accept", "restored_turns": [], "selected": {"minor": 0, "up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout", "resume"], "resume_state": "fresh"}},
+   {"result": "accept"},
+   {"result": "committed", "messages": []},
+   {"result": "queued"},
+   {"result": "close", "code": "policy", "close": 1008},
+   {"result": "accept", "restored_turns": [], "selected": {"minor": 0, "up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout", "resume"], "resume_state": "expired"}}
+  ]},
+  {"id": "resume-cancel-unwritten", "topic": "resume", "direction": "D->S",
+   "description": "S's `cancel` of turn 1 was never written.",
+   "rules": ["RES-1", "RES-2", "ADM-5"],
+   "preconditions": {"session": "negotiating", "server": {"board": "t25s", "minor": 0, "durations": [20, 60], "max_payload": 512, "caps": ["half_duplex", "cancel", "playout", "silence", "tools", "expressions", "resume"]}, "scope": {"principal": "robot-a", "device": "device-a", "household": "home-a"}, "records": {"old": {"scope": {"principal": "robot-a", "device": "device-a", "household": "home-a"}, "last_retired_turn": 3, "age_ms": 1000}}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"hello\",\"v\":1,\"minor\":0,\"board\":\"t25s\",\"build\":\"b1\",\"up\":[20,60],\"down\":[20,60],\"max_payload\":512,\"caps\":[\"half_duplex\",\"cancel\",\"playout\",\"resume\"]}"},
+   {"from": "D", "text": "{\"type\":\"wake_event\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"source\":\"button\",\"greeting\":true}"},
+   {"event": "block"},
+   {"from": "S", "text": "{\"type\":\"cancel\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"reason\":\"timeout\"}"},
+   {"event": "reconnect"},
+   {"from": "D", "text": "{\"type\":\"hello\",\"v\":1,\"minor\":0,\"board\":\"t25s\",\"build\":\"b1\",\"up\":[20,60],\"down\":[20,60],\"max_payload\":512,\"caps\":[\"half_duplex\",\"cancel\",\"playout\",\"resume\"],\"resume\":{\"sid\":\"s1\",\"turn\":1,\"jobs\":[]}}"}
+  ],
+   "expected": [
+   {"result": "accept", "restored_turns": [], "selected": {"minor": 0, "up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout", "resume"], "resume_state": "fresh"}},
+   {"result": "accept"},
+   {"result": "committed", "messages": []},
+   {"result": "queued"},
+   {"result": "close", "code": "policy", "close": 1008},
+   {"result": "accept", "restored_turns": [], "selected": {"minor": 0, "up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout", "resume"], "resume_state": "expired"}}
+  ]},
+  {"id": "resume-cancelled-unwritten", "topic": "resume", "direction": "D->S",
+   "description": "S's answer to D's `cancel` was never written.",
+   "rules": ["RES-1", "RES-2", "ADM-5"],
+   "preconditions": {"session": "negotiating", "server": {"board": "t25s", "minor": 0, "durations": [20, 60], "max_payload": 512, "caps": ["half_duplex", "cancel", "playout", "silence", "tools", "expressions", "resume"]}, "scope": {"principal": "robot-a", "device": "device-a", "household": "home-a"}, "records": {"old": {"scope": {"principal": "robot-a", "device": "device-a", "household": "home-a"}, "last_retired_turn": 3, "age_ms": 1000}}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"hello\",\"v\":1,\"minor\":0,\"board\":\"t25s\",\"build\":\"b1\",\"up\":[20,60],\"down\":[20,60],\"max_payload\":512,\"caps\":[\"half_duplex\",\"cancel\",\"playout\",\"resume\"]}"},
+   {"from": "D", "text": "{\"type\":\"wake_event\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"source\":\"button\",\"greeting\":true}"},
+   {"event": "block"},
+   {"from": "D", "text": "{\"type\":\"cancel\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"reason\":\"button\"}"},
+   {"event": "reconnect"},
+   {"from": "D", "text": "{\"type\":\"hello\",\"v\":1,\"minor\":0,\"board\":\"t25s\",\"build\":\"b1\",\"up\":[20,60],\"down\":[20,60],\"max_payload\":512,\"caps\":[\"half_duplex\",\"cancel\",\"playout\",\"resume\"],\"resume\":{\"sid\":\"s1\",\"turn\":1,\"jobs\":[]}}"}
+  ],
+   "expected": [
+   {"result": "accept", "restored_turns": [], "selected": {"minor": 0, "up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout", "resume"], "resume_state": "fresh"}},
+   {"result": "accept"},
+   {"result": "committed", "messages": []},
+   {"result": "accept", "replies": []},
+   {"result": "close", "code": "policy", "close": 1008},
+   {"result": "accept", "restored_turns": [], "selected": {"minor": 0, "up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout", "resume"], "resume_state": "expired"}}
+  ]},
+  {"id": "resume-turn-end-written", "topic": "resume", "direction": "D->S",
+   "description": "The same offer once `turn_end` was written.",
+   "rules": ["RES-1", "RES-2", "ADM-5"],
+   "preconditions": {"session": "negotiating", "server": {"board": "t25s", "minor": 0, "durations": [20, 60], "max_payload": 512, "caps": ["half_duplex", "cancel", "playout", "silence", "tools", "expressions", "resume"]}, "scope": {"principal": "robot-a", "device": "device-a", "household": "home-a"}, "records": {"old": {"scope": {"principal": "robot-a", "device": "device-a", "household": "home-a"}, "last_retired_turn": 3, "age_ms": 1000}}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"hello\",\"v\":1,\"minor\":0,\"board\":\"t25s\",\"build\":\"b1\",\"up\":[20,60],\"down\":[20,60],\"max_payload\":512,\"caps\":[\"half_duplex\",\"cancel\",\"playout\",\"resume\"]}"},
+   {"from": "D", "text": "{\"type\":\"wake_event\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"source\":\"button\",\"greeting\":true}"},
+   {"from": "S", "text": "{\"type\":\"turn_end\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"outcome\":\"failed\",\"next\":\"idle\"}"},
+   {"event": "reconnect"},
+   {"from": "D", "text": "{\"type\":\"hello\",\"v\":1,\"minor\":0,\"board\":\"t25s\",\"build\":\"b1\",\"up\":[20,60],\"down\":[20,60],\"max_payload\":512,\"caps\":[\"half_duplex\",\"cancel\",\"playout\",\"resume\"],\"resume\":{\"sid\":\"s1\",\"turn\":1,\"jobs\":[]}}"}
+  ],
+   "expected": [
+   {"result": "accept", "restored_turns": [], "selected": {"minor": 0, "up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout", "resume"], "resume_state": "fresh"}},
+   {"result": "accept"},
+   {"result": "sent"},
+   {"result": "close", "code": "policy", "close": 1008},
+   {"result": "accept", "restored_turns": [1], "selected": {"minor": 0, "up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout", "resume"], "resume_state": "context"}}
+  ]}
  ]
 }

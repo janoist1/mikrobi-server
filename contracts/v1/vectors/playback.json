@@ -561,6 +561,28 @@
    {"result": "sent"},
    {"result": "sent"},
    {"result": "accept"}
+  ]},
+  {"id": "report-below-discarded-playout", "topic": "playback-report", "direction": "D->S",
+   "description": "S discarded the crossed report of 480 because of its own cancel, so it sets no lower bound.",
+   "rules": ["FEN-3", "FEN-5"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"wake_event\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"source\":\"button\",\"greeting\":true}"},
+   {"from": "S", "text": "{\"type\":\"reply_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"kind\":\"greeting\"}"},
+   {"from": "S", "text": "{\"type\":\"media_begin\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"role\":\"greeting\"}"},
+   {"from": "S", "hex": "01000000000000020000000000000000d8010203"},
+   {"from": "S", "text": "{\"type\":\"cancel\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"reason\":\"timeout\"}"},
+   {"from": "D", "text": "{\"type\":\"playout\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":2,\"accepted\":1,\"played\":480,\"queued_ms\":0,\"underruns\":0,\"drained\":false}"},
+   {"from": "D", "text": "{\"type\":\"cancelled\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"playback_stream\":2,\"played\":0}"}
+  ],
+   "expected": [
+   {"result": "accept"},
+   {"result": "sent"},
+   {"result": "sent"},
+   {"result": "sent"},
+   {"result": "sent"},
+   {"result": "discard"},
+   {"result": "accept"}
   ]}
  ]
 }

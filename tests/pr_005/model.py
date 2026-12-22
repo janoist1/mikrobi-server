@@ -110,7 +110,7 @@ def select_profile(hello: Message, policy: Policy) -> Message:
 
 def confirm_selection(hello: Message, ack: Message) -> None:
     """The device checks what was offered. Only the server knows which offers it supports."""
-    resume = hello.get("resume") if "resume" in ack["caps"] else None
+    offer = hello.get("resume")
     offered = (
         ack["minor"] <= hello["minor"]
         and ack["up"] in hello["up"]
@@ -118,8 +118,8 @@ def confirm_selection(hello: Message, ack: Message) -> None:
         and 512 <= ack["max_payload"] <= hello["max_payload"]
         and ack["caps"] == [name for name in hello["caps"] if name in ack["caps"]]
         and set(MANDATORY) <= set(ack["caps"]) <= set(hello["caps"]) - {"overlap"}
-        and (ack["resume_state"] == "fresh") == (resume is None)
-        and (resume is None or ack["sid"] != resume["sid"])
+        and (ack["resume_state"] == "fresh") == (offer is None or "resume" not in ack["caps"])
+        and (offer is None or ack["sid"] != offer["sid"])
     )
     fatal_unless(offered, "NEG-5", "unsupported_profile")
 
@@ -194,6 +194,7 @@ class Turn:
     capture: Stream | None = None
     reserved: bool = False  # Opened by a wake_event that announced a `listen_open`.
     upload: int = 0
+    work: int = 0  # Local token of the capture. Unlike the IDs it is never used again (FEN-6).
     mode: str = "auto"
     pre: int = 0
     streams: set[int] = field(default_factory=set)  # Every ID that the turn used on the wire.

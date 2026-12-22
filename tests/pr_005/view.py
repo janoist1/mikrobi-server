@@ -20,6 +20,7 @@ class View:
     turn: int = 0  # Active turn, or zero.
     opened: dict[str, int] = field(default_factory=lambda: {"up": 0, "down": 0})
     unacknowledged: set[str] = field(default_factory=set)  # Roles whose cancel is outstanding.
+    closed: int = 0  # Latest turn that S has told D is over.
     acks: list[tuple[str, int]] = field(default_factory=list)
     phase: str = "idle"
     upload: int = 0
@@ -54,6 +55,8 @@ class View:
 
     def apply(self, sender: str, m: Message) -> None:
         kind = m["type"]
+        if sender == "S" and kind in {"turn_end", "cancel", "cancelled"}:
+            self.closed = max(self.closed, m["turn"])
         if kind in OPENERS and m["turn"] > self.high:
             self.turn = self.high = m["turn"]
             self.playback, self.opener, self.interrupted = None, "answer", ""

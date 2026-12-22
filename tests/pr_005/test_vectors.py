@@ -195,13 +195,16 @@ class Side:
         way = "up" if self.role == "D" else "down"
         valid = 1 if m.get("final") else self.end.frame[way]
         media = {"valid": valid, "payload": m.get("payload")}
+        work = {"work": self.end.turn.work}
         device = {
             "wake_event": lambda: Do("wake", {"greeting": m["greeting"]}),
             "notify": lambda: Do("notify", {"kind": m["kind"]}),
-            "silence": lambda: Do("silence", {"samples": m["samples"]}),
-            "listen_open": lambda: Do("listen", {"mode": m["mode"], "pre": m["pre_samples"]}),
-            "media": lambda: Do("frame", media),
-            "listen_close": lambda: Do("stop", {"reason": m["reason"]}),
+            "silence": lambda: Do("silence", {"samples": m["samples"], **work}),
+            "listen_open": lambda: Do(
+                "listen", {"mode": m["mode"], "pre": m["pre_samples"], **work}
+            ),
+            "media": lambda: Do("frame", media | work),
+            "listen_close": lambda: Do("stop", {"reason": m["reason"], **work}),
             "playout": lambda: Do("render", on_stream),
             "cancel": lambda: Do("cancel", {"reason": m["reason"]}),
         }

@@ -567,6 +567,28 @@
    {"result": "accept", "media": {"stream": 1, "seq": 0, "sample": 0, "final": false, "payload_bytes": 4, "duration_ms": 20, "samples": 320, "end": 320}},
    {"result": "sent"},
    {"result": "close", "code": "invalid_control", "close": 1002}
+  ]},
+  {"id": "queued-close-crosses-device-close", "topic": "crossed-close", "direction": "D->S",
+   "description": "S's 1/320 waits when D's second packet and close arrive. S still writes the close that it had decided, and D adopts it.",
+   "rules": ["CLO-3", "IDS-3"],
+   "preconditions": {"session": "open", "negotiated": {"up": 20, "down": 20, "max_payload": 512, "caps": ["half_duplex", "cancel", "playout"]}},
+   "input": [
+   {"from": "D", "text": "{\"type\":\"listen_open\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":1,\"origin\":\"button\",\"mode\":\"auto\",\"pre_samples\":0}"},
+   {"from": "D", "hex": "0100000000000001000000000000000048010203"},
+   {"event": "block"},
+   {"from": "S", "text": "{\"type\":\"listen_close\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":1,\"reason\":\"endpoint\",\"packets\":1,\"samples\":320}"},
+   {"from": "D", "hex": "0100000000000001000000010000014048010203"},
+   {"from": "D", "text": "{\"type\":\"listen_close\",\"v\":1,\"sid\":\"s1\",\"turn\":1,\"stream\":1,\"reason\":\"stop\",\"packets\":2,\"samples\":640}"},
+   {"event": "unblock"}
+  ],
+   "expected": [
+   {"result": "accept"},
+   {"result": "accept", "media": {"stream": 1, "seq": 0, "sample": 0, "final": false, "payload_bytes": 4, "duration_ms": 20, "samples": 320, "end": 320}},
+   {"result": "committed", "messages": []},
+   {"result": "queued"},
+   {"result": "discard"},
+   {"result": "discard"},
+   {"result": "committed", "messages": [{"type": "listen_close", "turn": 1, "stream": 1, "reason": "endpoint", "packets": 1, "samples": 320}]}
   ]}
  ]
 }
