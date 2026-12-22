@@ -11,7 +11,7 @@ from mikrobi.providers.asr import wire
 from mikrobi.providers.asr.azure import Pipe, serve
 from mikrobi.providers.asr.ports import FAILED, Emit, Failure, RecognitionError
 from mikrobi.sessions.core.ports import Clock, Fence, WorkerLease, wait_until
-from mikrobi.sessions.core.session import Session
+from mikrobi.sessions.core.session import Session, WorkerError
 from mikrobi.sessions.core.writer import ABORT_US
 
 # Longer than any turn that SV-012 allows: audio, start, drain, final, retry and exit.
@@ -153,7 +153,7 @@ class WorkerRecognizer:
             overdue = group.create_task(self._cancel_overdue(self._lease))
             try:
                 await self._lease.join()
-            except TimeoutError:
+            except WorkerError:
                 pass  # The pool has already failed the turn.
             overdue.cancel()
 

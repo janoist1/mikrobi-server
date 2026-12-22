@@ -200,13 +200,39 @@ async def test_expired_lease_ends_the_turn(children: list[Stuck]) -> None:
     async with bench(children) as b:
         events: list[Event] = []
         assert b.t.session.spawn(b.t.fence, lambda _: b.recognizer().begin((), events.append))
-        await b.t.clock.advance(worker.LEASE_US - 40_000)  # The pool reserves 30 ms.
+        await b.t.clock.advance(worker.LEASE_US - 60_001)  # The pool acts 60 ms early.
         assert b.t.session.live(b.t.fence)
-        await b.t.clock.advance(140_000)
+        await b.t.clock.advance(1)
+        assert not b.t.session.live(b.t.fence) and b.t.counters["timeouts"] == 1
+        await b.t.clock.advance(100_000)
         assert children[0].actions[-2:] == ["kill", "wait"]
         b.link.close()  # The real stream ends with its process.
         await settle()
         assert not b.t.session.live(b.t.fence) and b.pool.usage == (0, 0)
+
+
+@pytest.mark.parametrize("answered", [False, True])
+async def test_crashed_child_ends_the_turn_once(children: list[Stuck], answered: bool) -> None:
+    """The pool can see the crash before the stream ends, while a final text is held."""
+    async with bench(children) as b:
+        heard = b.start()
+        await settle()
+        b.link.reply(wire.pack_event(final("Igen.", 0)))
+        task = asyncio.create_task(heard.finish(voiced_us=0))
+        await settle()
+        if answered:
+            b.link.reply(wire.pack_event(ENDED))
+            assert (await task).text == "Igen."
+        assert b.t.session.live(b.t.fence) and not b.t.peer.sent
+        b.exits(status=1)
+        await settle()
+        assert not b.t.session.live(b.t.fence) and b.pool.usage == (0, 0)
+        if not answered:
+            with pytest.raises(RecognitionError, match="fenced"):  # The held text is not a result.
+                await task
+        await b.t.clock.advance(100_000)
+        assert b.t.peer.sent == ["cancel"] and b.link.closed
+        assert not b.t.counters.get("timeouts") and children[0].actions == ["start", "wait"]
 
 
 async def test_abort_kills_a_hung_child(children: list[Stuck]) -> None:
