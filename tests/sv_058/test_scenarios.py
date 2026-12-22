@@ -4,10 +4,10 @@ from pathlib import Path
 
 import pytest
 
-from tests.harness.contracts import Port
+from tests.harness.contracts import Port, Scheduler, Services
 from tests.harness.doubles import Fault, Provider
 from tests.harness.fixtures import Run
-from tests.harness.reference import serve
+from tests.harness.reference import Reference
 from tests.harness.scenario import exchange
 from tests.harness.transport import duplex, encode
 from tests.pr_005.roles import Device
@@ -17,11 +17,13 @@ from tools.compare.__main__ import main as compare
 # Complete ordered wire prefixes, including both handshake messages.
 OPEN = "D.hello S.hello_ack D.listen_open D.media D.listen_close"
 ANSWER = "S.transcript S.reply_begin S.media_begin S.media S.media_end D.playout S.turn_end"
+PROBE = "D.listen_open D.media D.listen_close " + ANSWER + " D.goodbye"
 CASES = {
     "normal": (ANSWER + " D.goodbye", 5, 11, "ok"),
-    "timed-out": ("S.cancel D.cancelled D.goodbye", 7, 10, "expired"),
-    "backpressured": ("S.cancel D.cancelled D.goodbye", 7, 13, "busy"),
-    "cancelled": ("D.cancel S.cancelled D.goodbye", 7, 10, "cancelled"),
+    "timed-out": ("S.cancel D.cancelled " + PROBE, 7, 10, "expired"),
+    "backpressured": ("S.cancel D.cancelled " + PROBE, 7, 13, "busy"),
+    "cancelled": ("D.cancel S.cancelled " + PROBE, 7, 10, "cancelled"),
+    "ambiguous-ha": (ANSWER + " D.goodbye", 5, 11, "failed"),
     "disconnected": ("", 3, 10, "failed"),
 }
 
@@ -38,12 +40,14 @@ async def test_exact_turn(scenario: str) -> None:
     assert run.trace.wire == (OPEN + " " + suffix).split()
     assert run.trace.outcome == outcome
     assert len(run.trace.device) == device and len(run.trace.server) == server
-    # Four uncommitted outputs withdrawn, then a queued cancel survives.
-    assert run.trace.queued == (5 if scenario == "backpressured" else 0)
-    expected = [1] if scenario == "normal" else []
+    # One real port write cancelled before commitment.
+    assert run.trace.queued == (1 if scenario == "backpressured" else 0)
+    delivered = scenario in ("normal", "ambiguous-ha")
+    expected = [1] if delivered else [2] if scenario != "disconnected" else []
+    assert run.ha.attempts == run.storage.attempts == expected
     assert run.ha.committed == run.storage.committed == expected
-    assert run.trace.played == (480 if expected else 0)
-    assert run.trace.shown == (2 if expected else 0)
+    assert run.trace.played == (480 if delivered else 0)
+    assert run.trace.shown == (2 if delivered else 0)
 
 
 @pytest.mark.asyncio
@@ -70,11 +74,11 @@ async def test_stage_boundaries() -> None:
 async def test_late_completion_after_ack() -> None:
     run = Run("cancelled", seed=1)
     await exchange(run)
-    assert run.trace.wire[-3:] == ["D.cancel", "S.cancelled", "D.goodbye"]
+    assert run.trace.wire == (OPEN + " D.cancel S.cancelled " + PROBE).split()
     assert run.trace.late == 1
     assert run.trace.server["server_abort_turn_fenced"] == run.trace.ack_at == 1
     assert run.trace.server["server_workers_reclaimed"] == 3001
-    assert not run.ha.attempts and not run.storage.attempts
+    assert run.ha.attempts == run.storage.attempts == [2]
     assert not run.trace.shown and not run.trace.played
 
 
@@ -99,7 +103,8 @@ def test_repeat_and_compare(
     summary = replay("all")
     assert summary == replay("all")
     result = json.loads(summary)
-    assert result["packets"] == {"up": 1, "down": int(scenario == "normal")}
+    probe = scenario in ("timed-out", "backpressured", "cancelled")
+    assert result["packets"] == {"up": 1 + probe, "down": int(scenario != "disconnected")}
     assert "transcript" not in summary and "payload" not in summary
     for source in ("device", "server"):
         trace = replay(source)
@@ -109,7 +114,13 @@ def test_repeat_and_compare(
     report = json.loads(capsys.readouterr().out)
     assert report["join"]["server"]["paired"] == 1
     rows = next(iter(report["blocks"].values()))[0]["intervals"]
-    if scenario == "normal":
+    if scenario == "timed-out":
+        assert rows["endpoint_to_asr_final"]["attempts"] == 1
+        assert rows["endpoint_to_asr_final"]["failed"] == 1
+        assert rows["endpoint_to_asr_final"]["observed"] == 0
+        stamps = result["server"][0]["markers"]["server"]
+        assert stamps["server_workers_reclaimed"] - stamps["server_abort_received"] == 0
+    elif scenario in ("normal", "ambiguous-ha"):
         assert rows["endpoint_to_asr_final"]["median_us"] == 3000
     else:
         expected = 3000 if scenario == "cancelled" else 0
@@ -127,7 +138,7 @@ async def test_deadline_fences_each_provider(stage: str) -> None:
     assert run.trace.outcome == "expired" and run.trace.late == 1
     assert run.trace.server[f"server_{stage}_cancel_dispatched"] == 50001
     assert run.trace.server[f"server_{stage}_cancel_completed"] > 50001
-    assert not run.ha.attempts and not run.storage.attempts
+    assert run.ha.attempts == run.storage.attempts == [2]
     assert not run.trace.shown and not run.trace.played
 
 
@@ -147,7 +158,7 @@ async def test_refuse_demo_before_providers() -> None:
     hello = Device().offer | {"type": "hello", "board": "web"}
     await device.send(encode(hello, ""))
     with pytest.raises(AssertionError, match="NEG-6"):
-        await serve(server, run)
+        await Reference().serve(server, run.services(), run.clock)
     assert not run.trace.server and not run.active and not run.ha.attempts
 
 
@@ -162,17 +173,17 @@ async def test_cancelled_owner_reaps_worker() -> None:
             started.set()
             return await original.recognize(samples)
 
-    async def interrupted(port: Port, state: Run) -> None:
-        worker = asyncio.create_task(serve(port, state))
-        await started.wait()
-        worker.cancel()
-        await worker
+    class Interrupted:
+        async def serve(self, port: Port, services: Services, clock: Scheduler) -> None:
+            worker = asyncio.create_task(Reference().serve(port, services, clock))
+            await started.wait()
+            worker.cancel()
+            await worker
 
     run.asr = SignalStart(run.clock, 3000)
     before = asyncio.all_tasks()
-    with pytest.raises(ExceptionGroup) as failure:
-        await exchange(run, interrupted)
-    assert failure.value.subgroup(EOFError)
+    with pytest.raises(EOFError):
+        await exchange(run, Interrupted())
     assert asyncio.all_tasks() == before and not original.active and not run.clock.pending
 
 

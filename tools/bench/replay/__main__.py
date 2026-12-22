@@ -32,17 +32,35 @@ def record(run: Run, source: str) -> JsonObject:
     aborted = "server_abort_received" in run.trace.server
     outcome = run.trace.outcome
     markers = run.trace.device if source == "device" else run.trace.server
+    observed: dict[str, int | None] = dict(markers)
+    if source == "server":
+        for name in (
+            "asr_final",
+            "reply_dispatched",
+            "first_model_text",
+            "first_speakable_segment",
+            "synthesis_requested",
+            "first_opus",
+            "socket_write",
+            "output_drained",
+        ):
+            observed.setdefault(f"server_{name}", None)
+    else:
+        observed.setdefault("device_first_downlink_accepted", None)
+        observed.setdefault("device_playback_drained", None)
+    tool = bool(run.storage.attempts and run.storage.attempts[0] == 1)
+    phase = "drain" if outcome == "ok" else "tool" if tool else "model"
     row.update(
         revision=registry["revision"],
         run=run.seed,
         session=run.seed,
         origin="button",
-        cohort="abort" if aborted else "button",
-        phase="abort" if aborted else "drain" if outcome == "ok" else "model",
+        cohort=run.cohort,
+        phase="abort" if aborted else phase,
         outcome=outcome,
-        reply_class="tool" if outcome == "ok" else "unknown",
+        reply_class="tool" if tool else "unknown",
         planned_reply_class="tool",
-        markers={source: markers},
+        markers={source: observed},
         counters={"timeouts": int(outcome == "expired")} if source == "server" else {},
     )
     validate_record(registry, row)

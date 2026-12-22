@@ -1,21 +1,22 @@
 """One injected timeline and one ordered connection per synthetic exchange."""
 
+from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Protocol
 
 
 class Scheduler(Protocol):
-    """Only the driver advances time. Workers may only read it or wait.
+    """Only the harness pump advances time. Workers may only read it or wait.
 
     Pre: nonnegative integer microseconds on the owning asyncio loop.
     Post: advance wakes due waits in (deadline, registration) order, including
-    waits registered by directly resumed workers, and ends at the target.
+    waits registered through task or queue hops, and ends at the target.
     Inv: time never goes backwards. Cancelled waits never fire.
     """
 
     @property
     def now(self) -> int: ...
     async def delay(self, us: int) -> None: ...
-    async def advance(self, us: int) -> None: ...
 
 
 type Frame = str | bytes
@@ -52,3 +53,26 @@ class Effects(Protocol):
     """
 
     def apply(self, scope: int, operation: int) -> None: ...
+
+
+@dataclass(frozen=True)
+class Services:
+    """Only these adapters and a numeric stage sink cross the server boundary."""
+
+    scope: int
+    asr: Recognizer
+    model: Model
+    tts: Synthesizer
+    storage: Effects
+    ha: Effects
+    report: Callable[[int, str, int], None]
+
+
+class ServerSide(Protocol):
+    """Pre: upgraded sim connection. Post: closed port and all work joined.
+
+    Inv: one writer, no concurrent sends or receives. On cancellation fence
+    before ack, never publish late results. Serve until loss or goodbye.
+    """
+
+    async def serve(self, port: Port, services: Services, clock: Scheduler) -> None: ...

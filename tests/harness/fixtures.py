@@ -4,6 +4,7 @@ from hashlib import sha256
 from pathlib import Path
 
 from tests.harness.clock import Clock
+from tests.harness.contracts import Services
 from tests.harness.doubles import Fault, Journal, Provider
 from tests.harness.trace import Trace
 from tools.metrics.contract import load_object
@@ -40,7 +41,7 @@ class Vectors:
             self.packets[direction] = bytes.fromhex(first["input"][0]["hex"])
 
 
-SCENARIOS = ("normal", "timed-out", "backpressured", "disconnected", "cancelled")
+SCENARIOS = ("normal", "timed-out", "backpressured", "disconnected", "cancelled", "ambiguous-ha")
 
 
 class Run:
@@ -53,13 +54,38 @@ class Run:
         self.vectors = Vectors()
         self.clock = Clock()
         self.trace = Trace(self.clock)
+        self.followup = Trace(self.clock)
+        self.cohort = (
+            "abort" if scenario in ("cancelled", "disconnected", "backpressured") else "button"
+        )
+        self.reports: dict[tuple[int, str], int] = {}
         fault = {"timed-out": Fault.STALL, "cancelled": Fault.LATE}.get(scenario, Fault.OK)
         self.asr = Provider(self.clock, 3000, fault)
         self.model = Provider(self.clock, 5000)
         self.tts = Provider(self.clock, 7000, audio=self.vectors.packets["down"][16:])
-        self.ha = Journal(seed)
+        self.ha = Journal(seed, ambiguous=True if scenario == "ambiguous-ha" else None)
         self.storage = Journal(seed)
 
     @property
     def active(self) -> int:
         return self.asr.active + self.model.active + self.tts.active
+
+    def services(self) -> Services:
+        for provider in (self.asr, self.model, self.tts):
+            provider.trace = self.trace
+        return Services(
+            self.seed, self.asr, self.model, self.tts, self.storage, self.ha, self.report
+        )
+
+    def report(self, turn: int, stage: str, value: int) -> None:
+        assert (turn, stage) not in self.reports, "duplicate server stage"
+        self.reports[turn, stage] = value
+
+    def next_turn(self) -> None:
+        assert not self.active, "FEN-6: old worker still active"
+        for provider, latency in zip(
+            (self.asr, self.model, self.tts), (3000, 5000, 7000), strict=True
+        ):
+            provider.trace = self.followup
+            provider.latency = latency
+            provider.fault = Fault.OK

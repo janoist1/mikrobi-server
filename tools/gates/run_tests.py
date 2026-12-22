@@ -2,6 +2,7 @@
 
 import json
 import os
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -25,9 +26,48 @@ def clean_env(env: dict[str, str]) -> dict[str, str]:
     }
 
 
+def prepare_loopback_tls(run: Path) -> None:
+    """Generate an ephemeral identity in the parent. The pytest process cannot spawn."""
+    subprocess.run(
+        [
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-days",
+            "1",
+            "-subj",
+            "/CN=127.0.0.1",
+            "-addext",
+            "subjectAltName=IP:127.0.0.1",
+            "-keyout",
+            "loopback.key",
+            "-out",
+            "loopback.crt",
+        ],
+        cwd=run,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=True,
+        timeout=15,
+    )
+
+
 def run_pytest(run: Path, grants: dict[str, list[str]]) -> int:
     install(grants)
     import pytest
+
+    class TLS:
+        @pytest.fixture(scope="session")
+        def loopback_tls(self) -> tuple[ssl.SSLContext, ssl.SSLContext]:
+            client = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            client.load_verify_locations(run / "loopback.crt")
+            server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            server.load_cert_chain(run / "loopback.crt", run / "loopback.key")
+            return client, server
 
     return pytest.main(
         [
@@ -42,7 +82,7 @@ def run_pytest(run: Path, grants: dict[str, list[str]]) -> int:
             f"--cov-config={CONFIG}",
             f"--cov-report=json:{run / 'coverage.json'}",
         ],
-        plugins=[TestPolicy(run / "tests.json")],
+        plugins=[TestPolicy(run / "tests.json"), TLS()],
     )
 
 
@@ -76,6 +116,7 @@ def main() -> int:
     build.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="coverage-", dir=build) as temp:
         run = Path(temp)
+        prepare_loopback_tls(run)
         env = {**clean_env(dict(os.environ)), "COVERAGE_FILE": str(run / ".coverage")}
         subprocess.run(
             [sys.executable, "-m", "tools.gates.run_tests", "--child", str(run)],

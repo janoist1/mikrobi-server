@@ -1,0 +1,140 @@
+import asyncio
+import ssl
+
+import pytest
+
+from tests.harness.fixtures import SCENARIOS, Run
+from tests.harness.loopback import wss_exchange
+from tests.harness.scenario import exchange
+from tests.sv_058.other import Other
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scenario", SCENARIOS)
+async def test_other_server(scenario: str) -> None:
+    run = Run(scenario, seed=5)
+    await exchange(run, Other())
+    check_other(run)
+
+
+def check_other(run: Run) -> None:
+    success = run.scenario in ("normal", "ambiguous-ha")
+    probe = run.scenario in ("cancelled", "timed-out", "backpressured")
+    assert run.trace.wire.count("D.media") == 1 + probe
+    assert run.trace.wire.count("S.media") == 2 * (success + probe)
+    if success or probe:
+        trace = run.followup if probe else run.trace
+        assert trace.played == 960
+        assert (
+            trace.device["device_playback_drained"] - trace.device["device_first_downlink_accepted"]
+            == 40000
+        )
+    assert (
+        run.trace.outcome
+        == {
+            "normal": "ok",
+            "ambiguous-ha": "failed",
+            "cancelled": "cancelled",
+            "timed-out": "expired",
+            "disconnected": "failed",
+            "backpressured": "busy",
+        }[run.scenario]
+    )
+    if run.scenario == "backpressured":
+        assert run.trace.queued == 1 and run.trace.blocked_us == 10000
+    assert run.trace.high_water <= 8
+
+
+FAULTS = [
+    ("cancelled", "no fence", "FEN-6"),
+    ("cancelled", "late text", "FEN-1"),
+    ("cancelled", "late media", "FEN-1"),
+    ("cancelled", "after goodbye", "FEN-1"),
+    ("normal", "double dispatch", "HA attempts"),
+    ("ambiguous-ha", "retry", "HA attempts"),
+    ("normal", "retry store", "storage attempts"),
+    ("backpressured", "unbounded", "writer bound"),
+    ("backpressured", "concurrent writes", "writer bound"),
+    ("normal", "leak", "leaked task"),
+    ("normal", "server failure", "server rejected"),
+    ("normal", "wrong stage", "stage mismatch"),
+    ("disconnected", "ignore loss", "loss unobserved"),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scenario,fault,reason", FAULTS)
+async def test_reject_fault(scenario: str, fault: str, reason: str) -> None:
+    run = Run(scenario, seed=3)
+    if fault == "retry store":
+        run.storage.ambiguous = True
+    before = asyncio.all_tasks()
+    with pytest.raises(AssertionError, match=reason):
+        await exchange(run, Other(fault))
+    assert asyncio.all_tasks() == before and not run.active
+
+
+type TLS = tuple[ssl.SSLContext, ssl.SSLContext]
+
+
+def test_gate_provisions_verified_tls(loopback_tls: TLS) -> None:
+    client, server = loopback_tls
+    assert client.check_hostname and client.verify_mode == ssl.CERT_REQUIRED
+    assert server.protocol == ssl.PROTOCOL_TLS_SERVER
+    # Complete a real verified handshake without requiring a bind.
+    incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
+    source, sink = ssl.MemoryBIO(), ssl.MemoryBIO()
+    a = client.wrap_bio(incoming, outgoing, server_hostname="127.0.0.1")
+    b = server.wrap_bio(source, sink, server_side=True)
+    for _ in range(10):
+        for peer, output, other in ((a, outgoing, source), (b, sink, incoming)):
+            try:
+                peer.do_handshake()
+            except ssl.SSLWantReadError:
+                pass
+            if output.pending:
+                other.write(output.read())
+        if a.version() and b.version():
+            return
+    pytest.fail("TLS did not negotiate")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("scenario", SCENARIOS)
+@pytest.mark.parametrize("second", [False, True])
+async def test_verified_wss(loopback_tls: TLS, scenario: str, second: bool) -> None:
+    run = Run(scenario, seed=1)
+    if second:
+        await wss_exchange(run, *loopback_tls, Other())
+        check_other(run)
+    else:
+        await wss_exchange(run, *loopback_tls)
+        other = Run(scenario, seed=1)
+        await exchange(other)
+        assert run.trace.wire == other.trace.wire
+        assert run.trace.device == other.trace.device and run.trace.server == other.trace.server
+        assert run.trace.outcome == other.trace.outcome
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "scenario,fault,reason",
+    [
+        *(row for row in FAULTS if row[0] in ("cancelled", "backpressured", "disconnected")),
+        ("normal", "server failure", "server rejected"),
+    ],
+)
+async def test_wss_fault(loopback_tls: TLS, scenario: str, fault: str, reason: str) -> None:
+    with pytest.raises(AssertionError, match=reason):
+        await wss_exchange(Run(scenario, seed=1), *loopback_tls, Other(fault))
+
+
+@pytest.mark.asyncio
+async def test_abort_boundaries_are_independent() -> None:
+    run = Run("cancelled", seed=1)
+    await exchange(run, Other("slow cleanup"))
+    marks = run.trace.server
+    assert marks["server_abort_received"] == 1
+    assert marks["server_abort_turn_fenced"] == run.trace.ack_at == 101
+    assert marks["server_asr_cancel_completed"] == 3001
+    assert marks["server_abort_local_work_stopped"] == 5001

@@ -12,9 +12,13 @@ class Trace:
     server: dict[str, int] = field(default_factory=dict)
     device: dict[str, int] = field(default_factory=dict)
     queued: int = 0
+    high_water: int = 0
+    blocked_us: int = 0
+    loss: bool = False
     played: int = 0
     shown: int = 0
     late: int = 0
+    rejected_provider: bool = False
     ack_at: int = 0
     outcome: str = ""
 
@@ -24,10 +28,6 @@ class Trace:
             assert name not in marks, "repeated stage"
             marks[name] = self.clock.now + 1
 
-    def abort(self, side: str) -> None:
-        self.mark(
-            f"{side}_abort_received",
-            f"{side}_abort_turn_fenced",
-            f"{side}_abort_output_dropped",
-            f"{side}_abort_local_work_stopped",
-        )
+    def first(self, name: str) -> None:
+        if name not in self.server:
+            self.mark(name)

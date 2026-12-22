@@ -8,10 +8,10 @@ from contextlib import asynccontextmanager
 import aiohttp
 from aiohttp import web
 
-from tests.harness.contracts import Frame, Port
+from tests.harness.contracts import Frame, Port, ServerSide
 from tests.harness.fixtures import Run
-from tests.harness.reference import serve
-from tests.harness.scenario import ServerSide, drive
+from tests.harness.reference import Reference
+from tests.harness.scenario import session
 
 
 class WebSocketPort:
@@ -69,28 +69,18 @@ async def wss(port: int, tls: ssl.SSLContext) -> AsyncIterator[Port]:
             yield WebSocketPort(ws)
 
 
-def application(
-    run: Run, server: ServerSide, done: asyncio.Future[Exception | None]
-) -> web.Application:
-    """One local synthetic session. Report handler failure to the driver, without logging it."""
-
-    claimed = False
+def application(accepted: asyncio.Future[Port], finished: asyncio.Event) -> web.Application:
+    """Hand off the upgraded socket. Both endpoints run under the same pump."""
 
     async def handle(request: web.Request) -> web.WebSocketResponse[bool]:
-        nonlocal claimed
-        if claimed:
+        if accepted.done():
             raise web.HTTPConflict
         socket = web.WebSocketResponse(protocols=("mikrobi.v1",), compress=False, max_msg_size=8192)
         if request.query_string or socket.can_prepare(request).protocol != "mikrobi.v1":
             raise web.HTTPBadRequest
-        claimed = True
         await socket.prepare(request)
-        try:
-            await server(WebSocketPort(socket), run)
-        except Exception as error:
-            done.set_result(error)
-        else:
-            done.set_result(None)
+        accepted.set_result(WebSocketPort(socket))
+        await finished.wait()
         return socket
 
     app = web.Application()
@@ -99,18 +89,19 @@ def application(
 
 
 async def wss_exchange(
-    run: Run, client_tls: ssl.SSLContext, server_tls: ssl.SSLContext, server: ServerSide = serve
+    run: Run,
+    client_tls: ssl.SSLContext,
+    server_tls: ssl.SSLContext,
+    server: ServerSide | None = None,
 ) -> None:
-    """Like exchange(), with caller-provisioned synthetic TLS contexts for 127.0.0.1."""
-    done: asyncio.Future[Exception | None] = asyncio.get_running_loop().create_future()
-    runner = web.AppRunner(application(run, server, done), access_log=None)
+    accepted: asyncio.Future[Port] = asyncio.get_running_loop().create_future()
+    finished = asyncio.Event()
+    runner = web.AppRunner(application(accepted, finished), access_log=None)
     await runner.setup()
     try:
         await web.TCPSite(runner, "127.0.0.1", 0, ssl_context=server_tls).start()
         async with wss(runner.addresses[0][1], client_tls) as port:
-            await drive(port, run)
-        if error := await done:
-            raise error
+            await session(run, port, await accepted, server or Reference())
     finally:
+        finished.set()
         await runner.cleanup()
-    assert not run.active and not run.clock.pending

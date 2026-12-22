@@ -22,7 +22,7 @@ class MemoryPort:
     async def send(self, frame: Frame) -> None:
         if self.closed:
             raise EOFError
-        self.outgoing.put_nowait(frame)
+        await self.outgoing.put(frame)
 
     async def receive(self) -> Frame:
         if self.eof:
@@ -36,7 +36,7 @@ class MemoryPort:
     async def close(self) -> None:
         if not self.closed:
             self.closed = True
-            self.outgoing.put_nowait(None)
+            await self.outgoing.put(None)
 
     def check_drained(self) -> None:
         """After both peers return, only the EOF sentinel may be unread."""
@@ -48,8 +48,8 @@ class MemoryPort:
 
 
 def duplex() -> tuple[MemoryPort, MemoryPort]:
-    up: asyncio.Queue[Frame | None] = asyncio.Queue()
-    down: asyncio.Queue[Frame | None] = asyncio.Queue()
+    up: asyncio.Queue[Frame | None] = asyncio.Queue(8)
+    down: asyncio.Queue[Frame | None] = asyncio.Queue(8)
     return MemoryPort(down, up), MemoryPort(up, down)
 
 
@@ -92,12 +92,24 @@ class Peer:
         return message
 
     async def _step(self, event: Event) -> None:
+        abort = self.role == "D" and (
+            (isinstance(event, Do) and event.action == "cancel")
+            or (isinstance(event, Receive) and event.message["type"] == "cancel")
+        )
+        if abort:
+            self.trace.mark("device_abort_received")
         result = self.model.step(event, self.trace.clock.now // 1000)
+        if abort:
+            assert not self.model.active
+            self.trace.mark("device_abort_turn_fenced")
+            assert not self.model.queue
+            self.trace.mark("device_abort_output_dropped")
+            assert not any(self.model.streams.values())
+            self.trace.mark("device_abort_local_work_stopped")
         assert result.verdict == "accept", result.rule
         if isinstance(event, Receive):
             sender = "S" if self.role == "D" else "D"
             message = event.message
-            self.trace.wire.append(f"{sender}.{message['type']}")
             self._observe(sender, message)
         for effect in result.effects:
             match effect["effect"]:
@@ -105,10 +117,6 @@ class Peer:
                     message = effect["message"]
                     self._observe(self.role, message)
                     await self.port.send(encode(message, self.model.sid))
-                    if message["type"] == "cancelled":
-                        self.trace.ack_at = self.trace.clock.now + 1
-                case "queue":
-                    self.trace.queued += 1
                 case "play":
                     self.trace.played += effect["samples"]
                 case "show":

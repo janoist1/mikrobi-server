@@ -7,10 +7,11 @@ import aiohttp
 import pytest
 from aiohttp import web
 
+from tests.harness.contracts import Port
 from tests.harness.fixtures import Run
 from tests.harness.loopback import WebSocketPort, application, health, wss
-from tests.harness.reference import serve
-from tests.harness.scenario import drive
+from tests.harness.reference import Reference
+from tests.harness.scenario import session as run_session
 from tests.harness.transport import decode, encode
 from tests.pr_005.model import Outcome
 from tests.pr_005.roles import Device
@@ -39,12 +40,13 @@ def test_reject_other_major() -> None:
 async def test_loopback_http_and_websocket() -> None:
     """Exercise both halves of the post-TLS binding without storing a test key."""
     run = Run("normal", seed=5)
-    done: asyncio.Future[Exception | None] = asyncio.get_running_loop().create_future()
+    accepted: asyncio.Future[Port] = asyncio.get_running_loop().create_future()
+    finished = asyncio.Event()
 
     async def probe(request: web.Request) -> web.Response:
         return web.Response(status=204)
 
-    app = application(run, serve, done)
+    app = application(accepted, finished)
     app.router.add_get("/readyz", probe)
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
@@ -56,11 +58,12 @@ async def test_loopback_http_and_websocket() -> None:
             async with session.ws_connect(
                 f"ws://127.0.0.1:{port}/mikrobi/v1/", protocols=("mikrobi.v1",)
             ) as ws:
-                await drive(WebSocketPort(ws), run)
-            assert await done is None
+                await run_session(run, WebSocketPort(ws), await accepted, Reference())
+            finished.set()
             async with session.get(f"http://127.0.0.1:{port}/mikrobi/v1/") as repeat:
                 assert repeat.status == 409
     finally:
+        finished.set()
         await runner.cleanup()
     assert run.trace.played == 480 and run.active == 0
 

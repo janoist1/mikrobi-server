@@ -57,14 +57,14 @@ async def test_scripted_completion(fault: Fault) -> None:
 
 
 @pytest.mark.parametrize("applied", [False, True])
-def test_ambiguous_effect_is_single_dispatch(applied: bool) -> None:
+def test_ambiguous_double_exposes_retries(applied: bool) -> None:
     ledger = Journal(7, ambiguous=applied)
     with pytest.raises(Ambiguous):
         ledger.apply(7, 1)
     with pytest.raises(Ambiguous):
         ledger.apply(7, 1)
-    assert ledger.attempts == [1]
-    assert ledger.committed == ([1] if applied else [])
+    assert ledger.attempts == [1, 1]
+    assert ledger.committed == ([1, 1] if applied else [])
 
 
 @pytest.mark.asyncio
@@ -97,3 +97,39 @@ async def test_single_clock_driver() -> None:
     results = await asyncio.gather(clock.advance(9), clock.advance(3), return_exceptions=True)
     assert results[0] is None and isinstance(results[1], RuntimeError)
     assert clock.now == 9
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("hops", range(1, 11))
+async def test_ready_queue_hops(hops: int) -> None:
+    clock = Clock()
+    fired: list[int] = []
+
+    async def work(n: int) -> None:
+        if n:
+            q: asyncio.Queue[int] = asyncio.Queue()
+            asyncio.get_running_loop().call_soon(q.put_nowait, n - 1)
+            await asyncio.create_task(work(await q.get()))
+        else:
+            await clock.delay(7)
+            fired.append(clock.now)
+
+    worker = asyncio.create_task(work(hops))
+    await clock.advance(22)
+    assert fired == [7] and worker.done()
+
+
+@pytest.mark.asyncio
+async def test_bounded_both_directions() -> None:
+    a, b = duplex()
+    for sender, receiver in ((a, b), (b, a)):
+        assert 0 < sender.outgoing.maxsize <= 8
+        for _ in range(sender.outgoing.maxsize):
+            await sender.send("one")
+        extra = asyncio.create_task(sender.send("two"))
+        await Clock().advance(0)
+        assert not extra.done()
+        for _ in range(sender.outgoing.maxsize):
+            assert await receiver.receive() == "one"
+        await extra
+        assert await receiver.receive() == "two"
