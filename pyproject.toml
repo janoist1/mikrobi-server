@@ -97,6 +97,8 @@ branch_modules = [
     "src/mikrobi/media/output/pace.py",
     "src/mikrobi/media/output/stream.py",
     "src/mikrobi/metrics/trace.py",
+    "src/mikrobi/providers/tts/azure.py",
+    "src/mikrobi/providers/tts/resolver.py",
     "src/mikrobi/providers/asr/azure.py",
     "src/mikrobi/providers/asr/double.py",
     "src/mikrobi/providers/asr/phrases.py",
@@ -142,6 +144,8 @@ critical_patterns = [
     "mikrobi.sessions.*fenc*",
     "mikrobi.providers.asr",
     "mikrobi.providers.cancel",
+    "mikrobi.providers.tts.azure",
+    "mikrobi.providers.tts.resolver",
     "mikrobi.tools.registry",
     "mikrobi.providers.gateway.client",
     "mikrobi.providers.gateway.resolver",
@@ -305,6 +309,52 @@ critical_patterns = [
     "mikrobi.sessions.core",
 ]
 "mikrobi.providers" = ["asyncio.CancelledError", "asyncio.timeout", "typing.Protocol"]
+"mikrobi.providers.tts" = [
+    "asyncio.sleep",
+    "collections.abc.AsyncIterator",
+    "contextlib.asynccontextmanager",
+    "dataclasses.dataclass",
+    "mikrobi.__init__",
+    "mikrobi.sessions.core",
+    "numpy",
+    "numpy.typing.NDArray",
+    "typing.Any",
+    "typing.Protocol",
+]
+"mikrobi.providers.tts.resolver" = [
+    "aiohttp.ThreadedResolver",
+    "aiohttp.abc.ResolveResult",
+    "asyncio.Event",
+    "asyncio.Task",
+    "asyncio.TaskGroup",
+    "mikrobi.__init__",
+    "mikrobi.providers.tts",
+    "typing.Any",
+]
+"mikrobi.providers.tts.azure" = [
+    "aiohttp.ClientConnectionError",
+    "aiohttp.ClientHandlerType",
+    "aiohttp.ClientRequest",
+    "aiohttp.ClientResponse",
+    "aiohttp.ClientSession",
+    "aiohttp.ClientTimeout",
+    "aiohttp.DummyCookieJar",
+    "aiohttp.TCPConnector",
+    "aiohttp.abc.AbstractStreamWriter",
+    "aiohttp.connector.Connection",
+    "asyncio.Event",
+    "asyncio.Task",
+    "asyncio.TaskGroup",
+    "asyncio.sleep",
+    "collections.abc.AsyncIterator",
+    "contextlib.asynccontextmanager",
+    "dataclasses.dataclass",
+    "mikrobi.__init__",
+    "mikrobi.providers.tts",
+    "mikrobi.providers.tts.resolver",
+    "mikrobi.sessions.core",
+    "typing.Any",
+]
 "mikrobi.providers.asr" = [
     "asyncio.Event",
     "asyncio.Task",
@@ -398,6 +448,7 @@ critical_patterns = [
 
 [tool.mikrobi.quality.adapter_imports]
 # Exact repository file paths and exact imported modules or members.
+"src/mikrobi/providers/tts/azure.py" = ["asyncio.create_connection"]
 "src/mikrobi/runtime_workers/process.py" = [
     "asyncio.create_subprocess_exec",
     "asyncio.subprocess",

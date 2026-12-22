@@ -353,6 +353,8 @@ Adapt the existing gateway, stable Hungarian persona, dynamic context, streamed 
 
 **Own** `src/mikrobi/providers/tts/`
 
+**Status** Implemented in W1, see [evidence](evidence/SV-015.md).
+
 Port sentence splitting, pronunciation and robot timbre to Azure streaming SSML. Reuse an HTTP pool and handle partial or empty PCM.
 
 - **Accept** Dates, numbers and abbreviations stay intelligible. No truncation on odd chunk sizes, no stranded producer on abort. Report first request and PCM.
