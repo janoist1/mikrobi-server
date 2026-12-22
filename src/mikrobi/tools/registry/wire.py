@@ -1,11 +1,14 @@
-"""Base method refinement for services-v1.0. Preserve numeric spelling until validation."""
+"""JSON text of calls and results. Number spelling is checked before conversion loses it."""
 
+from collections.abc import Callable
 from json import dumps, loads
-from math import isfinite
-
-from .types import Call, Code, Result, Status, Volume
 
 type Object = dict[str, object]
+
+UINT32 = 0xFFFFFFFF
+FRAME_BYTES = 8192
+# Leaves room for the longest call envelope. Canonical text is never longer than its source.
+ARGS_BYTES = FRAME_BYTES - 512
 
 
 def opaque(value: object) -> bool:
@@ -17,111 +20,78 @@ def opaque(value: object) -> bool:
     )
 
 
+def canonical(value: Object) -> str:
+    """Equal text means equal by type and value, whatever the member order."""
+    return dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
 def _unique(items: list[tuple[str, object]]) -> Object:
-    obj = dict(items)
-    if len(obj) != len(items):
+    members = dict(items)
+    if len(members) != len(items):
         raise ValueError
-    return obj
+    return members
+
+
+def _refuse(token: str) -> object:
+    raise ValueError
+
+
+def _digits(token: str) -> int:
+    if not token.isdigit() or int(token) > UINT32:
+        raise ValueError
+    return int(token)
 
 
 def _integer(token: str) -> int | float:
-    # Preserve -0 as a non-integer, even in optional fields.
-    return int(token) if token != "-0" else -0.0
+    return -0.0 if token == "-0" else int(token)
+
+
+def _object(
+    raw: str, limit: int, integer: Callable[[str], object], other: Callable[[str], object]
+) -> Object | None:
+    try:
+        if len(raw.encode()) > limit:
+            return None
+        value = loads(
+            raw,
+            object_pairs_hook=_unique,
+            parse_int=integer,
+            parse_float=other,
+            parse_constant=_refuse,
+        )
+    except (ValueError, RecursionError):
+        return None
+    return value if isinstance(value, dict) else None
 
 
 def _bounded(value: object, depth: int) -> bool:
-    if isinstance(value, dict):
-        return depth <= 8 and all(
-            _bounded(k, depth + 1) and _bounded(v, depth + 1) for k, v in value.items()
-        )
+    """ENV string, array and depth limits. A lone surrogate has no UTF-8 form."""
+    if isinstance(value, str):
+        try:
+            return len(value.encode()) <= 2048
+        except ValueError:
+            return False
     if isinstance(value, list):
         return depth <= 8 and len(value) <= 64 and all(_bounded(v, depth + 1) for v in value)
-    if isinstance(value, str):
-        return len(value.encode()) <= 2048
-    return not isinstance(value, int | float) or isfinite(value)
+    if isinstance(value, dict):
+        return depth <= 8 and all(_bounded(v, depth + 1) for pair in value.items() for v in pair)
+    return True
 
 
-def _object(raw: bytes) -> Object | None:
-    if type(raw) is not bytes or len(raw) > 8192:
+def parse_args(raw: str) -> Object | None:
+    """Every number anywhere must be a digit-only uint32. The object is a member of the call."""
+    args = _object(raw, ARGS_BYTES, _digits, _refuse)
+    return args if args is not None and _bounded(args, 2) else None
+
+
+def parse_result(raw: str) -> Object | None:
+    """The common envelope. Members without a meaning here, `turn` included, are not read."""
+    answer = _object(raw, FRAME_BYTES, _integer, float)
+    if answer is None or answer.get("type") != "result" or not opaque(answer.get("id")):
         return None
-    try:
-        value = loads(raw.decode(), object_pairs_hook=_unique, parse_int=_integer)
-        if isinstance(value, dict) and _bounded(value, 1):
-            return value
-    except (ValueError, RecursionError, OverflowError):
-        pass
-    return None
+    return answer if type(answer.get("v")) is int and answer["v"] == 1 else None
 
 
-def _level(args: object) -> int | None:
-    if isinstance(args, dict) and args.keys() == {"level"}:
-        level = args["level"]
-        if type(level) is int and 0 <= level <= 100:
-            return level
-    return None
-
-
-def proposal(name: str, raw: bytes) -> Status | Volume | None:
-    args = _object(raw)
-    if name == "status" and args == {}:
-        return Status()
-    if name == "volume" and (level := _level(args)) is not None:
-        return Volume(level)
-    return None
-
-
-def completion(call: Call, raw: bytes) -> Result | None:
-    """Only session-level, matching terminal answers can settle the bound worker."""
-    obj = _object(raw)
-    if (
-        not obj
-        or obj.get("type") != "result"
-        or type(obj.get("v")) is not int
-        or obj["v"] != 1
-        or obj.get("sid") != call.sid
-        or obj.get("id") != call.id
-        or "turn" in obj
-    ):
-        return None
-    status, data = obj.get("status"), obj.get("data")
-    if status == "failed" and "data" not in obj:
-        return Result(Code.FAILED)
-    if status == "ok" and (level := _level(data)) is not None:
-        return Result(Code.OK, level=level)
-    if isinstance(call.method, Volume):
-        if status == "ok" and ("data" not in obj or data == {}):
-            return Result(Code.OK, empty_data=data == {})
-        if status == "unknown" and "data" not in obj:
-            return Result(Code.UNKNOWN)
-        if status == "accepted" and isinstance(data, dict) and data.keys() == {"job_id"}:
-            job = data["job_id"]
-            if isinstance(job, str) and opaque(job):
-                return Result(Code.ACCEPTED, job_id=job)
-    return None
-
-
-def encode_call(call: Call) -> bytes:
-    method = call.method
-    args = {"level": method.level} if isinstance(method, Volume) else {}
-    return dumps(
-        dict(
-            type="call",
-            v=1,
-            sid=call.sid,
-            id=call.id,
-            name=method.name,
-            args=args,
-            ttl_ms=call.ttl_ms,
-        )
-    ).encode()
-
-
-def encode_result(result: Result, sid: str, identifier: str) -> bytes:
-    obj: Object = dict(type="result", v=1, sid=sid, id=identifier, status=result.status)
-    if result.level is not None:
-        obj["data"] = {"level": result.level}
-    elif result.job_id is not None:
-        obj["data"] = {"job_id": result.job_id}
-    elif result.empty_data:
-        obj["data"] = {}
-    return dumps(obj).encode()
+def encode_call(sid: str, identifier: str, name: str, args: str, ttl_ms: int) -> str:
+    call: Object = dict(type="call", v=1, sid=sid, id=identifier, name=name)
+    return canonical(call | dict(args=loads(args), ttl_ms=ttl_ms))

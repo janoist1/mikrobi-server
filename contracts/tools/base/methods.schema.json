@@ -2,31 +2,17 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$defs": {
     "level": {"type":"integer","minimum":0,"maximum":100},
-    "volume": {
+    "status.args": {"type":"object","additionalProperties":false},
+    "status.ok": {"type":"object","properties":{"level":{"$ref":"#/$defs/level"}},"required":["level"]},
+    "volume.args": {
       "type":"object","properties":{"level":{"$ref":"#/$defs/level"}},
       "required":["level"],"additionalProperties":false
     },
-    "status": {"type":"object","additionalProperties":false},
-    "observed": {
-      "type":"object","properties":{"status":{"const":"ok"},"data":{"$ref":"#/$defs/volume"}},
-      "required":["status","data"]
-    },
-    "statusResult": {
-      "anyOf":[{"$ref":"#/$defs/observed"},{"$ref":"#/$defs/failed"}]
-    },
-    "failed": {
-      "type":"object","properties":{"status":{"const":"failed"},"data":false},"required":["status"]
-    },
-    "volumeResult": {
-      "anyOf":[
-        {"$ref":"#/$defs/failed"},
-        {"type":"object","properties":{"status":{"const":"unknown"},"data":false},"required":["status"]},
-        {"type":"object","properties":{"status":{"const":"ok"},"data":{"anyOf":[{"$ref":"#/$defs/status"},{"$ref":"#/$defs/volume"}]}},"required":["status"]},
-        {"type":"object","properties":{"status":{"const":"accepted"},"data":{
-          "type":"object","properties":{"job_id":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,64}(?![\\s\\S])"}},
-          "required":["job_id"],"additionalProperties":false
-        }},"required":["status","data"]}
-      ]
+    "volume.ok": {"type":"object","properties":{"level":{"$ref":"#/$defs/level"}}},
+    "accepted": {
+      "type":"object",
+      "properties":{"job_id":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,64}(?![\\s\\S])"}},
+      "required":["job_id"]
     }
   }
 }

@@ -1,6 +1,5 @@
-"""Typed server inputs and immutable responses. Never log proposals or wire values."""
+"""Owner inputs, handles and outcomes."""
 
-from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -10,6 +9,8 @@ from mikrobi.identity.principals import Redacted
 
 @dataclass(frozen=True, slots=True, eq=False, repr=False)
 class Peer(Redacted):
+    """One connected device. `advertised` comes from the device, `allowed` from its policy."""
+
     admission: Admission
     sid: str
     negotiated: frozenset[str] = frozenset()
@@ -17,28 +18,11 @@ class Peer(Redacted):
     allowed: frozenset[str] = frozenset()
 
 
-@dataclass(frozen=True, slots=True, repr=False)
-class Status(Redacted):
-    name = "status"
+@dataclass(frozen=True, slots=True)
+class Ticket:
+    """Names a reservation. It grants nothing without the peer that made it."""
 
-
-@dataclass(frozen=True, slots=True, repr=False)
-class Volume(Redacted):
-    level: int
-    name = "volume"
-
-
-@dataclass(frozen=True, slots=True, repr=False)
-class Call(Redacted):
-    sid: str
     id: str
-    method: Status | Volume
-    ttl_ms: int
-
-
-@dataclass(frozen=True, slots=True, eq=False, repr=False)
-class Ticket(Redacted):
-    call: Call
     deadline_ms: int
 
 
@@ -55,10 +39,7 @@ class Code(StrEnum):
 
 @dataclass(frozen=True, slots=True, repr=False)
 class Result(Redacted):
+    """`data` is the JSON text of the validated members, None if there are none."""
+
     status: Code
-    level: int | None = None
-    job_id: str | None = None
-    empty_data: bool = False
-
-
-type Worker = Callable[[Ticket, Callable[[bytes], None]], None]
+    data: str | None = None

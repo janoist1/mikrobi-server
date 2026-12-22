@@ -1,24 +1,27 @@
-"""SV-023 interface 1. One Registry per simulated device on the session owner loop.
+"""SV-023 interface 1. One Registry per service and board, called only on the event loop thread.
 
-Preconditions
-* The owner supplies one monotonic ms clock and a pure current(Peer) predicate checking
-  socket identity, live turn fence if applicable, and AccessControl.is_current(admission).
-  Replace the peer on any policy or advertised capability change. Never derive it from a call.
-* Pass only a complete proposal (name and original UTF-8 argument bytes) to reserve.
-  Only the owner sets TTL, retry ID or readback target. A ticket is private to the owner.
-* Registered doubles make one synchronous nonblocking handoff. Deliver result bytes through
-  the supplied callback on this loop. Drive expire at deadlines, also when idle.
+Owner obligations
+* Build Peer from the admission, the selected capabilities, the device's `capabilities` message
+  and the household policy. Pass a new Peer when any of them changes. Never derive it from a call.
+* Pass AccessControl.is_current as `current`. Pass a `live` test per call that is bound to the
+  turn or socket fence of the intent. Both are pure and nonblocking.
+* `run` never repeats, also not after a process restart. Draw it at random. IDs start with it.
+* Pass argument and result text as received. A JSON round trip hides `-0` and duplicate members.
+* `send` hands one control to the peer's ordered writer without blocking. False means that nothing
+  was or will be written. If it raises, the device may still get the call.
+* Answer UNKNOWN with a readback, see `unresolved`. Never reserve the same intent again.
 
-Postconditions and invariants
-* Check scope before lookup and again at claim. Denial, invalid shape and saturation
-  consume no ID or slot. No dispatch right escapes on a retry. Only a fresh ticket can
-  be claimed, once, strictly before its original deadline. Reads never enter replay.
-* Cancel before claim fails. Once claimed, cancellation withdraws local interest only.
-  Only the bound completion can settle a claim. A claimed write without a definitive
-  answer becomes unknown at expiry or simulated restart. Late answers cannot change it.
-* Poll only while live. Recheck the turn fence before emitting any response. An authorized
-  retry returns the saved outcome even after reconnect. Only fresh explicit status readback
-  clears the reconciliation requirement. The stored unknown remains unknown.
-* Preserve this instance and its ID counter across reconnect and simulated restart.
-  SV-025 owns durable transactions before any external effects can be enabled.
+Guarantees
+* Scope, board, currency, capability and policy are checked before any lookup, and again before
+  the handoff. A ledger is keyed by (household, device). Only the same whole scope sees outcomes.
+* A refusal stores nothing. A reserved operation is handed over at most once, strictly before its
+  deadline and only while its intent is live. Nothing here ever resends.
+* Per device and mutating method at most one operation is open or unresolved. Others are BUSY.
+* The first terminal outcome is final. Without a definitive answer a claimed mutation is UNKNOWN
+  at its deadline. An answer observed before the deadline counts, a later one does not.
+* The call carries the TTL that is left at handoff, so device and server share one deadline up to
+  transport delay. A readback follows the expired call on the same ordered writer.
+* Every method first applies due deadlines. `expire` only frees the memory of idle devices.
+
+State lives in this process. SV-025 adds the durable record before any real effect is enabled.
 """

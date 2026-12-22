@@ -4,25 +4,39 @@
   "voice_digest":"5da8255984d1b8958cba6cad7c2756659f00225efa37668fb795c3a41858f7f0",
   "positive":[
     {
-      "call":{"type":"call","v":1,"sid":"s1","id":"1","name":"volume","args":{"level":25},"ttl_ms":10},
-      "result":{"type":"result","v":1,"sid":"s1","id":"1","status":"ok","data":{"level":25}}
+      "call":{"type":"call","v":1,"sid":"s1","id":"r-1","name":"volume","args":{"level":25},"ttl_ms":10},
+      "result":{"type":"result","v":1,"sid":"s1","id":"r-1","status":"ok","data":{"level":25}}
     },
     {
-      "call":{"type":"call","v":1,"sid":"s1","id":"2","name":"status","args":{},"ttl_ms":30000},
-      "result":{"type":"result","v":1,"sid":"s1","id":"2","status":"ok","data":{"level":25}}
+      "call":{"type":"call","v":1,"sid":"s1","id":"r-2","name":"status","args":{},"ttl_ms":30000},
+      "result":{"type":"result","v":1,"sid":"s1","id":"r-2","status":"ok","data":{"level":25}}
     },
     {
-      "call":{"type":"call","v":1,"sid":"s1","id":"3","name":"volume","args":{"level":0},"ttl_ms":1},
-      "result":{"type":"result","v":1,"sid":"s1","id":"3","status":"accepted","data":{"job_id":"j"}}
+      "call":{"type":"call","v":1,"sid":"s1","id":"r-3","name":"volume","args":{"level":0},"ttl_ms":1},
+      "result":{"type":"result","v":1,"sid":"s1","id":"r-3","status":"ok"}
+    },
+    {
+      "call":{"type":"call","v":1,"sid":"s1","id":"r-4","name":"volume","args":{"level":100},"ttl_ms":1},
+      "result":{"type":"result","v":1,"sid":"s1","id":"r-4","status":"accepted","data":{"job_id":"j"}}
     }
   ],
   "denied":[
     {"name":"status","args":{"level":1},"expect":"invalid"},
+    {"name":"volume","args":{},"expect":"invalid"},
     {"name":"volume","args":{"level":true},"expect":"invalid"},
+    {"name":"volume","args":{"level":"1"},"expect":"invalid"},
     {"name":"volume","args":{"level":101},"expect":"invalid"},
     {"name":"volume","args":{"level":1,"command":"x"},"expect":"invalid"},
     {"name":"audio.set","args":{},"expect":"denied"},
     {"name":"execute","args":{},"expect":"denied"}
+  ],
+  "answers":[
+    {"status":"failed","mutation":"failed","read":"failed"},
+    {"status":"busy","mutation":"failed","read":"failed"},
+    {"status":"denied","mutation":"failed","read":"failed"},
+    {"status":"invalid","mutation":"failed","read":"failed"},
+    {"status":"unknown","mutation":"unknown","read":"failed"},
+    {"status":"pending","mutation":"pending","read":"pending"}
   ],
   "restart":[
     {"before":"reserved","after":"failed"},

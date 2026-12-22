@@ -92,6 +92,9 @@ branch_modules = [
     "src/mikrobi/sessions/core/ports.py",
     "src/mikrobi/sessions/core/session.py",
     "src/mikrobi/sessions/core/writer.py",
+    "src/mikrobi/tools/registry/methods.py",
+    "src/mikrobi/tools/registry/registry.py",
+    "src/mikrobi/tools/registry/wire.py",
     "src/mikrobi/sessions/resume/ownership.py",
     "src/mikrobi/sessions/resume/records.py",
     "src/mikrobi/sessions/resume/telemetry.py",
@@ -112,6 +115,7 @@ critical_patterns = [
     "mikrobi.sessions.*abort*",
     "mikrobi.sessions.*fenc*",
     "mikrobi.providers.cancel",
+    "mikrobi.tools.registry",
     "mikrobi.providers.gateway.client",
     "mikrobi.providers.gateway.resolver",
 ]
@@ -290,11 +294,11 @@ critical_patterns = [
 "mikrobi.tools" = ["collections.abc.Callable", "typing.Protocol"]
 "mikrobi.tools.registry" = [
     "collections.abc.Callable",
+    "collections.abc.Iterable",
     "dataclasses.dataclass",
     "enum.StrEnum",
     "json.dumps",
     "json.loads",
-    "math.isfinite",
     "mikrobi.__init__",
     "mikrobi.identity",
 ]

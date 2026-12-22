@@ -1,22 +1,33 @@
 # SV-023 · Base methods, interface 1
 
-SIM-only refinement of [services-v1.0](../../services/README.md). Pins and examples are
-in [cases.json](cases.json). No wire additions or advertised production capability.
+Refines [services-v1.0](../../services/README.md) for `status` and `volume`. No wire
+additions. No capability is enabled in production by this folder. Pins and examples
+are in [cases.json](cases.json).
 
-Apply the frozen voice schema and ENV bounds first. S sends a session-level
-`call` with `tools`, D answers with `result`, each at most 8,192 bytes.
-The original 1–30,000 ms call TTL includes queue time and the answer.
-Apply [methods.schema.json](methods.schema.json) by method to args and
-by method plus `Result` to terminal worker envelopes. `status` reads the current
-volume percentage. `volume` sets an absolute percentage. Require unsigned
-decimal integer tokens before conversion. Admission refusals and pending
-replays use the common statuses without data. Return only typed outcomes
-to dialogue. Never interpret result content as another action.
+| Method | Class | `args` | `data` on `ok` | Readback |
+|---|---|---|---|---|
+| `status` | read | none | `level`, current volume in percent | |
+| `volume` | mutation | `level`, absolute percent | optional `level` | `status` |
 
-A server retry queries the original effect ID and body. It never resends.
-Even the largest TTL expires before the E2 retry ceiling. Unknown requires
-an explicit status readback for that ID. A successful observation reports
-current state without inferring the original outcome. Keep unresolved records
-until readback. The in-memory double holds 64 mutations per device and restarts
-the 900 s retention interval on simulated restart. Real persistence belongs to
-SV-025. Device checkpoint and lost-ledger handling stay with the device owner.
+S sends a `call` without `turn`, D answers with one `result`. Both need `tools` and hold
+at most 8,192 bytes. Apply the frozen voice schema and ENV bounds first, then the
+definitions `<method>.args`, `<method>.ok` and `accepted` in
+[methods.schema.json](methods.schema.json). Check that every number in `args` is spelled
+in digits before converting it. S reads no other member of `data`, so a later revision
+can add some.
+
+**TTL.** `ttl_ms` on the wire is what is left of the 1–30,000 ms budget at handoff. S
+takes no answer at or after that deadline. S never sends an operation twice, which is
+stricter than the E2 window.
+
+**Outcomes at S** are listed under `answers`. D stores nothing when it refuses (E3), so
+to a sender without resends a refusal means `failed`. `pending` and a malformed `ok`
+settle nothing. A mutation without a definitive answer is `unknown` at the deadline.
+
+**Readback.** An unknown mutation keeps further calls of its method `busy` until a
+`status` call that was reserved for that operation returns `ok`. The operation itself
+stays `unknown`. A repeated request for it returns that.
+
+**Restart.** See `restart` for the S side of an operation that was open when S stopped.
+SV-025 owns durable S records and D's checkpoint stays with the device owner. Scope epochs
+restart with the process, so durable records need their own revocation boundary.

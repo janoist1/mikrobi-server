@@ -1,403 +1,431 @@
-"""SV-023. Exercise the public boundary with synthetic, deliberately delayed doubles."""
+"""Scope, single dispatch, deadline and readback rules, one at a time."""
 
-from collections.abc import Callable
 from dataclasses import replace
-from json import dumps, loads
-from pathlib import Path
 from typing import Any
 
 import pytest
-from hypothesis import given
-from hypothesis import strategies as st
 
-from mikrobi.identity.admission import Admission
-from mikrobi.identity.principals import DemoPrincipal, RobotPrincipal, Scope, SimPrincipal
-from mikrobi.tools.registry.registry import Registry
-from mikrobi.tools.registry.types import Code, Peer, Result, Status, Ticket, Volume
-from mikrobi.tools.registry.wire import encode_call, encode_result
-from tools.schema.validator import Schema, parse
+from mikrobi.identity.directory import Household
+from mikrobi.identity.principals import Board, DemoPrincipal, RobotPrincipal
+from mikrobi.tools.registry.methods import STATUS, VOLUME
+from mikrobi.tools.registry.registry import READ_KEEP_MS, RETENTION_MS, Registry
+from mikrobi.tools.registry.types import Code, Peer, Result, Ticket
+from tests.sv_005.service import Service
+from tests.sv_023.test_wire import CASES
+from tests.sv_023.world import ARGS, METHODS, OWNER, TOOLS, TTL, World, peer
 
-BASE = Path("contracts/tools/base")
-CASES = loads((BASE / "cases.json").read_bytes())
-OWNER = Scope("p1", "d1", "h1", 1)
-TOOLS = frozenset({"tools"})
-METHODS = frozenset({"status", "volume"})
-SIM = SimPrincipal(OWNER, TOOLS)
-PEER = Peer(Admission(SIM), "s1", TOOLS, METHODS, METHODS)
-ARGS = b'{"level":25}'
+DENIED = Result(Code.DENIED)
+INVALID = Result(Code.INVALID)
+BUSY = Result(Code.BUSY)
 
-
-class Device:
-    def __init__(self) -> None:
-        self.now = 0
-        self.peer = PEER
-        self.sent: list[Ticket] = []
-        self.callbacks: list[Callable[[bytes], None]] = []
-        self.registry = Registry(
-            OWNER, lambda: self.now, self.current, status=self.send, volume=self.send
-        )
-
-    def current(self, peer: Peer) -> bool:
-        return peer is self.peer
-
-    def send(self, ticket: Ticket, done: Callable[[bytes], None]) -> None:
-        self.sent.append(ticket)
-        self.callbacks.append(done)
-
-    def reserve(self, *, read: bool = False, target: str | None = None) -> Ticket:
-        result = self.registry.reserve(
-            self.peer,
-            "status" if read else "volume",
-            b"{}" if read else ARGS,
-            10,
-            readback_for=target,
-        )
-        assert isinstance(result, Ticket)
-        return result
-
-    def retry(self, ticket: Ticket) -> Ticket | Result:
-        return self.registry.reserve(self.peer, "volume", ARGS, 10, retry_id=ticket.call.id)
-
-    def answer(self, i: int = 0, **changes: object) -> None:
-        call = self.sent[i].call
-        data = dict(type="result", v=1, sid=call.sid, id=call.id, status="ok")
-        self.callbacks[i](dumps(data | changes).encode())
+FOREIGN = {
+    "household": peer(replace(OWNER, household="h2")),
+    "device": peer(replace(OWNER, device="d2")),
+}
+REFUSED = {
+    "robot": peer(kind=RobotPrincipal),
+    "demo": peer(kind=DemoPrincipal),
+    "no-household": peer(replace(OWNER, household="")),
+    "no-device": peer(replace(OWNER, device="")),
+    "policy": peer(features=frozenset()),
+    "negotiation": peer(negotiated=frozenset()),
+    "advertised": peer(advertised=frozenset({"status"})),
+    "allowed": peer(allowed=frozenset({"status"})),
+    "no-readback": peer(advertised=frozenset({"volume"})),
+    "sid": peer(sid=""),
+}
 
 
-def test_typed_roundtrip() -> None:
-    device = Device()
-    service = Path("contracts/services")
-    assert loads((service / "lock.json").read_bytes()) == {
-        k: CASES[k] for k in ("service_revision", "digest", "voice_digest")
-    }
-    methods = Schema(loads((BASE / "methods.schema.json").read_bytes()))
-    voice = Schema(loads(Path("contracts/schema/control.schema.json").read_bytes()))
-    catalog = loads((service / "catalog.json").read_bytes())["call"]["registry"]
-    assert catalog["status"] == "read" and catalog["volume"] == "mutation"
-    for i, vector in enumerate(CASES["positive"]):
-        call, answer = vector["call"], vector["result"]
-        name = call["name"]
-        assert methods.matches(call["args"], name) and methods.matches(answer, name + "Result")
-        assert voice.matches(call, "S") and voice.matches(answer, "D")
-        ticket = device.registry.reserve(PEER, name, dumps(call["args"]).encode(), call["ttl_ms"])
-        assert isinstance(ticket, Ticket)
-        assert device.registry.dispatch(ticket)
-        assert parse(encode_call(device.sent[i].call)) == call
-        device.callbacks[i](dumps(answer).encode())
-        outcome = device.registry.poll(PEER, ticket)
-        assert parse(encode_result(outcome, PEER.sid, ticket.call.id)) == answer
+@pytest.mark.parametrize("other", FOREIGN.values(), ids=FOREIGN)
+def test_other_scope_sees_and_changes_nothing(other: Peer) -> None:
+    world = World()
+    world.online.add(other.admission)
+    waiting = world.reserve()
+    assert not world.registry.dispatch(other, waiting)
+    world.registry.cancel(other, waiting)
+    assert world.status(waiting) is Code.PENDING
+    assert world.registry.dispatch(world.home, waiting)
+    assert not world.answer(waiting, by=other)
+    assert world.status(waiting) is Code.PENDING
+    assert world.registry.poll(other, waiting) == DENIED
+    assert world.retry(waiting, by=other) == INVALID
+    world.now = TTL
+    assert world.registry.unresolved(world.home) == {waiting: "status"}
+    assert world.registry.unresolved(other) == {}
+    assert world.try_reserve("status", by=other, readback_for=waiting) == INVALID
+    # The uncertain effect of one device does not hold up another.
+    own = world.start(by=other)
+    assert own != waiting
+    assert world.answer(own, by=other)
+    assert world.registry.unresolved(world.home) == {waiting: "status"}
+    assert [to for to, _ in world.sent] == [world.home, other]
 
 
-def test_closed_methods() -> None:
-    d = Device()
-    empty = Registry(OWNER, lambda: 0, d.current)
-    assert empty.reserve(PEER, "volume", ARGS, 10) == Result(Code.DENIED)
-    for case in CASES["denied"]:
-        result = d.registry.reserve(PEER, case["name"], dumps(case["args"]).encode(), 10)
-        assert isinstance(result, Result) and result.status == case["expect"]
-    assert d.reserve().call.id == "1"
-    assert not d.sent
+@pytest.mark.parametrize("other", REFUSED.values(), ids=REFUSED)
+def test_default_deny_before_validation_and_lookup(other: Peer) -> None:
+    world = World()
+    identifier = world.start()
+    world.online.add(other.admission)
+    for args in (ARGS, "broken"):
+        assert world.try_reserve(args=args, by=other) == DENIED
+        assert world.retry(identifier, args=args, by=other) == DENIED
+    assert world.registry.poll(other, identifier) == DENIED
+    assert not world.registry.dispatch(other, identifier)
+    assert not world.answer(identifier, by=other)
+    world.registry.cancel(other, identifier)
+    assert len(world.sent) == 1 and world.status(identifier) is Code.PENDING
 
 
-@pytest.mark.parametrize(
-    "token",
-    [
-        "-0",
-        "-1",
-        "+1",
-        "1.0",
-        "1e0",
-        "01",
-        "true",
-        "null",
-        '"1"',
-        "4294967296",
-        "101",
-        "NaN",
-        "Infinity",
-        "{}",
-        "[]",
-    ],
-)
-def test_unsigned_digits(token: str) -> None:
-    d = Device()
-    raw = ('{"level":' + token + "}").encode()
-    assert d.registry.reserve(PEER, "volume", raw, 1) == Result(Code.INVALID)
-    assert not d.sent
+def test_connection_that_is_not_current() -> None:
+    world = World()
+    old = world.home
+    waiting = world.reserve()
+    world.reconnect(peer(sid="s2"))
+    assert world.try_reserve(by=old) == DENIED
+    assert world.registry.poll(old, waiting) == DENIED
+    assert world.registry.unresolved(old) == {}
+    assert not world.registry.dispatch(world.home, waiting)
+    assert not world.registry.dispatch(old, waiting)
+    assert world.status(waiting) is Code.FAILED and not world.sent
 
 
-@pytest.mark.parametrize(
-    "raw",
-    [
-        b'{"level":0,"le\\u0076el":1}',
-        b"[1]",
-        b'{"level":1',
-        b'{"level":1}{}',
-        b"\xff",
-        b" " * 8192 + ARGS,
-        b"[" * 2000 + b"]" * 2000,
-    ],
-    ids=["duplicate", "array", "partial", "two", "encoding", "size", "depth"],
-)
-def test_bad_proposal(raw: bytes) -> None:
-    d = Device()
-    assert d.registry.reserve(PEER, "volume", raw, 1) == Result(Code.INVALID)
-    assert d.reserve().call.id == "1" and not d.sent
+def test_answer_belongs_to_the_connection_that_asked() -> None:
+    world = World()
+    old = world.home
+    identifier = world.start()
+    world.reconnect(peer(sid="s1"))
+    assert not world.answer(identifier, by=old) and not world.answer(identifier)
+    assert world.status(identifier) is Code.PENDING
+    world.now = TTL
+    assert world.status(identifier) is Code.UNKNOWN
 
 
-@pytest.mark.parametrize("ttl", [0, -1, True, 30001, 1.0, "10"])
-def test_bad_ttl(ttl: Any) -> None:
-    d = Device()
-    assert d.registry.reserve(PEER, "volume", ARGS, ttl) == Result(Code.INVALID)
+def test_revoked_epoch_gets_no_outcome_but_keeps_the_uncertainty() -> None:
+    world = World()
+    done = world.start()
+    assert world.answer(done)
+    lost = world.start()
+    world.now = TTL
+    world.reconnect(peer(replace(OWNER, epoch=2), "s2"))
+    assert world.retry(done) == world.retry(lost) == INVALID
+    assert world.try_reserve() == BUSY
+    assert world.registry.unresolved(world.home) == {lost: "status"}
 
 
-@pytest.mark.parametrize(
-    "peer",
-    [
-        replace(PEER, admission=Admission(replace(SIM, scope=replace(OWNER, household="h2")))),
-        replace(PEER, admission=Admission(replace(SIM, scope=replace(OWNER, device="d2")))),
-        replace(PEER, admission=Admission(replace(SIM, scope=replace(OWNER, epoch=2)))),
-        replace(PEER, admission=Admission(DemoPrincipal())),
-        replace(PEER, admission=Admission(RobotPrincipal(OWNER, TOOLS))),
-        replace(PEER, admission=Admission(replace(SIM, features=frozenset()))),
-        replace(PEER, sid=""),
-        replace(PEER, negotiated=frozenset()),
-        replace(PEER, advertised=frozenset()),
-        replace(PEER, allowed=frozenset()),
-    ],
-    ids=[
-        "household",
-        "device",
-        "epoch",
-        "demo",
-        "robot",
-        "policy",
-        "sid",
-        "negotiation",
-        "removed",
-        "acl",
-    ],
-)
-def test_scope_before_lookup(peer: Peer) -> None:
-    d = Device()
-    t = d.reserve()
-    assert d.registry.dispatch(t)
-    d.answer()
-    d.peer = peer
-    assert d.retry(t) == Result(Code.DENIED)
-    assert d.registry.reserve(peer, "volume", b"bad", 1) == Result(Code.DENIED)
-    assert d.registry.reserve(peer, "volume", ARGS, 1) == Result(Code.DENIED)
-    assert d.registry.poll(peer, t) == Result(Code.DENIED)
-    assert d.sent == [t]
+def test_policy_and_capability_are_checked_again_at_claim() -> None:
+    nothing: frozenset[str] = frozenset()
+    for change in ("allowed", "advertised", "negotiated"):
+        world = World()
+        identifier = world.reserve()
+        fields = dict.fromkeys(("negotiated", "advertised", "allowed")) | {change: nothing}
+        kept = {k: getattr(world.home, k) if v is None else v for k, v in fields.items()}
+        reduced = Peer(world.home.admission, world.home.sid, **kept)
+        assert not world.registry.dispatch(reduced, identifier)
+        assert world.status(identifier) is Code.FAILED
+        assert not world.registry.dispatch(world.home, identifier) and not world.sent
 
 
-def test_claim_rechecks_and_is_bound() -> None:
-    d = Device()
-    t = d.reserve()
-    other = Device()
-    foreign = other.reserve()
-    assert not d.registry.dispatch(foreign)
-    assert not d.registry.dispatch(replace(t))
-    d.registry.cancel(foreign)
-    d.peer = replace(PEER, sid="s2")
-    assert not d.registry.dispatch(t)
-    assert not d.sent
-    assert d.retry(t) == Result(Code.FAILED)
-    assert d.registry.reserve(PEER, "volume", ARGS, 1) == Result(Code.DENIED)
+def test_fenced_intent_is_withdrawn() -> None:
+    world = World()
+    first = world.reserve()
+    world.live = False
+    assert not world.registry.dispatch(world.home, first)
+    assert world.status(first) is Code.FAILED
+    world.live = True
+    assert not world.registry.dispatch(world.home, first)
+    # An abandoned reservation does not hold up the next turn.
+    turns = {1: True, 2: True}
+    world.reserve(live=lambda: turns[1])
+    assert world.try_reserve() == BUSY
+    turns[1] = False
+    second = world.start(live=lambda: turns[2])
+    turns[2] = False
+    # The claim survives the fence, but its outcome no longer reaches the turn.
+    assert world.status(second) is Code.PENDING
+    assert world.answer(second)
+    assert world.registry.poll(world.home, second) == DENIED
+    assert world.status(second) is Code.OK
+    assert len(world.sent) == 1
 
 
-def test_one_claim_and_replay() -> None:
-    d = Device()
-    t = d.reserve()
-    for stage in range(3):
-        expected = Result(Code.PENDING) if stage < 2 else Result(Code.ACCEPTED, job_id="j")
-        assert (
-            d.registry.reserve(d.peer, "volume", b'{ "level" : 25 }', 10, retry_id=t.call.id)
-            == expected
-        )
-        for name, args, ttl in [
-            ("volume", b'{"level":24}', 10),
-            ("volume", ARGS, 11),
-            ("status", b"{}", 10),
-        ]:
-            assert d.registry.reserve(d.peer, name, args, ttl, retry_id=t.call.id) == Result(
-                Code.INVALID
-            )
-        assert d.registry.dispatch(t) is (stage == 0)
+def test_duplicate_runs_once_and_returns_the_outcome() -> None:
+    world = World()
+    identifier = world.reserve()
+    accepted = Result(Code.ACCEPTED, '{"job_id":"j"}')
+    for stage, expected in enumerate([Result(Code.PENDING), Result(Code.PENDING), accepted]):
+        assert world.retry(identifier, args=' { "level" : 25 } ') == expected
+        for changed in (dict(args='{"level":24}'), dict(ttl_ms=11), dict(name="status", args="{}")):
+            assert world.retry(identifier, **changed) == INVALID
+        assert world.registry.dispatch(world.home, identifier) is (stage == 0)
         if stage == 1:
-            d.answer(status="accepted", data={"job_id": "j"})
-            d.answer(status="failed")
-            d.peer = replace(PEER, sid="s2")
-    assert d.sent == [t]
+            assert world.answer(identifier, status="accepted", data={"job_id": "j"})
+            assert not world.answer(identifier, status="failed")
+            world.reconnect(peer(sid="s2"))
+    assert len(world.sent) == 1
 
 
-def test_reads_are_fresh() -> None:
-    d = Device()
-    for level in range(101):
-        t = d.reserve(read=True)
-        assert t.call.method == Status()
-        assert d.registry.dispatch(t)
-        d.answer(-1, data={"level": level})
-        assert d.registry.poll(PEER, t) == Result(Code.OK, level=level)
-    assert len(d.sent) == 101
+def test_one_open_mutation_per_method() -> None:
+    world = World()
+    first = world.reserve()
+    assert world.try_reserve() == BUSY
+    assert world.registry.dispatch(world.home, first)
+    assert world.try_reserve(args='{"level":26}') == BUSY
+    world.reserve("status")
+    assert world.answer(first)
+    assert isinstance(world.try_reserve(), Ticket)
 
 
-def test_cancel_crossing() -> None:
-    d = Device()
-    t = d.reserve()
-    d.registry.cancel(t)
-    assert not d.registry.dispatch(t)
-    assert d.retry(t) == Result(Code.FAILED)
-    claimed = d.reserve()
-    assert d.registry.dispatch(claimed)
-    d.registry.cancel(claimed)
-    d.registry.cancel(t)
-    assert d.retry(claimed) == Result(Code.PENDING)
-    d.answer()
-    assert d.retry(claimed) == Result(Code.OK)
-    assert d.registry.poll(PEER, claimed) == Result(Code.DENIED)
-    assert d.sent == [claimed]
+def test_retry_never_reserves() -> None:
+    world = World()
+    read = world.reserve("status")
+    assert world.retry("r-9") == INVALID
+    assert world.retry(read, name="status", args="{}") == INVALID
+    assert not world.sent
 
 
-def test_expiry_and_readback() -> None:
-    d = Device()
-    waiting = d.reserve()
-    sent = d.reserve()
-    assert d.registry.dispatch(sent)
-    d.now = 9
-    assert d.retry(sent) == Result(Code.PENDING)
-    assert d.retry(waiting) == Result(Code.PENDING)
-    d.now = 10
-    d.answer()
-    assert not d.registry.dispatch(waiting)
-    assert d.retry(waiting) == Result(Code.FAILED)
-    assert d.retry(sent) == Result(Code.UNKNOWN)
-    key = sent.call.id
-    assert d.registry.needs_readback(PEER, key)
-    assert not d.registry.needs_readback(replace(PEER), key)
-    ordinary = d.reserve(read=True)
-    assert d.registry.dispatch(ordinary)
-    d.answer(-1, data={"level": 25})
-    assert d.registry.needs_readback(PEER, key)
-    for failed in [True, False]:
-        probe = d.reserve(read=True, target=key)
-        assert d.registry.dispatch(probe)
-        if failed:
-            d.answer(-1, status="failed")
-        else:
-            d.answer(-1, data={"level": 24})
-        assert d.registry.needs_readback(PEER, key) is failed
-    assert d.retry(sent) == Result(Code.UNKNOWN)
-    assert sum(isinstance(t.call.method, Volume) for t in d.sent) == 1
+def test_reads_run_anew_and_are_given_out_once() -> None:
+    world = World()
+    for level in range(100):
+        identifier = world.start("status")
+        assert world.registry.poll(world.home, identifier) == Result(Code.PENDING)
+        assert world.answer(identifier, data={"level": level})
+        got = world.registry.poll(world.home, identifier)
+        assert got == Result(Code.OK, f'{{"level":{level}}}')
+        assert world.registry.poll(world.home, identifier) == DENIED
+    assert len(world.sent) == 100
 
 
-def test_only_bound_terminal_answers() -> None:
-    d = Device()
-    t = d.reserve()
-    assert d.registry.dispatch(t)
-    for bad in [
-        dict(status="pending"),
-        dict(status="busy"),
-        dict(status="invalid"),
-        dict(status="denied"),
-        dict(status="accepted"),
-        dict(data={"level": True}),
-        dict(status="accepted", data={"job_id": "?"}),
-        dict(sid="s2"),
-        dict(id="2"),
-        dict(turn=1),
-        dict(v=True),
-        dict(v=2),
-        dict(type="call"),
-        dict(data={"action": "x"}),
-    ]:
-        d.answer(**bad)
-        assert d.retry(t) == Result(Code.PENDING)
-    d.callbacks[0](b"broken")
-    d.callbacks[0](b'{"type":"result","sid":"s1","id":"1","v":1,"status":"ok","data":{"level":-0}}')
-    assert d.retry(t) == Result(Code.PENDING)
-    d.now = 9
-    d.answer(data={})
-    assert d.retry(t) == Result(Code.OK, empty_data=True)
+def test_read_outcome_survives_a_late_poll() -> None:
+    world = World()
+    identifier = world.start("status")
+    world.now = TTL - 1
+    assert world.answer(identifier, data={"level": 1})
+    lost = world.start("status", ttl=1)
+    world.now += READ_KEEP_MS - 1
+    assert world.registry.poll(world.home, identifier).status is Code.OK
+    assert world.registry.poll(world.home, lost).status is Code.FAILED
+    unread = world.start("status", ttl=1)
+    assert world.answer(unread, data={"level": 1})
+    world.now += READ_KEEP_MS
+    assert world.registry.poll(world.home, unread) == DENIED
 
 
-def test_restart() -> None:
-    for case in CASES["restart"]:
-        d = Device()
-        d.now = 700000
-        t = d.reserve()
-        if case["before"] != "reserved":
-            assert d.registry.dispatch(t)
-        if case["before"] == "accepted":
-            d.answer(status="accepted", data={"job_id": "j"})
-        d.now = 0
-        d.registry.restart()
-        d.peer = replace(PEER, sid="s2")
-        if d.sent:
-            d.answer()
-        got = d.retry(t)
-        assert isinstance(got, Result) and got.status == case["after"]
-        assert d.reserve().call.id != t.call.id
-        assert not d.registry.dispatch(t)
+def test_cancel_before_and_after_the_claim() -> None:
+    world = World()
+    waiting = world.reserve()
+    world.registry.cancel(world.home, waiting)
+    assert not world.registry.dispatch(world.home, waiting)
+    assert world.status(waiting) is Code.FAILED
+    claimed = world.start()
+    world.registry.cancel(world.home, claimed)
+    assert world.status(claimed) is Code.PENDING
+    assert world.answer(claimed)
+    world.registry.cancel(world.home, claimed)
+    assert world.status(claimed) is Code.OK
 
 
-def test_bounded_retention() -> None:
-    d = Device()
-    for i in range(64):
-        t = d.reserve()
-        assert d.registry.dispatch(t)
-        if i:
-            d.answer(-1)
-    d.now = 899999
-    assert d.registry.reserve(PEER, "volume", ARGS, 10) == Result(Code.BUSY)
-    d.now += 1
-    assert d.reserve().call.id == "65"
-    assert d.retry(t) == Result(Code.INVALID)
-    d.answer(0)
-    assert d.registry.needs_readback(PEER, "1")
-    assert d.registry.reserve(PEER, "volume", ARGS, 10, retry_id="1") == Result(Code.UNKNOWN)
+def test_deadline_boundary() -> None:
+    for late in (0, 1):
+        world = World()
+        waiting = world.reserve()
+        world.now = TTL - 1 + late
+        assert world.registry.dispatch(world.home, waiting) is not bool(late)
+        assert world.status(waiting) is (Code.FAILED if late else Code.PENDING)
+        world = World()
+        sent = world.start()
+        world.now = TTL - 1 + late
+        assert world.answer(sent) is not bool(late)
+        assert world.status(sent) is (Code.UNKNOWN if late else Code.OK)
 
 
-def test_redacted_handoff_failure() -> None:
-    def broken(ticket: Ticket, done: Callable[[bytes], None]) -> None:
-        raise TimeoutError("synthetic")
-
-    d = Device()
-    registry = Registry(OWNER, lambda: 0, d.current, volume=broken)
-    t = registry.reserve(PEER, "volume", ARGS, 10)
-    assert isinstance(t, Ticket) and registry.dispatch(t)
-    result = registry.poll(PEER, t)
-    assert result == Result(Code.UNKNOWN)
-    for item in (t, t.call, t.call.method, PEER, result):
-        assert "redacted" in repr(item)
+def test_device_gets_the_remaining_ttl() -> None:
+    world = World()
+    identifier = world.reserve(ttl=30_000)
+    world.now = 29_000
+    assert world.registry.dispatch(world.home, identifier)
+    assert world.sent[0][1]["ttl_ms"] == 1000
+    assert world.retry(identifier, ttl_ms=30_000).status is Code.PENDING
 
 
-@given(
-    st.lists(
-        st.sampled_from(["dispatch", "expiry", "answer", "cancel", "retry"]),
-        min_size=1,
-        max_size=30,
+def test_time_that_passes_during_the_checks_counts() -> None:
+    world = World()
+
+    def slow() -> bool:
+        world.now += TTL // 2
+        return True
+
+    identifier = world.reserve(live=slow)
+    assert not world.registry.dispatch(world.home, identifier)
+    assert not world.sent
+
+
+def test_unknown_needs_its_own_readback() -> None:
+    world = World()
+    identifier = world.start()
+    world.now = TTL
+    assert not world.answer(identifier)
+    assert world.status(identifier) is Code.UNKNOWN
+    assert world.try_reserve() == BUSY
+    ordinary = world.start("status")
+    assert world.answer(ordinary, data={"level": 25})
+    assert world.registry.unresolved(world.home) == {identifier: "status"}
+    world.reconnect(peer(sid="s2"))
+    for data in (dict(status="failed"), dict(status="ok", data={"level": 24})):
+        assert world.registry.unresolved(world.home) == {identifier: "status"}
+        assert world.try_reserve() == BUSY
+        probe = world.start("status", readback_for=identifier)
+        assert world.answer(probe, **data)
+    assert world.registry.unresolved(world.home) == {}
+    assert world.try_reserve("status", readback_for=identifier) == INVALID
+    assert world.status(identifier) is Code.UNKNOWN
+    assert not world.answer(identifier)
+    assert isinstance(world.try_reserve(), Ticket)
+    assert [call["name"] for _, call in world.sent].count("volume") == 1
+
+
+def test_readback_target_must_be_uncertain() -> None:
+    world = World()
+    identifier = world.start()
+    assert world.try_reserve("status", readback_for=identifier) == INVALID
+    assert world.answer(identifier, status="unknown")
+    assert world.try_reserve("volume", readback_for=identifier) == INVALID
+    assert world.try_reserve("status", readback_for="r-9") == INVALID
+    probe = world.start("status", readback_for=identifier)
+    world.now = TTL
+    assert not world.answer(probe, data={"level": 1})
+    assert world.registry.unresolved(world.home) == {identifier: "status"}
+
+
+def test_handoff_outcomes() -> None:
+    def broken() -> bool:
+        raise RuntimeError("synthetic")
+
+    def answered(taken: bool) -> bool:
+        assert world.answer(world.sent[-1][1]["id"])
+        assert not world.registry.dispatch(world.home, world.sent[-1][1]["id"])
+        return taken
+
+    for on_send, handed, expected in (
+        (lambda: False, False, Code.FAILED),
+        (broken, True, Code.UNKNOWN),
+        (lambda: answered(True), True, Code.OK),
+        (lambda: answered(False), False, Code.OK),
+    ):
+        world = World()
+        world.on_send = on_send
+        identifier = world.reserve()
+        assert world.registry.dispatch(world.home, identifier) is handed
+        assert not world.registry.dispatch(world.home, identifier)
+        assert world.status(identifier) is expected and len(world.sent) == 1
+
+
+@pytest.mark.parametrize("case", CASES["restart"], ids=lambda case: case["before"])
+def test_restart_cases(case: dict[str, str]) -> None:
+    world = World()
+    world.now = 700_000
+    identifier = world.reserve()
+    if case["before"] != "reserved":
+        assert world.registry.dispatch(world.home, identifier)
+    if case["before"] == "accepted":
+        assert world.answer(identifier, status="accepted", data={"job_id": "j"})
+    read = world.start("status")
+    old, world.now = world.home, 0
+    world.registry.restart("r2")
+    assert not world.answer(identifier)
+    assert world.registry.poll(old, read) == DENIED
+    world.reconnect(peer(sid="s2"))
+    assert world.status(identifier).value == case["after"]
+    assert not world.registry.dispatch(world.home, identifier)
+    uncertain = case["after"] == "unknown"
+    assert world.registry.unresolved(world.home) == ({identifier: "status"} if uncertain else {})
+    world.now = RETENTION_MS - 1
+    assert world.status(identifier).value == case["after"]
+    assert world.reserve("status").startswith("r2-")
+    world.now += 1
+    assert world.status(identifier) is (Code.UNKNOWN if uncertain else Code.INVALID)
+
+
+def test_ledger_is_bounded_and_keeps_open_and_uncertain_records() -> None:
+    world = World()
+    for _ in range(63):
+        assert world.answer(world.start())
+    lost = world.start()
+    world.now = TTL
+    assert world.registry.unresolved(world.home) == {lost: "status"}
+    assert world.answer(world.start("status", readback_for=lost), data={"level": 1})
+    assert world.try_reserve() == BUSY
+    assert world.status("r-1") is Code.OK
+    world.now = RETENTION_MS - 1
+    assert world.try_reserve() == BUSY
+    world.now += 1
+    held = world.start()
+    assert world.status("r-1") is Code.INVALID and world.status(lost) is Code.UNKNOWN
+    world.now += 10 * RETENTION_MS
+    world.registry.expire()
+    world.now += 10 * RETENTION_MS
+    assert world.status(held) is Code.UNKNOWN and world.try_reserve() == BUSY
+
+
+def test_reads_are_bounded_apart_from_mutations() -> None:
+    world = World()
+    for _ in range(64):
+        world.reserve("status")
+    assert world.try_reserve("status") == BUSY
+    assert isinstance(world.try_reserve(), Ticket)
+
+
+def test_idle_devices_free_their_memory() -> None:
+    world = World()
+    assert world.answer(world.start())
+    world.now = RETENTION_MS
+    world.registry.expire()
+    assert not vars(world.registry)["_ledgers"]
+
+
+@pytest.mark.parametrize("run", ["", "a b", "x" * 33])
+def test_run_is_a_short_identifier(run: str) -> None:
+    options: dict[str, Any] = dict(send=lambda to, call: True, now_ms=lambda: 0)
+    with pytest.raises(ValueError, match="run"):
+        Registry(Board.SIM, run, [STATUS, VOLUME], current=lambda admission: True, **options)
+
+
+def test_records_do_not_print_their_content() -> None:
+    world = World()
+    identifier = world.start("status")
+    assert world.answer(identifier, data={"level": 42})
+    result = world.registry.poll(world.home, identifier)
+    for record in (world.home, result):
+        assert repr(record) == f"{type(record).__name__}(redacted)"
+
+
+def test_with_the_real_access_control() -> None:
+    service = Service()
+    service.directory.put_household(Household("south", TOOLS, service.home))
+    sent: list[str] = []
+
+    def send(to: Peer, call: str) -> bool:
+        sent.append(call)
+        return True
+
+    registry = Registry(
+        Board.SIM,
+        "r",
+        [STATUS, VOLUME],
+        send=send,
+        current=service.access.is_current,
+        now_ms=lambda: service.now,
     )
-)
-def test_interleaving(actions: list[str]) -> None:
-    d = Device()
-    t = d.reserve()
-    terminal = None
-    for action in actions:
-        if action == "dispatch":
-            d.registry.dispatch(t)
-        if action == "expiry":
-            d.now += 5
-            d.registry.expire()
-        if action == "answer" and d.sent:
-            d.answer()
-        if action == "cancel":
-            d.registry.cancel(t)
-        outcome = d.retry(t)
-        assert len(d.sent) <= 1 and isinstance(outcome, Result)
-        if terminal is not None:
-            assert outcome == terminal
-        if outcome.status != Code.PENDING:
-            terminal = outcome
-        elif d.now >= 10:
-            pytest.fail("unsettled at deadline")
+
+    def connect() -> Peer:
+        return Peer(service.admitted("sim"), "s1", TOOLS, METHODS, METHODS)
+
+    first = connect()
+    ticket = registry.reserve(first, "volume", ARGS, TTL, lambda: True)
+    assert isinstance(ticket, Ticket)
+    second = connect()
+    assert not registry.dispatch(first, ticket.id) and not registry.dispatch(second, ticket.id)
+    assert registry.retry(second, ticket.id, "volume", ARGS, TTL) == Result(Code.FAILED)
+    ticket = registry.reserve(second, "volume", ARGS, TTL, lambda: True)
+    assert isinstance(ticket, Ticket)
+    service.directory.revoke("sim")
+    assert not registry.dispatch(second, ticket.id) and not sent
