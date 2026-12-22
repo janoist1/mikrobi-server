@@ -8,6 +8,9 @@ from typing import Any
 from tests.harness.contracts import Frame, Port, Scheduler, Services
 from tests.harness.doubles import Ambiguous
 
+# These report the stop themselves or not at all.
+NO_STOP_REPORT = ("missing stop", "live stop", "stop before ack", "working reader")
+
 
 class Other:
     def __init__(self, fault: str = ""):
@@ -74,6 +77,11 @@ class Other:
     async def finished_work(self) -> None:
         """A child that finishes before the next virtual step."""
         self.aborted = False
+
+    async def read_and_clean(self) -> dict[str, Any]:
+        message = await self.read()
+        await self.clock.delay(20_000)
+        return message
 
     async def read(self) -> dict[str, Any]:
         if self.next_read is not None:
@@ -162,13 +170,14 @@ class Other:
                 self.aborted = True
                 work.cancel()
                 await self.send("cancel", turn=self.turn, reason="timeout")
-                if self.fault == "stop before ack":
+                if self.fault in ("stop before ack", "working reader"):
                     reader.cancel()
                     await asyncio.gather(reader, work, return_exceptions=True)
                     self.services.report(
                         self.turn, "server_abort_local_work_stopped", self.clock.now + 1
                     )
-                    reader = asyncio.create_task(self.read())
+                    late = self.fault == "working reader"
+                    reader = asyncio.create_task(self.read_and_clean() if late else self.read())
                 assert (await reader)["type"] == "cancelled"
             else:
                 timeout.cancel()

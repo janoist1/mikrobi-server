@@ -49,6 +49,7 @@ def check_other(run: Run) -> None:
 FAULTS = [
     ("cancelled", "restart", "turn task after stop"),
     ("cancelled", "brief restart", "turn task after stop"),
+    ("timed-out", "working reader", "turn task after stop"),
     ("cancelled", "over budget", "FEN-7: stop budget exceeded"),
     ("backpressured", "late abort", "writer bound"),
     ("cancelled", "cancel failure", "server failed with ASR pending"),
@@ -132,7 +133,11 @@ async def test_verified_wss(loopback_tls: TLS, scenario: str, second: bool) -> N
 @pytest.mark.parametrize(
     "scenario,fault,reason",
     [
-        *(row for row in FAULTS if row[0] in ("cancelled", "backpressured", "disconnected")),
+        *(
+            row
+            for row in FAULTS
+            if row[0] in ("cancelled", "timed-out", "backpressured", "disconnected")
+        ),
         ("normal", "server failure", "server rejected"),
         ("normal", "duplicate", "MED-5"),
     ],

@@ -48,6 +48,7 @@ class Observation:
         self.owner: ContextVar[str] = ContextVar("harness endpoint")
         self.session_tasks: set[asyncio.Task[object]] = set()
         self.after_stop: set[asyncio.Task[object]] | None = None
+        self.readers: set[asyncio.Task[object]] = set()
 
     def tasks(self, role: str | None = None) -> set[asyncio.Task[object]]:
         return {
@@ -65,13 +66,10 @@ class Observation:
         tasks = self.tasks("S") - self.session_tasks
         if self.after_stop is not None:
             tasks.update(self.after_stop)
-        return tasks
-
-    def reads(self, task: asyncio.Task[object]) -> None:
-        """Whoever waits for the next message belongs to the session, also when it is done."""
-        self.session_tasks.add(task)
-        if self.after_stop is not None:
-            self.after_stop.discard(task)
+        # A session reader waits for input or has ended with it. One that works on is turn work.
+        return {
+            t for t in tasks if t is not self.up.reader and not (t.done() and t in self.readers)
+        }
 
     def report(self, turn: int, stage: str, value: int) -> None:
         """A stop report is synchronous. The session may already be awaiting input."""
@@ -192,7 +190,7 @@ class ObservedPort:
         assert lane.reader is None, "overlapping reads"
         lane.reader = asyncio.current_task()
         if self.role == "S" and lane.reader is not None:
-            self.watch.reads(lane.reader)
+            self.watch.readers.add(lane.reader)
         try:
             frame = await self.raw.receive()
             lane.pending -= 1
