@@ -88,3 +88,15 @@ Open Medium and Low items. This task owns them until PR-029 fixes or reassigns t
 - [Low] tools/gates/run_tests.py:214 - No test merges two real data files; only the author's manual comparison (which I repeated) shows that all children are combined. A partial merge lowers coverage but could stay above the floors. - Combine two small real data files and assert both appear.
 - [Low] tools/gates/run_tests.py:187 - On a timeout, pytest -q has not yet printed earlier failures. Probe: fail, pass, hang printed only `F.` and the name of the hanging test; the failing test's name and traceback are lost. Same limitation as before. - Optionally add `-rf` with per-test failure printing, or record failed ids beside `started`.
 - [Low] tests/conftest.py:12 - Hypothesis `deadline=500` is a real-time limit that applies to grouped folders too, and `test_gate_policy.py` (grouped) has 5 s waits. Three concurrent children on a slow runner could turn this red (fail closed, never green). - Watch the first hosted runs; QUALITY.md's "depends on real time" rule could name generous safety bounds as allowed.
+
+## Approval of SV-049-COUNTS
+
+Author Claude Opus 5.6, approved revision `f47d230`. The coordinator ran the full gate.
+
+| Round | Reviewer model | Result |
+|---|---|---|
+| 1 | Gemini Neon (High) | SCORE 9/10 - APPROVE |
+
+Open Medium and Low items. This task owns them until PR-029 fixes or reassigns them.
+
+- [Low] tests/test_quality.py:107 - No negative sample isolates the `outcomes["passed"] < len(REQUIRED_TESTS)` floor in `validate_test_counts` (`tools/gates/run_tests.py:255`). - Removing `or outcomes["passed"] < len(REQUIRED_TESTS)` from `validate_test_counts` leaves `test_skips_and_inconsistent_test_evidence_fail` green because `dict.fromkeys(evidence, 0)` still fails `count <= 0`, `passed: 4` still fails `collected
