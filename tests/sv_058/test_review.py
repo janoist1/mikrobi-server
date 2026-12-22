@@ -1,4 +1,6 @@
 import asyncio
+from collections import deque
+from types import SimpleNamespace
 
 import pytest
 
@@ -115,6 +117,33 @@ async def test_unsupported_loop(monkeypatch: pytest.MonkeyPatch, missing: str) -
     monkeypatch.setattr(asyncio, "get_running_loop", lambda: fake)
     with pytest.raises(RuntimeError, match=missing):
         await settle()
+
+
+@pytest.mark.asyncio
+async def test_settle_survives_a_callback_scheduled_while_it_looks() -> None:
+    """Garbage collection can finalize an async generator, which schedules on the loop."""
+    from tests.harness.clock import _poll
+
+    loop = asyncio.get_running_loop()
+
+    class Late:
+        looked = 0
+
+        @property
+        def _callback(self) -> object:
+            self.looked += 1
+            ready.append(loop.call_soon(int))
+            return _poll
+
+        def cancelled(self) -> bool:
+            return False
+
+    late = Late()
+    ready: deque[object] = deque([late, late])
+    idle = loop.create_future()
+    _poll(SimpleNamespace(_ready=ready), idle)
+    await asyncio.wait_for(idle, 1)
+    assert late.looked
 
 
 @pytest.mark.asyncio
