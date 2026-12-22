@@ -30,9 +30,10 @@ so a provider that already hung up leaves the dispatch marker null. No send
 means no provider dispatch, cancellation or usage.
 
 The turn never awaits cleanup. The service owns the deadline timer, stream()
-unwinds in one ready pass and the service keeps the household and process
-slot until connection_lost and joins that on exit. Until then the next turn of
-this household is refused as busy. Addresses are tried in order, because
+unwinds in one ready pass and the service keeps the device and process slot
+until connection_lost and joins that on exit. Until then the next turn of this
+device is refused as busy. Another device of the household has its own slot,
+and POOL_SIZE bounds the attempts of the whole process. Addresses are tried in order, because
 racing them would make a cancelled turn join the losers.
 
 DNS belongs to the single-endpoint service. At most one native lookup may

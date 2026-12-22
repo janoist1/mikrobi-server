@@ -111,7 +111,7 @@ async def test_tls_abort_holds_capacity_until_connection_lost(
             assert gateway._active
             assert run.session.trace.markers["server_model_cancel_dispatched"] == 1
             assert run.session.trace.markers["server_abort_local_work_stopped"] == 1
-            # The turn is over, but the household still owns its slot.
+            # The turn is over, but the device still owns its slot.
             run.begin(gateway, 2)
             await settle()
             assert run.error and peer.posts == 1

@@ -20,6 +20,7 @@ from mikrobi.sessions.core.ports import (
     WorkerLease,
     wait_until,
 )
+from mikrobi.sessions.core.stamps import LiveTrace
 from mikrobi.sessions.core.writer import ABORT_US, CUTOFF_US, WAKE_MARGIN_US, Write, Writer
 from mikrobi.sessions.core.writer import PASS_US as PASS_US
 
@@ -147,7 +148,7 @@ class Session:
         self._epoch = object()
         self.local_deadline_us: int | None = None
         self.socket_fence = Fence(self._epoch, 0)
-        self._socket_trace = Trace(clock, ())
+        self._socket_trace = LiveTrace(clock, ())
         self._stopped = Event()
         self._stopped.set()
         self._opened = self._closed = self._reading = False
@@ -279,7 +280,7 @@ class Session:
             or number > 0xFFFFFFFF
         ):
             raise RuntimeError("turn unavailable")
-        self.trace = Trace(self._clock, applicable)
+        self.trace = LiveTrace(self._clock, applicable)
         self._reclamation = Reclamation(self.trace)
         self.local_deadline_us = None
         self._dispatch = {}

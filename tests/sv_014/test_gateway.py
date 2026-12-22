@@ -481,14 +481,23 @@ async def test_no_recursive_request(rig: Rig, fail: bool) -> None:
         assert run.peer.sent == ["failed" if fail else "end"] and len(rig.requests) == 1
 
 
-async def test_busy_household_is_refused(rig: Rig) -> None:
+async def test_two_devices_of_one_household_speak_at_once_and_a_third_waits(rig: Rig) -> None:
     a, b = rig.device("robot-0"), rig.device("robot-1")
-    async with rig.open() as gateway, a.session.open(), b.session.open():
+    assert a.scope and b.scope and a.scope.household == b.scope.household
+    async with (
+        rig.open() as gateway,
+        a.session.open(),
+        b.session.open(),
+        rig.run.session.open(),
+    ):
         a.begin(gateway)
         b.begin(gateway)
         await settle()
-        assert b.error and not a.error and len(rig.requests) == 1
-        assert not rig.service.directory.inspect_device_usage("robot-1").reserved
+        assert not a.error and not b.error and len(rig.requests) == 2
+        rig.run.begin(gateway)
+        await settle()
+        assert rig.run.error and len(rig.requests) == 2
+        assert not rig.service.directory.inspect_device_usage("sim").reserved
 
 
 @pytest.mark.parametrize("failure", ["exception", "status", "content", "json"])

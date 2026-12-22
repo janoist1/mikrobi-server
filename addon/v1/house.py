@@ -1,0 +1,69 @@
+"""Synthetic households with throwaway robots. No real household, name or key is ever read.
+
+root/                 0700, made fresh and deleted by whoever made it
+  ca.crt  server.key  0600 key, one-day certificate for 127.0.0.1 and localhost
+  h1d1  h1d2  h2d1    0600, the bearer secret of robot d1 of household h1, and so on
+"""
+
+from dataclasses import dataclass
+from os import O_CREAT, O_EXCL, O_WRONLY, fdopen
+from os import open as open_descriptor
+from pathlib import Path
+from secrets import token_urlsafe
+
+from mikrobi.identity.credentials import Credential, Digest
+from mikrobi.identity.directory import Device, Directory, Household
+from mikrobi.identity.principals import Board, Redacted
+from mikrobi.identity.quotas import Quota
+
+FEATURES = frozenset({"silence", "tools", "expressions", "resume"})
+DAY_MS = 86_400_000
+MAX_ROBOTS = 16
+# Connections and provider work share this account. The doubles use none of it.
+UNITS = Quota(1_000_000)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Robot(Redacted):
+    household: str
+    device: str
+    secret: str
+
+    @property
+    def name(self) -> str:
+        return self.household + self.device
+
+    @property
+    def principal(self) -> str:
+        return f"{self.name}-sim"
+
+
+class House:
+    """`households` with `devices` robots each. A new secret for each robot of each House."""
+
+    def __init__(self, households: int = 2, devices: int = 1) -> None:
+        if households < 1 or devices < 1 or households * devices > MAX_ROBOTS:
+            raise ValueError(f"1 to {MAX_ROBOTS} robots")
+        self.robots = tuple(
+            Robot(f"h{home}", f"d{device}", token_urlsafe(32))
+            for home in range(1, households + 1)
+            for device in range(1, devices + 1)
+        )
+
+    def enroll(self, directory: Directory, now_ms: int) -> None:
+        for household in sorted({robot.household for robot in self.robots}):
+            directory.put_household(Household(household, FEATURES, UNITS))
+        for robot in self.robots:
+            directory.put_device(
+                Device(robot.name, robot.household, robot.principal, Board.SIM, UNITS)
+            )
+            # From an hour ago, so that a robot with a slower clock is not in its future.
+            valid = Credential(Digest.of(robot.secret), 1, now_ms - 3_600_000, now_ms + DAY_MS)
+            directory.enroll(robot.principal, Board.SIM, valid)
+
+    def write(self, root: Path) -> None:
+        """Pre: `root` is private and has none of these files."""
+        for robot in self.robots:
+            descriptor = open_descriptor(root / robot.name, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+            with fdopen(descriptor, "w") as file:
+                file.write(robot.secret)

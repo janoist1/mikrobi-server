@@ -33,6 +33,7 @@ LIMITS = ClientTimeout(total=TOTAL_US / 1e6, connect=5, sock_read=10)
 REQUEST_BYTES = ATTEMPT_UNITS - MAX_TOKENS - 1024
 type Sink = Callable[[Fence, str], bool]
 type Functions = tuple[dict[str, object], ...]
+type Slot = tuple[str, str]  # Household and device.
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -144,7 +145,7 @@ class Gateway:
         self._clock = clock
         self._pool = pool
         self._jobs = jobs
-        self._active: set[str] = set()
+        self._active: set[Slot] = set()
         self._last: dict[Admission, int] = {}
 
     async def stream(
@@ -165,15 +166,15 @@ class Gateway:
             or fence.turn <= self._last.get(admission, 0)
         ):
             raise GatewayError("gateway unavailable")
-        home = principal.scope.household
-        if home in self._active or len(self._active) >= POOL_SIZE:
+        slot = principal.scope.household, principal.scope.device
+        if slot in self._active or len(self._active) >= POOL_SIZE:
             raise GatewayError("gateway busy")
         try:
             body, names = _request(self._config.model, prompt, functions)
         except Exception:
             pass
         else:
-            return await self._run(session, fence, admission, home, body, names, emit)
+            return await self._run(session, fence, admission, slot, body, names, emit)
         raise GatewayError("invalid gateway request")
 
     async def _run(
@@ -181,7 +182,7 @@ class Gateway:
         session: Session,
         fence: Fence,
         admission: Admission,
-        home: str,
+        slot: Slot,
         body: dict[str, object],
         names: set[str],
         emit: Sink,
@@ -193,7 +194,7 @@ class Gateway:
         reservation = self._access.reserve_usage(admission, ATTEMPT_UNITS)
         if reservation is None:
             raise GatewayError("gateway quota")
-        self._active.add(home)
+        self._active.add(slot)
         self._last = {a: n for a, n in self._last.items() if self._access.is_current(a)}
         self._last[admission] = fence.turn
         try:
@@ -203,18 +204,18 @@ class Gateway:
         finally:
             self._access.settle_usage(reservation, attempt.charge)
             if attempt.lost is None:
-                self._active.remove(home)
+                self._active.remove(slot)
             else:
-                self._jobs.create_task(self._reclaim(attempt.lost, home))
+                self._jobs.create_task(self._reclaim(attempt.lost, slot))
         # The provider answered in time, but closing the response may drop the fence.
         if not session.live(fence):
             raise GatewayError("gateway expired")
         return calls
 
-    async def _reclaim(self, lost: Event, home: str) -> None:
+    async def _reclaim(self, lost: Event, slot: Slot) -> None:
         """Service-owned. The turn that aborted the transport is already gone."""
         await lost.wait()
-        self._active.remove(home)
+        self._active.remove(slot)
 
 
 class _Response(ClientResponse):
