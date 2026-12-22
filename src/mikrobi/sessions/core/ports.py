@@ -25,11 +25,10 @@ class Clock(Protocol):
         ...
 
 
-async def wait_until(clock: Clock, deadline: int) -> int:
-    """Rearm an early wake. Return observed lateness against the original deadline."""
+async def wait_until(clock: Clock, deadline: int) -> None:
+    """Rearm an early wake against the original deadline."""
     while (remaining := deadline - clock.now) > 0:
         await clock.delay(remaining)
-    return -remaining
 
 
 class Socket(Protocol):
@@ -86,9 +85,13 @@ class Outbound(Protocol):
 class TurnWork(Protocol):
     """Return a terminal control only after output is ready to end.
 
-    Local work must yield to cancellation at every await. Budget five cleanup
-    suspensions and three join passes at 5 ms each under load. Route work
-    without that time bound through killable SV-052 containment.
+    Turn work and children never block the loop or suppress cancellation.
+    After cancellation allow at most two nested cancellable cleanup awaits.
+    With up to 20 ms wake lag and 10 ms per ready pass, the 30 ms cutoff
+    leaves five passes for unwind and join. Use SV-052 containment for
+    blocking or deeper teardown. At cutoff, detect unfinished work before
+    100 ms, count a timeout, close 1011 and keep all effects fenced.
+    Record actual join time even if it exceeds 100 ms.
     """
 
     async def __call__(self, fence: Fence, /) -> str:

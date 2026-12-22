@@ -13,19 +13,37 @@ from tests.sv_006.test_session import PACKET, Peer, done, make, waiting
 pytestmark = pytest.mark.asyncio
 
 
-class LateClock(Clock):
-    async def delay(self, us: int) -> None:
-        await super().delay(us + 5_000)
-
-
 class EarlyClock(Clock):
     async def delay(self, us: int) -> None:
         await super().delay(us - 1 if us > 1 else us)
 
 
-class BusyClock(Clock):
+class LateClock(Clock):
+    lag = 5_000
+    onset = 0
+
     async def delay(self, us: int) -> None:
-        await super().delay(us + 15_000)
+        await super().delay(us + self.lag if self.now >= self.onset else us)
+
+
+class BusyClock(LateClock):
+    lag = 15_000
+
+
+class LoadedClock(LateClock):
+    lag = 20_000
+
+
+class BurstClock(LoadedClock):
+    onset = 30_000
+
+
+class AckBurstClock(LateClock):
+    onset = 30_000 + 940_000
+
+
+class LastTickClock(LateClock):
+    onset = 30_000 + 995_000
 
 
 class RecoveringClock(Clock):
@@ -85,7 +103,7 @@ async def test_settled_waits_only_for_local_join(replaced: bool) -> None:
         try:
             return await waiting(f)
         finally:
-            await clock.delay(60_000)
+            await clock.delay(20_000)
 
     async with session.open():
         assert await session.settled()
@@ -97,7 +115,7 @@ async def test_settled_waits_only_for_local_join(replaced: bool) -> None:
         with pytest.raises(RuntimeError):
             session.start(2, done, "stop")
         pending = asyncio.create_task(session.settled())
-        await clock.advance(59_999)
+        await clock.advance(19_999)
         premature = pending.done()
         peer.current = not replaced
         await clock.advance(1)
@@ -326,10 +344,24 @@ async def test_worker_deadline_and_retired_completion() -> None:
         assert session.live(second) and peer.sent == ["ack"]
 
 
-@pytest.mark.parametrize(("depth", "load_us"), [(5, 0), (32, 0), (5, 3_000), (5, 5_000)])
-async def test_deep_cleanup_includes_loaded_join(depth: int, load_us: int) -> None:
+@pytest.mark.parametrize(
+    ("clock_type", "depth", "load_us"),
+    [
+        (LateClock, 5, 0),
+        (LateClock, 32, 0),
+        (LateClock, 5, 3_000),
+        (LateClock, 5, 5_000),
+        (LoadedClock, 2, 10_000),
+        (BurstClock, 2, 10_000),
+        (LoadedClock, 3, 10_000),
+    ],
+)
+async def test_deep_cleanup_includes_loaded_join(
+    clock_type: type[Clock], depth: int, load_us: int
+) -> None:
     """Charge each ready-queue pass, including the group and owner callbacks."""
-    clock = LateClock()
+    clock = clock_type()
+    refused: list[bool] = []
     loop = asyncio.get_running_loop()
     entries: list[int] = []
     aborted: list[int] = []
@@ -351,6 +383,9 @@ async def test_deep_cleanup_includes_loaded_join(depth: int, load_us: int) -> No
         try:
             return await nested(f, level - 1)
         finally:
+            refused.append(not session.send(f, "late"))
+            refused.append(not session.post(f, lambda: entries.append(-1)))
+            refused.append(not session.mark(f, "server_endpoint_decided"))
             entries.append(level)
             await clock.delay(200_000)
 
@@ -362,12 +397,17 @@ async def test_deep_cleanup_includes_loaded_join(depth: int, load_us: int) -> No
         assert session.peer_cancel(f, "ack")
         await clock.advance(500_000)
         assert entries == list(range(1, depth + 1))
-        assert peer.closed == [1011] and aborted[0] <= 100_000
+        assert peer.closed == [1011] and aborted[0] < 100_000
+        assert session.trace.counters["timeouts"] == 1
+        assert refused == [True] * (depth * 3) and peer.sent == ["ack"]
         marks = session.trace.markers
         start, stop = marks["server_abort_received"], marks["server_abort_local_work_stopped"]
         assert start is not None and stop is not None
-        assert stop - start <= 100_000
-        assert stop - 1 <= aborted[0] + (depth + 3) * load_us
+        assert stop - start == aborted[0] + (depth + 3) * load_us
+        if depth == 3:  # Outside the two-level contract. Never clamp the measurement.
+            assert stop - start > 100_000
+        else:
+            assert stop - start <= 100_000
         assert clock.pending == 0
 
 
@@ -422,9 +462,12 @@ async def test_queued_stale_effect_counted_once(reason: str) -> None:
         assert session.mailbox_depth == 0
 
 
+@pytest.mark.parametrize("clock_type", [LateClock, LoadedClock])
 @pytest.mark.parametrize("drain", [False, True])
-async def test_late_write_timer_covers_commit_and_drain(drain: bool) -> None:
-    clock, peer = LateClock(), Peer()
+async def test_late_write_timer_covers_commit_and_drain(
+    clock_type: type[Clock], drain: bool
+) -> None:
+    clock, peer = clock_type(), Peer()
     session = make(peer, clock)
     (peer.drained if drain else peer.ready).clear()
     async with session.open():
@@ -436,7 +479,10 @@ async def test_late_write_timer_covers_commit_and_drain(drain: bool) -> None:
         assert session.trace.counters["timeouts"] == 1
 
 
-@pytest.mark.parametrize("clock_type", [EarlyClock, LateClock, BusyClock, RecoveringClock])
+@pytest.mark.parametrize(
+    "clock_type",
+    [EarlyClock, LateClock, BusyClock, RecoveringClock, LoadedClock, AckBurstClock, LastTickClock],
+)
 @pytest.mark.parametrize("answer", [True, False])
 async def test_ack_window_survives_timer_skew(clock_type: type[Clock], answer: bool) -> None:
     clock, peer = clock_type(), Peer()
@@ -509,3 +555,39 @@ async def test_write_commit_checks_hard_limit(elapsed: int) -> None:
         await settle()
         assert peer.sent == (["data"] if elapsed < 250_000 else [])
         assert peer.closed == ([] if elapsed < 250_000 else [1011])
+
+
+@pytest.mark.parametrize("clock_type", [LoadedClock, BurstClock])
+@pytest.mark.parametrize("control", [False, True])
+async def test_blocked_socket_at_lag_limit(clock_type: type[Clock], control: bool) -> None:
+    clock = clock_type()
+    loop = asyncio.get_running_loop()
+    aborted: list[int] = []
+
+    def charge_pass() -> None:
+        clock.now += 10_000
+
+    class LoadedPeer(Peer):
+        def abort(self, code: int) -> None:
+            aborted.append(clock.now)
+            loop.call_soon(charge_pass)
+            super().abort(code)
+
+    peer = LoadedPeer()
+    peer.ready.clear()
+    session = make(peer, clock)
+    async with session.open():
+        f = session.start(1, waiting, "stop")
+        await clock.advance(30_000)
+        start = clock.now
+        # Charge a pass between receipt or write start and arming the timer.
+        if control:
+            loop.call_soon(charge_pass)
+            assert session.peer_cancel(f, "ack")
+        else:
+            assert session.send(f, "data")
+            loop.call_soon(charge_pass)
+        await clock.advance(500_000)
+        assert aborted == [start + (100_000 if control else 250_000)]
+        assert peer.closed == [1011] and not peer.sent
+        assert session.trace.counters["timeouts"] == 1

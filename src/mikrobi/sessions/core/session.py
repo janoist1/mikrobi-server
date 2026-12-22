@@ -22,12 +22,12 @@ from mikrobi.sessions.core.ports import (
 from mikrobi.sessions.core.writer import ABORT_US, CUTOFF_US, WAKE_MARGIN_US, Write, Writer
 
 REMOTE_US = 1_000_000
-# Leave room for a late probe, the compensated wake and a final recheck.
-ACK_MARGIN_US = 3 * WAKE_MARGIN_US
-# Five cancellable cleanup levels, group exit and owner callbacks.
-JOIN_PASSES = 5 + 3
-PASS_US = 5_000
-CLEANUP_CHECK_US = 30_000
+ACK_WATCH_US = 3 * WAKE_MARGIN_US
+ACK_TICK_US = 5_000
+# Two cleanup awaits, member completion, group exit and the owner's done callback.
+JOIN_PASSES = 2 + 3
+PASS_US = 10_000
+CLEANUP_CUTOFF_US = ABORT_US - WAKE_MARGIN_US - JOIN_PASSES * PASS_US
 
 
 @dataclass(slots=True, eq=False, repr=False)
@@ -41,7 +41,7 @@ class CancelHook:
     _fence: Fence
     _trace: Trace
     _dispatch: Callable[[int], None]
-    _sent: bool = False
+    _invoked: bool = False
 
     def release(self) -> bool:
         if self._hooks.get(self._provider) is not self:
@@ -50,16 +50,19 @@ class CancelHook:
         return True
 
     def _invoke(self, deadline: int) -> None:
-        # A provider may report completion synchronously during dispatch.
-        self._sent = True
+        # Only this registration may submit provisional observations.
+        self._invoked = True
         try:
             self._dispatch(deadline)
         except (Exception, CancelledError):
-            self._sent = False
-        self._trace.dispatch(self._provider, self._sent)
+            self._trace.dispatch(self._provider, False)
+        else:
+            self._trace.dispatch(self._provider, True)
 
     def post_cancel(self, fence: Fence, step: str) -> bool:
-        return self._sent and fence is self._fence and self._trace.post_cancel(self._provider, step)
+        return (
+            self._invoked and fence is self._fence and self._trace.post_cancel(self._provider, step)
+        )
 
 
 class Session:
@@ -419,10 +422,8 @@ class Session:
             member.cancel()
 
     async def _interrupt(self, task: Task[None], start: int) -> None:
-        """Charge observed scheduling delay to every remaining unwind and join pass."""
-        lag = await wait_until(self._clock, start + CLEANUP_CHECK_US)
-        reserve = JOIN_PASSES * (PASS_US + lag)
-        await wait_until(self._clock, start + ABORT_US - reserve)
+        """Reserve the full unwind and join budget even after a quiet start."""
+        await wait_until(self._clock, start + CLEANUP_CUTOFF_US)
         if self._task is task and not task.done():
             self.trace.increment("timeouts")
             self.close(1011)
@@ -486,11 +487,17 @@ class Session:
             self._ack_timer = self._group.create_task(self._expire_ack(item.fence))
 
     async def _expire_ack(self, token: Fence) -> None:
-        # FEN-8 gives the peer the entire second. Compensate for observed wake
-        # latency on the last timer, then recheck in case scheduling improved.
+        # Keep the entire FEN-8 window. Use a bounded set of absolute checkpoints
+        # so a late wake costs a ready turn instead of shifting the next timer.
         due = self._due
-        lag = await wait_until(self._clock, due - ACK_MARGIN_US)
-        await wait_until(self._clock, due - lag)
+        for tick in range(due - ACK_WATCH_US, due, ACK_TICK_US):
+            now = self._clock.now
+            if now >= due:
+                break
+            await self._clock.delay(max(0, tick - now))
+        # Give ready readers a turn before arming any residual wait.
+        if self._clock.now < due:
+            await self._clock.delay(0)
         await wait_until(self._clock, due)
         if self.check() and self._latest is token and self._waiting:
             self.trace.increment("timeouts")

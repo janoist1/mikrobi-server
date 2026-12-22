@@ -80,6 +80,7 @@ class Trace:
         self._last_media: int | None = None
         self._last = 0
         self._marks: dict[str, int | None] = {}
+        self._pending_cancel: dict[str, int] = {}
         self._counts: dict[str, int] = {}
         self._anchor: int | None = None
         self._samples: dict[str, int] = {}
@@ -163,21 +164,30 @@ class Trace:
             if provider not in PROVIDERS or self._marks.get("server_abort_received") is None:
                 raise ValueError("invalid dispatch")
             prefix = f"server_{provider}_cancel_"
-            self._expect_locked((prefix + "acknowledged", prefix + "completed"))
             self._marks[prefix + "dispatched"] = self._stamp() if sent else None
+            for name in (prefix + "acknowledged", prefix + "completed"):
+                pending = self._pending_cancel.pop(name, None)
+                self._marks[name] = pending if sent else None
 
     def post_cancel(self, provider: str, step: str) -> bool:
-        """Bounded first observation. Never move the loop's monotonic cursor."""
+        """Publish racing observations only after dispatch succeeds."""
         if provider not in PROVIDERS or step not in ("acknowledged", "completed"):
             return False
-        name = f"server_{provider}_cancel_{step}"
+        prefix = f"server_{provider}_cancel_"
+        name = prefix + step
         with self._lock:
-            if self._marks.get(name) is not None:
+            dispatched = prefix + "dispatched"
+            if dispatched in self._marks and self._marks[dispatched] is None:
+                return False
+            if self._marks.get(name) is not None or name in self._pending_cancel:
                 return False
             now = self._clock.now
             if type(now) is not int or not 0 <= now <= MAX_US:
                 return False
-            self._marks[name] = now + 1
+            if dispatched in self._marks:
+                self._marks[name] = now + 1
+            else:
+                self._pending_cancel[name] = now + 1
             return True
 
     def media_written(self) -> None:

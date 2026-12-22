@@ -564,3 +564,32 @@ async def test_rebind_accounts_before_trace_switch() -> None:
     await settle()
     assert old.counters["queue_high_water"] == 28 and old.counters["drops"] == 1
     assert new.counters == {}
+
+
+@pytest.mark.parametrize("success", [True, False])
+async def test_completion_during_dispatch_is_provisional(success: bool) -> None:
+    clock, peer = Clock(), Peer()
+    session = make(peer, clock)
+    observed: list[int | None] = []
+
+    def report() -> None:
+        assert hook is not None
+        hook.post_cancel(f, "completed")
+        observed.append(session.trace.markers.get("server_asr_cancel_completed"))
+
+    def dispatch(deadline: int) -> None:
+        worker = Thread(target=report)
+        worker.start()
+        worker.join()
+        if not success:
+            raise RuntimeError
+
+    async with session.open():
+        f = session.start(1, waiting, "stop")
+        hook = session.on_cancel(f, "asr", dispatch)
+        assert hook and session.peer_cancel(f, "ack")
+        marks = session.trace.markers
+        assert marks["server_asr_cancel_completed"] == (1 if success else None)
+        assert marks["server_asr_cancel_dispatched"] == (1 if success else None)
+        assert observed == [None]
+        assert not hook.post_cancel(f, "completed")
