@@ -212,3 +212,62 @@ async def test_retirement_keeps_the_limit_of_a_cancel(
         await clock.advance(200_000)
         limit = after or before
         assert limit and len(ended) == 1 and limit - 60_000 <= ended[0] <= limit
+
+
+class HookClock(ChargedClock):
+    """Call `hook` in the pass in which time reaches `at_us`, before the woken timer's task runs."""
+
+    at_us = 0
+    hook: Callable[[], None] | None = None
+
+    @property
+    def now(self) -> int:
+        return self._now
+
+    @now.setter
+    def now(self, value: int) -> None:
+        self._now = max(value, self._now)
+        if self.hook and self._now >= self.at_us:
+            hook, self.hook = self.hook, None
+            hook()
+
+
+@pytest.mark.parametrize(
+    ("join", "end_us"), [(direct, 80_000), (gathered, 100_000), (grouped, 100_000)]
+)
+@pytest.mark.parametrize(
+    "deadline_us", [900_000, 99_000]
+)  # The second acts just before the cancel.
+@pytest.mark.parametrize("at_us", [None, 59_000, 60_000, 61_000])
+async def test_retirement_beside_the_waking_alarm_costs_no_pass(
+    delayed: Stuck,
+    join: Callable[[Lease], object],
+    end_us: int,
+    deadline_us: int,
+    at_us: int | None,
+) -> None:
+    clock = HookClock()
+    session = make(Peer(), clock)
+    ended: list[int] = []
+
+    async def work(turn: Fence) -> str:
+        stream = session.stream(turn, 1)
+        lease = pool.bind(session).try_acquire(stream, deadline_us, blocking)
+        assert lease
+        await asyncio.sleep(0)
+        lease.cancel(100_000)
+        if at_us:
+            clock.at_us, clock.hook = at_us, lambda: retire(stream, turn)
+        try:
+            await join(lease)  # type: ignore[misc]
+        finally:
+            ended.append(clock.now)
+        return "end"
+
+    def retire(stream: Fence, turn: Fence) -> None:
+        assert session.retire(stream) and session.stream(turn, 2)
+
+    async with Workers(clock, blocking=blocking) as pool, session.open(), exiting(delayed):
+        session.start(1, work, "stop")
+        await clock.advance(200_000)
+        assert clock.hook is None and ended == [end_us - (1_000 if deadline_us < 100_000 else 0)]
