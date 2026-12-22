@@ -1,7 +1,9 @@
 """No flag, no cap, no provider. Nothing here opens a socket."""
 
 import asyncio
+import json
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -11,10 +13,11 @@ from mikrobi.providers.gateway.stream import ATTEMPT_UNITS
 from tests.harness.clock import Clock
 from tests.perf.reply.bench import candidate, requests
 from tools.bench.reply import __main__ as cli
-from tools.bench.reply import live, turn
+from tools.bench.reply import live, parts, turn
+from tools.bench.reply.config import HERE, load_requests
 from tools.bench.reply.live import ENDPOINT, KEY, LiveRefused, Permit, authorize
 from tools.bench.reply.parts import ScriptedPool
-from tools.bench.reply.turn import Budget, Observed, drive, run_candidate
+from tools.bench.reply.turn import Budget, drive, run_candidate
 
 READY = {ENDPOINT: "https://gateway.invalid/chat", KEY: "synthetic-key"}
 CAP = 3 * ATTEMPT_UNITS
@@ -44,7 +47,7 @@ def opened(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         (False, CAP, READY),
         (True, 0, READY),
         (True, -CAP, READY),
-        (True, ATTEMPT_UNITS - 1, READY),
+        (True, ATTEMPT_UNITS, READY),
         (True, CAP, {}),
         (True, CAP, {ENDPOINT: READY[ENDPOINT]}),
         (True, CAP, READY | {ENDPOINT: "http://gateway.invalid/chat"}),
@@ -110,82 +113,170 @@ def test_abbreviated_flags_are_refused(opened: list[str]) -> None:
 def test_offline_blocks_the_network_before_the_first_turn(monkeypatch: pytest.MonkeyPatch) -> None:
     order: list[str] = []
 
-    async def compare(*args: object) -> dict[str, object]:
+    async def compare(*args: object) -> None:
         order.append("compare")
-        return {}
 
     monkeypatch.setattr(cli, "compare", compare)
     cli.main([], {}, lambda: order.append("block"))
     assert order == ["block", "compare"]
 
 
-def _live(
-    patch: pytest.MonkeyPatch, budget: Budget, permit: Permit, *models: str
-) -> tuple[list[list[Observed]], list[dict[str, Any]]]:
+class Provider:
     """The live code path up to the HTTP request, which a double answers in virtual time."""
-    clock = Clock()
-    pool = ScriptedPool(clock)
-    sent: list[dict[str, Any]] = []
 
-    async def post(session: ClientSession, url: str, **options: Any) -> Any:
-        sent.append({"url": url, **options})
-        return await pool.post(url, **options)
+    def __init__(self, patch: pytest.MonkeyPatch) -> None:
+        self.sent: list[dict[str, Any]] = []
+        self.fault = ""
+        self.good = 0  # Requests answered properly before the fault.
+        clock = Clock()
+        pool = ScriptedPool(clock)
+        compare, event = cli.compare, parts._event
 
-    patch.setattr(ClientSession, "post", post)
-    asked = requests(16, 18)
-    attempts = cli.plan(asked, 100, 1)
+        async def driven(*args: Any) -> None:
+            await drive(clock, compare(*args))
 
-    async def both() -> list[list[Observed]]:
-        return [
-            await run_candidate(candidate(m), attempts, asked, clock, budget, permit, pool)
-            for m in models
-        ]
+        async def post(session: ClientSession, url: str, **options: Any) -> Any:
+            self.sent.append({"url": url, **options})
+            if self._faulty("unreachable"):
+                raise OSError
+            response = await pool.post(url, **options)
+            if self._faulty("refused"):
+                response.status = 401
+            return response
 
-    with asyncio.Runner(loop_factory=asyncio.new_event_loop) as runner:
-        return runner.run(drive(clock, both())), sent
+        def reported(**fields: Any) -> bytes:
+            if "usage" in fields and self._faulty("missing"):
+                return b""
+            total = 50_000 if self._faulty("above") else ATTEMPT_UNITS
+            if "usage" in fields and (self._faulty("above") or self._faulty("reserve")):
+                fields["usage"] = {"total_tokens": total}
+            return event(**fields)
+
+        patch.setattr(cli, "compare", driven)
+        patch.setattr(cli, "WallClock", lambda: clock)
+        patch.setattr(parts, "ScriptedPool", lambda clock: pool)
+        patch.setattr(parts, "_event", reported)
+        patch.setattr(ClientSession, "post", post)
+
+    def _faulty(self, fault: str) -> bool:
+        return self.fault == fault and len(self.sent) > self.good
 
 
-def test_the_cap_holds_over_all_candidates(monkeypatch: pytest.MonkeyPatch) -> None:
-    permit = Permit(True, CAP, READY[ENDPOINT], READY[KEY])
-    budget = Budget(permit.cap_units)
-    runs, sent = _live(monkeypatch, budget, permit, "reference", "model-low-latency")
-    assert 1 < len(runs[0]) < 200 and not runs[1]  # The first one used up what it could.
-    assert len(sent) == len(runs[0])
-    assert 0 <= budget.left < ATTEMPT_UNITS
-    assert {s["json"]["model"] for s in sent} == {candidate().model}
-    assert {s["url"] for s in sent} == {READY[ENDPOINT]}
-    assert READY[KEY] not in repr(permit) + repr(runs)
+@pytest.fixture
+def provider(monkeypatch: pytest.MonkeyPatch) -> Provider:
+    return Provider(monkeypatch)
 
 
-def test_cli_hands_one_capped_budget_to_every_candidate(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+def _run(cap: int, *arguments: str) -> int:
+    flags = ["--owner-approved-live", "--spend-cap-units", str(cap)]
+    return cli.main([*flags, *arguments], READY, lambda: pytest.fail("blocked"))
+
+
+@pytest.mark.parametrize("fault", ["missing", "above", "reserve", "refused", "unreachable"])
+@pytest.mark.parametrize("good", [0, 40])
+def test_the_run_ends_at_the_first_attempt_without_accepted_usage(
+    fault: str, good: int, provider: Provider, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    seen: list[tuple[Budget, int, bool]] = []
+    provider.fault, provider.good = fault, good
+    assert _run(1 << 30, "--repeats", "2") == 4
+    assert len(provider.sent) == good + 1  # Nothing for any other candidate either.
+    result = json.loads(capsys.readouterr().out)
+    assert result["stopped_without_usage"] == 1
+    sent = [c["usage"]["model_requests"] for c in result["candidates"].values()]
+    assert sum(sent) == good + (fault != "unreachable")
+    assert sum(1 for count in sent if count) == (2 if good else int(fault != "unreachable"))
 
-    async def record(*args: Any) -> list[Observed]:
-        _, _, _, clock, budget, permit = args
-        seen.append((budget, budget.left, isinstance(clock, turn.WallClock)))
-        assert permit.cap_units == CAP
-        budget.left -= ATTEMPT_UNITS
-        return []
 
-    monkeypatch.setattr(cli, "run_candidate", record)
-    flags = ["--owner-approved-live", "--spend-cap-units", str(CAP), "--only", "pooled-tts"]
-    blocked: list[str] = []
-    # Nothing ran, so the result is incomplete.
-    assert cli.main(flags, READY, lambda: blocked.append("block")) == 3
-    assert not blocked and len({id(budget) for budget, _, _ in seen}) == 1
-    assert [(left, wall) for _, left, wall in seen] == [(CAP, True), (CAP - ATTEMPT_UNITS, True)]
+def test_the_last_attempt_without_usage_is_reported_too(
+    provider: Provider, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _run(1 << 30, "--repeats", "1", "--only", "reference") == 0
+    provider.good, provider.fault = 2 * len(provider.sent) - 1, "missing"
+    assert _run(1 << 30, "--repeats", "1", "--only", "reference") == 4
+
+
+def test_the_cap_holds_over_all_candidates(
+    provider: Provider, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cap = 12 * ATTEMPT_UNITS
+    assert _run(cap, "--repeats", "20") == 3
     output = capsys.readouterr().out
-    assert '"live_model": 1' in output and READY[KEY] not in output
+    result = json.loads(output)
+    candidates = result["candidates"].values()
+    units = [c["usage"]["model_units"] for c in candidates]
+    assert cap - ATTEMPT_UNITS - 1 < sum(units) <= cap and result["stopped_without_usage"] == 0
+    assert len(provider.sent) == sum(c["usage"]["model_requests"] for c in candidates)
+    # Seven candidates take turns, so none is a whole repeat ahead of another.
+    attempts = [c["quality"]["attempts"] for c in candidates]
+    assert max(attempts) - min(attempts) <= 32 and min(attempts) > 0
+    assert {s["url"] for s in provider.sent} == {READY[ENDPOINT]}
+    assert READY[KEY] not in output
 
 
-def test_budget_above_the_cap_is_refused(
-    opened: list[str], monkeypatch: pytest.MonkeyPatch
+def test_the_smallest_cap_covers_one_attempt(
+    provider: Provider, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    assert _run(ATTEMPT_UNITS + 1) == 3
+    assert len(provider.sent) == 1
+
+
+def test_connecting_turns_and_injected_stages_stay_apart(
+    provider: Provider, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert _run(1 << 30, "--repeats", "3", "--only", "reference") == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["delays"] == "model measured, all others injected"
+    assert result["model_units"] == "reported by the gateway"
+    summary = result["candidates"]["reference"]
+    cohorts = {path: list(report["pooled"]) for path, report in summary["reports"].items()}
+    assert cohorts == {
+        "ordinary": ["warm/voice"],
+        "tool": ["tool/voice"],
+        "fast_path": ["warm/voice"],
+        "cold": ["cold/voice"],
+    }
+    # One new connection per repeat, and the other paths lack exactly those.
+    attempts = {p: r["last_voice_to_socket_write"] for p, r in summary["bench_spans"].items()}
+    assert {path: row["attempts"] for path, row in attempts.items()} == {
+        "ordinary": 51, "tool": 36, "fast_path": 6, "cold": 3,
+    }  # fmt: skip
+    sources = summary["sources"]
+    assert sources["ordinary"]["dispatch_to_model_text"] == "measured"
+    assert sources["ordinary"]["synthesis_to_pcm"] == "injected"
+    assert sources["ordinary"]["last_voice_to_socket_write"] == "mixed"
+    assert set(sources["fast_path"].values()) == {"injected"}
+
+
+def test_a_direct_answer_opens_no_connection(
+    provider: Provider, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The first model turn is the connecting one, also behind a direct answer."""
+    monkeypatch.setattr(cli, "load_requests", lambda: requests(6, 16, 18))
+    assert _run(1 << 30, "--repeats", "1", "--only", "reference") == 0
+    reports = json.loads(capsys.readouterr().out)["candidates"]["reference"]["bench_spans"]
+    attempts = {p: r["last_voice_to_socket_write"]["attempts"] for p, r in reports.items()}
+    assert attempts == {"fast_path": 1, "cold": 1, "ordinary": 1}
+
+
+def test_a_real_model_name_needs_its_own_delays_entry(
+    provider: Provider, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The steps of the README."""
+    text = (HERE / "candidates.json").read_text(encoding="utf-8")
+    path = tmp_path / "candidates.json"
+    path.write_text(text.replace('"reference-sonnet"', '"vendor/real-1"'), encoding="utf-8")
+    assert _run(CAP, "--candidates", str(path), "--only", "reference") == 3
+    assert {s["json"]["model"] for s in provider.sent} == {"vendor/real-1"}
+
+
+def test_budget_above_the_cap_is_refused(opened: list[str]) -> None:
     permit = Permit(True, CAP, READY[ENDPOINT], READY[KEY])
+    asked = load_requests()
+    work = run_candidate(
+        candidate(), cli.plan(asked, 1, 1), asked, Clock(), Budget(CAP + 1), [], permit
+    )
     with pytest.raises(LiveRefused):
-        _live(monkeypatch, Budget(CAP + 1), permit, "reference")
+        asyncio.run(work)
     assert not opened
 
 

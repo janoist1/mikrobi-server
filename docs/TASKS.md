@@ -465,7 +465,7 @@ Implement typed capability registration, argument validation, effect IDs, expiry
 
 **Own** `tests/perf/reply/`, `tools/bench/reply/`
 
-**Status** Implemented in W1, see [evidence](evidence/SV-053.md).
+**Status** Implemented in W1 against stand-ins for speech, segmentation and TTS. The integration with SV-015 is open, see [evidence](evidence/SV-053.md).
 
 Compare the production-reference Sonnet gateway model with owner-approved low-latency options on fixed short Hungarian requests. Sweep only eligible endpoint thresholds, segmentation and pooled TTS. Provide reproducible model/config switches through the provider owners.
 

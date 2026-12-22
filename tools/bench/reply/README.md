@@ -29,7 +29,9 @@ A delay is `[base, jitter]` in microseconds, uniform. Every candidate meets the 
 
 ## Output
 
-`reports` has one PR-002 report per path: `ordinary`, `tool` and `fast_path`. A request that the fast path missed counts as `ordinary`. [tools/compare](../../compare/README.md) defines the rows, denominators and deltas. Deltas need 20 repeats and exist per fixture. Pooled rows of two candidates with different `fast_phrases` cover different requests.
+The result starts with the inputs of the run and says which delays were injected and whether `model_units` is an estimate. `sources` labels every row of a report `injected`, `measured` or `mixed`. `--markdown` prints both.
+
+`reports` has one PR-002 report per path: `ordinary`, `tool`, `fast_path` and, live only, `cold`. A request that the fast path missed counts as `ordinary`. [tools/compare](../../compare/README.md) defines the rows, denominators and deltas. Deltas need 20 repeats and exist per fixture. Pooled rows of two candidates with different `fast_phrases` cover different requests.
 
 `bench_spans` holds what `metrics-v1.0` has no name for:
 
@@ -42,10 +44,16 @@ A delay is `[base, jitter]` in microseconds, uniform. Every candidate meets the 
 
 `quality` counts failures, split turns, wrong answers and hesitations. Split turns are failures. `qualified` is 1 if all planned attempts ran without any of them. A wrong answer has the wrong action or lacks a stem that the label in [requests.json](requests.json) requires. Style and facts need a listener. `usage` gives gateway units (offline an estimate at four bytes per token) and synthesis characters.
 
-Exit codes: 0 complete, 2 refused input, 3 incomplete because the spend cap was reached.
+Candidates take turns after every repeat, in rotating order. An interrupted run prints what it has.
+
+Exit codes: 0 complete, 2 refused input, 3 incomplete because the spend cap was reached, 4 ended at an attempt without accepted usage (live only).
 
 ## Live model, owner only
 
-Without flags the process blocks all external network access before the first turn. A live model needs `--owner-approved-live` **and** `--spend-cap-units N` together, plus `MIKROBI_BENCH_GATEWAY_URL` and `MIKROBI_BENCH_GATEWAY_KEY`. Anything less is refused. Units are gateway tokens. The cap covers all candidates of one process. An attempt starts only if its worst case of 8,192 units still fits, and an uncertain attempt costs all of them. Set `model` to the real gateway name in a copy of `candidates.json`.
+Without flags the process blocks all external network access before the first turn. A live model needs `--owner-approved-live` **and** `--spend-cap-units N` together, plus `MIKROBI_BENCH_GATEWAY_URL` and `MIKROBI_BENCH_GATEWAY_KEY`. Anything less is refused. In a copy of `candidates.json`, rename the entry under `models` to the real gateway name and set `model` to the same name. The delays of that entry stay required and have no effect live.
+
+**The cap counts booked units, summed over all candidates of the process.** Units are the tokens that the gateway reports, plus one per session. An attempt starts only if 8,192 units still fit. If its usage report is missing, invalid or not below 8,192, or if the request fails, the whole run ends with exit code 4 and sends nothing more. **The remaining worst case is that one attempt.** Its real cost is unknown and can exceed the 8,192 units booked for it, and so the cap. Check the gateway's own accounting after exit code 4. The cap is not a money value and does not replace a limit at the provider.
+
+The first model turn of each session opens a connection, so it is reported under `cold`. That is the same fixture once per repeat, plus the first one after a failed turn. A connection that is lost between two turns is not detected.
 
 Only the model is live. Its text goes to the doubles, proposals are compared and dropped, and only the synthetic requests, their context and the standard persona are sent. This path has never run against a provider.

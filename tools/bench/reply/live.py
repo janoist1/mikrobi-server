@@ -2,10 +2,12 @@
 
 Pre: the owner's flag, a unit cap that covers at least one attempt, and an
 endpoint and key from the environment. All of them, or nothing is opened.
-Inv: the cap holds for the whole process, over all candidates. The gateway
-books the worst case of an attempt before it sends and keeps that charge when
-the outcome is uncertain, so the sum cannot pass the cap. Only the model is
-real. Speech, recognition, synthesis and output stay doubles, no proposed
+Inv: the cap counts booked units, over all candidates of the process. An
+attempt books ATTEMPT_UNITS before it sends and then what the gateway reported.
+That bounds the spend only while a report within the reserve arrives, so the
+first model attempt without one ends the whole run. What remains uncovered is
+that one attempt: it can cost more than its reserve, by an unknown amount. Only
+the model is real. Speech, recognition, synthesis and output stay doubles, no proposed
 action is executed, and only the synthetic requests are sent.
 """
 
@@ -39,7 +41,8 @@ class Permit(Redacted):
     def __post_init__(self) -> None:
         if self.owner_approved is not True:
             raise LiveRefused("live access needs the owner's flag")
-        if type(self.cap_units) is not int or self.cap_units < ATTEMPT_UNITS:
+        # Opening a session costs one unit as well.
+        if type(self.cap_units) is not int or self.cap_units <= ATTEMPT_UNITS:
             raise LiveRefused("live access needs a spend cap that covers one attempt")
         try:
             Config(self.endpoint, "model", self.key)

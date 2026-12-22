@@ -6,6 +6,7 @@ import json
 import os
 import sys
 from collections.abc import Callable, Coroutine, Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Never
 
@@ -22,7 +23,7 @@ from tools.bench.reply.config import (
 )
 from tools.bench.reply.live import LiveRefused, Permit, authorize
 from tools.bench.reply.report import markdown, summarize
-from tools.bench.reply.turn import Budget, WallClock, drive, run_candidate
+from tools.bench.reply.turn import Budget, Observed, WallClock, drive, run_candidate
 from tools.compare.join import CORPUS, REGISTRY
 from tools.gates.network import install
 from tools.metrics.contract import JsonObject
@@ -53,39 +54,62 @@ def plan(requests: Requests, repeats: int, seed: int) -> list[Attempt]:
     return [Attempt(r, repeat, seed) for repeat in range(repeats) for r in requests.requests]
 
 
+@dataclass
+class Run:
+    """What one candidate did so far. It outlives an interrupted comparison."""
+
+    observed: list[Observed] = field(default_factory=list)
+    units: int = 0
+
+
 async def compare(
     candidates: Sequence[Candidate],
     requests: Requests,
     attempts: Sequence[Attempt],
+    budget: Budget,
     permit: Permit | None,
+    runs: Mapping[str, Run],
+) -> None:
+    """Take turns repeat by repeat, each time from the next candidate on, so that a cap or a
+    slow hour of the provider meets all of them alike."""
+    size = len(requests.requests)
+    for repeat in range(len(attempts) // size):
+        block = attempts[repeat * size : (repeat + 1) * size]
+        first = repeat % len(candidates)
+        for candidate in (*candidates[first:], *candidates[:first]):
+            run, before = runs[candidate.name], budget.left
+            try:
+                if permit is None:
+                    clock = VirtualClock()
+                    work: Coroutine[Any, Any, None] = run_candidate(
+                        candidate, block, requests, clock, budget, run.observed
+                    )
+                    await drive(clock, work)
+                else:
+                    await run_candidate(
+                        candidate, block, requests, WallClock(), budget, run.observed, permit
+                    )
+            finally:
+                run.units += before - budget.left
+
+
+def summaries(
+    candidates: Sequence[Candidate], runs: Mapping[str, Run], planned: int, live: bool
 ) -> JsonObject:
-    """The cap counts over all candidates. Offline each can spend its worst case."""
-    worst = len(attempts) * ATTEMPT_UNITS
-    budget = Budget(worst * len(candidates) if permit is None else permit.cap_units)
-    summaries: JsonObject = {}
+    result: JsonObject = {}
     for alias, candidate in enumerate(candidates, 1):
-        before = budget.left
-        if permit is None:
-            clock = VirtualClock()
-            work: Coroutine[Any, Any, Any] = run_candidate(
-                candidate, attempts, requests, clock, budget
-            )
-            observed = await drive(clock, work)
-        else:
-            observed = await run_candidate(
-                candidate, attempts, requests, WallClock(), budget, permit
-            )
-        summaries[candidate.name] = summarize(
+        run = runs[candidate.name]
+        result[candidate.name] = summarize(
             candidate,
-            observed,
+            run.observed,
             alias=alias,
-            planned=len(attempts),
-            units=before - budget.left,
+            planned=planned,
+            units=run.units,
             reference=candidates[0],
-            baseline=summaries.get(candidates[0].name),
-            live=permit is not None,
+            baseline=result.get(candidates[0].name),
+            live=live,
         )
-    return summaries
+    return result
 
 
 def main(
@@ -117,19 +141,32 @@ def main(
         print("Invalid candidates file.", file=sys.stderr)
         return 2
     attempts = plan(requests, args.repeats, args.seed)
-    with asyncio.Runner(loop_factory=asyncio.new_event_loop) as runner:
-        summaries = runner.run(compare(candidates, requests, attempts, permit))
-    result = {
-        "registry": REGISTRY["revision"],
-        "corpus": CORPUS["revision"],
-        "inputs": digest(HERE / "requests.json", args.candidates),
-        "seed": args.seed,
-        "repeats": args.repeats,
-        "live_model": int(permit is not None),
-        "candidates": summaries,
-    }
-    print(markdown(result) if args.markdown else json.dumps(result, allow_nan=False))
-    complete = all(s["quality"]["attempts"] == len(attempts) for s in summaries.values())
+    live = permit is not None
+    # Offline every attempt can spend its worst case, with a session of its own.
+    worst = len(attempts) * len(candidates) * (ATTEMPT_UNITS + 1)
+    budget = Budget(worst if permit is None else permit.cap_units)
+    runs = {candidate.name: Run() for candidate in candidates}
+    try:
+        with asyncio.Runner(loop_factory=asyncio.new_event_loop) as runner:
+            runner.run(compare(candidates, requests, attempts, budget, permit, runs))
+    finally:
+        # An interrupted live run has been paid for up to here.
+        result = {
+            "registry": REGISTRY["revision"],
+            "corpus": CORPUS["revision"],
+            "inputs": digest(HERE / "requests.json", args.candidates),
+            "seed": args.seed,
+            "repeats": args.repeats,
+            "live_model": int(live),
+            "delays": "model measured, all others injected" if live else "all injected",
+            "model_units": "reported by the gateway" if live else "estimated",
+            "stopped_without_usage": int(budget.stopped),
+            "candidates": summaries(candidates, runs, len(attempts), live),
+        }
+        print(markdown(result) if args.markdown else json.dumps(result, allow_nan=False))
+    if budget.stopped:
+        return 4
+    complete = all(len(run.observed) == len(attempts) for run in runs.values())
     return 0 if complete else 3
 
 

@@ -1,4 +1,8 @@
-"""Run the attempts of one candidate through the real Endpointer, Session, Gateway and Trace."""
+"""Run the attempts of one candidate through the real Endpointer, Session, Gateway and Trace.
+
+The quota that enforces a live cap is the real ledger, set up by the service
+double of tests/sv_005. tests/perf/reply/test_live.py guards that dependency.
+"""
 
 from asyncio import TaskGroup, create_task, sleep
 from collections import deque
@@ -56,11 +60,14 @@ class Budget:
     """Units left for the process. Each session gets the rest as its hard quota."""
 
     left: int
+    # A live model attempt had no accepted usage. Nothing may be sent after it.
+    stopped: bool = False
 
 
 @dataclass(frozen=True, slots=True)
 class Observed:
-    """One finished attempt. path tells which report it belongs to."""
+    """One finished attempt. path tells which report it belongs to. A live model attempt that
+    had to open a connection is on the path cold, whatever it asked for."""
 
     attempt: Attempt
     path: str
@@ -194,7 +201,7 @@ class Turn:
             return "tool" if self.calls and not self.direct else "other"
         return "direct" if self.direct else "other" if self.calls else "ordinary"
 
-    def observed(self, attempt: Attempt, session: Session) -> Observed:
+    def observed(self, attempt: Attempt, session: Session, cold: bool) -> Observed:
         marks = session.trace.markers
         written = marks.get("server_socket_write") is not None
         aborted = marks.get("server_abort_received") is not None
@@ -203,10 +210,10 @@ class Turn:
         final = self.upload.decided_us + self._delays["asr_final"]
         seen = not self.upload.split and self.upload.partial_us <= final
         dispatched = marks.get("server_reply_dispatched")
-        path = "fast_path" if self.direct else "tool" if self.request.tool else "ordinary"
+        path = "cold" if cold else "tool" if self.request.tool else "ordinary"
         return Observed(
             attempt,
-            path,
+            "fast_path" if self.direct else path,
             self.reply_class,
             self.upload,
             "ok" if ok else "expired" if expired else "failed",
@@ -232,25 +239,34 @@ async def _scripted(
         yield Gateway(config, service.access, clock, cast(Any, pool), jobs)
 
 
+def _accepted(turn: Turn | None, booked: int) -> bool:
+    """A missing report books the whole reserve, a request that was never sent nothing.
+    A report of exactly the reserve looks like a missing one and is refused with it."""
+    return turn is None or turn.direct or 0 < booked < ATTEMPT_UNITS
+
+
 async def run_candidate(
     candidate: Candidate,
     attempts: Sequence[Attempt],
     requests: Requests,
     clock: Clock,
     budget: Budget,
+    done: list[Observed],
     permit: Permit | None = None,
     pool: parts.ScriptedPool | None = None,
-) -> list[Observed]:
-    """Keep one warm session. A failed turn ends it and the next attempt opens another.
+) -> None:
+    """Keep one session. A failed turn ends it and the next attempt opens another.
 
-    Post: attempts in order, each once. Fewer only if the budget cannot cover the next one.
+    Post: done has the attempts in order, each once, as soon as it is over. Fewer only if the
+    budget cannot cover the next one or is stopped. With a permit it stops at the first model
+    attempt without accepted usage, which includes one that never reached the gateway.
     """
     if permit is not None and budget.left > permit.cap_units:
         raise LiveRefused("the budget exceeds the spend cap")
     pool = pool or parts.ScriptedPool(clock)
     pending = deque(attempts)
-    done: list[Observed] = []
-    while pending and budget.left >= ATTEMPT_UNITS:
+    # Above, not equal: the admission of the session costs one unit.
+    while pending and not budget.stopped and budget.left > ATTEMPT_UNITS:
         # The service's own clocks stand still, so its quota window never refills.
         service = Service(device=budget.left, household=budget.left)
         admission = service.admitted("sim")
@@ -262,6 +278,11 @@ async def run_candidate(
         def left(service: Service = service) -> int:
             return service.directory.inspect_household_usage("south").free
 
+        # Only a real pool has a connection to open.
+        cold = permit is not None
+        turn: Turn | None = None
+        before = left()
+
         opened = (
             _scripted(pool, candidate.model, service, clock)
             if permit is None
@@ -272,6 +293,7 @@ async def run_candidate(
                 for number in range(1, len(pending) + 1):
                     if left() < ATTEMPT_UNITS:
                         break
+                    before = left()
                     attempt = pending.popleft()
                     delays = attempt.draw(candidate.delays)
                     request = attempt.request
@@ -290,14 +312,18 @@ async def run_candidate(
                     wire.ended.clear()
                     session.start(number, turn, "cancel", applicable=turn.applicable)
                     await wire.ended.wait()
-                    done.append(turn.observed(attempt, session))
+                    done.append(turn.observed(attempt, session, cold))
+                    cold = cold and turn.direct
                     if done[-1].trace["markers"]["server"].get("server_abort_received"):
                         break
                     if not await session.settled():
                         break
+                    if permit is not None and not _accepted(turn, before - left()):
+                        break
+            # Every reservation is settled now, that of an aborted attempt too.
+            budget.stopped = permit is not None and not _accepted(turn, before - left())
         finally:
             budget.left = left()
-    return done
 
 
 async def drive[T](clock: VirtualClock, work: Coroutine[Any, Any, T]) -> T:

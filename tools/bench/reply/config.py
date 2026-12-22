@@ -141,6 +141,9 @@ def load_candidates(path: Path = HERE / "candidates.json") -> list[Candidate]:
     for name, spec in source["candidates"].items():
         if spec.keys() != switches or type(spec["quick_ms"]) is not int:
             raise ValueError("unknown or missing switch")
+        phrases = spec["fast_phrases"]
+        if type(phrases) is not list or not all(type(phrase) is str for phrase in phrases):
+            raise ValueError("fast phrases are a list of strings")
         if spec["quick_ms"] not in QUICK_MS:
             raise ValueError("endpoint hold is outside the sweep")
         candidates.append(
@@ -151,7 +154,7 @@ def load_candidates(path: Path = HERE / "candidates.json") -> list[Candidate]:
                 spec["first_min"],
                 spec["first_force"],
                 spec["pooled"],
-                tuple(spec["fast_phrases"]),
+                tuple(phrases),
                 shared | models[spec["model"]],
             )
         )

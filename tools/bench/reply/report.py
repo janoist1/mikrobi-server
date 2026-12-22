@@ -16,7 +16,7 @@ from tools.compare.join import CORPUS, REGISTRY, join
 from tools.compare.report import STATS, report
 from tools.metrics.contract import JsonObject, duration_summary, load_object
 
-PATHS = ("ordinary", "tool", "fast_path")
+PATHS = ("ordinary", "tool", "fast_path", "cold")
 EXAMPLE = Path(__file__).resolve().parents[3] / "contracts/metrics/examples/wake.json"
 # Not in metrics-v1.0, so they stay out of the PR-002 records.
 SPANS = (
@@ -27,6 +27,14 @@ SPANS = (
 )
 # Text streams and tool proposals each belong to one path. The other spans apply to all.
 ONLY = {"last_text_to_stream_end": "ordinary", "dispatch_to_tool_proposal": "tool"}
+# What a live run measures. Every other row comes from injected delays and doubles.
+MEASURED = {
+    "asr_final_to_dispatch",
+    "dispatch_to_model_text",
+    "model_text_to_segment",
+    "last_text_to_stream_end",
+    "dispatch_to_tool_proposal",
+}
 FIELDS = ("attempts", "valid_not_failed", "missing", "failed", *STATS)
 
 
@@ -50,7 +58,7 @@ def _record(seen: Observed, number: int, alias: int, live: bool) -> JsonObject:
         ordinal=number,
         turn=number,
         origin="voice",
-        cohort="tool" if request.tool else "warm",
+        cohort="cold" if seen.path == "cold" else "tool" if request.tool else "warm",
         outcome=seen.outcome,
         planned_reply_class="tool" if request.tool else "non_tool",
         reply_class=seen.reply_class,
@@ -117,6 +125,23 @@ def _span_rows(observed: Sequence[Observed]) -> JsonObject:
     return rows
 
 
+def source(stage: str, path: str, live: bool) -> str:
+    if not live or path == "fast_path":
+        return "injected"
+    if stage == "last_voice_to_socket_write":
+        return "mixed"
+    return "measured" if stage in MEASURED else "injected"
+
+
+def _stages(body: JsonObject) -> list[tuple[str, JsonObject]]:
+    return [
+        (stage, row)
+        for groups in body["pooled"].values()
+        for group in groups
+        for stage, row in group["intervals"].items()
+    ]
+
+
 def _quality(observed: Sequence[Observed], planned: int) -> JsonObject:
     slow = [seen for seen in observed if seen.attempt.request.cohort == "hesitation"]
     first = [seen.first_characters for seen in observed if seen.first_characters is not None]
@@ -176,6 +201,7 @@ def summarize(
     """One candidate. baseline is the summary of the reference, or None for itself."""
     reports: JsonObject = {}
     spans: JsonObject = {}
+    sources: JsonObject = {}
     for path in PATHS:
         chosen = [seen for seen in observed if seen.path == path]
         if chosen:
@@ -183,10 +209,13 @@ def summarize(
             before = None if baseline is None else baseline["reports"].get(path)
             reports[path] = report(join(devices, servers, []), None, before)
             spans[path] = _span_rows(chosen)
+            stages = [*dict(_stages(reports[path])), *spans[path]]
+            sources[path] = {stage: source(stage, path, live) for stage in stages}
     return {
         "changed": candidate.changed(reference),
         "reports": reports,
         "bench_spans": spans,
+        "sources": sources,
         "quality": _quality(observed, planned),
         "fast_path": _fast_path(observed),
         "usage": _usage(observed, units),
@@ -199,24 +228,24 @@ def _table(headers: Sequence[str], rows: list[list[object]]) -> list[str]:
 
 
 def markdown(result: JsonObject) -> str:
-    """Pooled PR-002 rows and bench spans, then the counts. JSON has the fixture rows."""
+    """What the run was, pooled PR-002 rows and bench spans, then the counts. JSON has the
+    fixture rows."""
     stages: list[list[object]] = []
     counts: list[list[object]] = []
     for name, summary in result["candidates"].items():
         for path, body in summary["reports"].items():
-            rows = [
-                (stage, row)
-                for groups in body["pooled"].values()
-                for group in groups
-                for stage, row in group["intervals"].items()
-            ]
-            rows += [(f"{k} (bench)", row) for k, row in summary["bench_spans"][path].items()]
-            stages += [[name, path, stage, *(row[f] for f in FIELDS)] for stage, row in rows]
+            spans = summary["bench_spans"][path]
+            for stage, row in [*_stages(body), *spans.items()]:
+                label = f"{stage} (bench)" if stage in spans else stage
+                origin = summary["sources"][path][stage]
+                stages.append([name, path, label, origin, *(row[f] for f in FIELDS)])
         for section in ("quality", "fast_path", "usage"):
             counts += [[name, section, key, value] for key, value in summary[section].items()]
     return "\n".join(
         [
-            *_table(["candidate", "path", "stage", *FIELDS], stages),
+            *_table(["run", "value"], [[k, v] for k, v in result.items() if k != "candidates"]),
+            "",
+            *_table(["candidate", "path", "stage", "source", *FIELDS], stages),
             "",
             *_table(["candidate", "section", "count", "value"], counts),
         ]

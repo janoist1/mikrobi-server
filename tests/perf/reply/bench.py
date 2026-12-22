@@ -61,11 +61,12 @@ def run(
 ) -> list[Observed]:
     clock = clock or Clock()
     asked = requests(*fixtures)
-    work = run_candidate(
-        chosen, plan(asked, repeats, seed), asked, clock, budget or Budget(UNITS), pool=pool
-    )
+    done: list[Observed] = []
+    attempts = plan(asked, repeats, seed)
+    work = run_candidate(chosen, attempts, asked, clock, budget or Budget(UNITS), done, pool=pool)
     with asyncio.Runner(loop_factory=asyncio.new_event_loop) as runner:
-        return runner.run(drive(clock, work))
+        runner.run(drive(clock, work))
+    return done
 
 
 def summary(

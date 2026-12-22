@@ -3,6 +3,7 @@
 import json
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -13,13 +14,14 @@ from tools.bench.reply import __main__ as cli
 from tools.bench.reply.config import (
     HERE,
     Answer,
+    Attempt,
     Call,
     Candidate,
     load_candidates,
     load_requests,
 )
 from tools.bench.reply.report import records
-from tools.bench.reply.turn import Budget
+from tools.bench.reply.turn import Budget, run_candidate
 from tools.compare.join import CORPUS, join
 from tools.compare.report import report
 
@@ -95,6 +97,8 @@ def test_split_hesitation_fails_and_disqualifies() -> None:
         pytest.param(20, LIGHT_ON, id="on instead of off"),
         pytest.param(20, Answer("Kikapcsoltam a kék lámpát."), id="claim without an action"),
         pytest.param(16, Answer("Nem tudom, merre van."), id="lost name"),
+        pytest.param(21, Answer("Nem tudom, hagyjál."), id="refusal instead of a confirmation"),
+        pytest.param(34, Answer("Nem tudom, hagyjál."), id="refusal instead of an answer"),
         pytest.param(22, Answer("Rendben, bekapcsoltam."), id="no clarification"),
     ],
 )
@@ -191,6 +195,8 @@ def test_labels_must_agree_with_the_corpus(tmp_path: Path, old: str, new: str) -
         ('"quick_ms": 450', '"quick_ms": 751'),
         ('"quick_ms": 450', '"quick_ms": 450, "complete_ms": 800'),
         ('"pooled": false', '"pooled": 0'),
+        ('"fast_phrases": ["állj meg", "most pihenj"]', '"fast_phrases": "állj meg"'),
+        ('"fast_phrases": ["állj meg", "most pihenj"]', '"fast_phrases": ["állj meg", 1]'),
         ('"first_min": 14', '"first_min": 49'),
         ('"model": "reference-sonnet"', '"model": "unknown"'),
         ('"reference": {', '"first": {'),
@@ -218,5 +224,48 @@ def test_cli_is_reproducible_and_labels_its_inputs(capsys: pytest.CaptureFixture
     result = json.loads(outputs[0])
     assert list(result["candidates"]) == ["reference", "combined"]
     assert result["live_model"] == 0 and len(result["inputs"]) == 64
-    assert "combined|ordinary|vad_end_to_partial (bench)|" in outputs[3]
+    assert set(result["candidates"]["combined"]["sources"]["ordinary"].values()) == {"injected"}
+    # A pasted table has to say on its own that nothing in it was measured.
+    header = outputs[3].split("\n\n")[0].splitlines()
+    labels = {k: v for k, v in result.items() if k != "candidates"}
+    assert header == ["run|value", "---|---", *(f"{k}|{v}" for k, v in labels.items())]
+    assert {"live_model|0", "delays|all injected", "model_units|estimated"} < set(header)
+    assert "combined|ordinary|vad_end_to_partial (bench)|injected|" in outputs[3]
+    assert "|measured|" not in outputs[3] and "|mixed|" not in outputs[3]
     assert "reference|fast_path|coverage_percent|" in outputs[3]
+
+
+def test_candidates_take_turns_in_rotating_order(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    order: list[tuple[str, int]] = []
+
+    async def record(chosen: Candidate, block: list[Attempt], *args: object) -> None:
+        assert len(block) == len(load_requests().requests)
+        (repeat,) = {attempt.repeat for attempt in block}
+        order.append((chosen.name, repeat))
+
+    monkeypatch.setattr(cli, "run_candidate", record)
+    assert cli.main(["--repeats", "2", "--only", "combined"], {}, lambda: None) == 3
+    assert order == [("reference", 0), ("combined", 0), ("combined", 1), ("reference", 1)]
+    assert list(json.loads(capsys.readouterr().out)["candidates"]) == ["reference", "combined"]
+
+
+def test_an_interrupted_run_still_prints_what_it_has(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    blocks = 0
+
+    async def interrupted(*args: Any) -> None:
+        nonlocal blocks
+        blocks += 1
+        await run_candidate(*args)
+        if blocks == 2:
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli, "run_candidate", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        cli.main(["--repeats", "2", "--only", "combined"], {}, lambda: None)
+    for partial in json.loads(capsys.readouterr().out)["candidates"].values():
+        assert partial["quality"]["attempts"] == 32 and partial["quality"]["qualified"] == 0
+        assert partial["usage"]["model_units"] > 0
