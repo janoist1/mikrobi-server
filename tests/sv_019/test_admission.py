@@ -11,7 +11,7 @@ import pytest
 
 from mikrobi.adapters.v1.hello.admission import Handshake, native
 from mikrobi.adapters.v1.hello.negotiation import Selection, Server
-from mikrobi.identity.admission import AccessControl, Admission, Denial, DeviceListener, Limits
+from mikrobi.identity.admission import AccessControl, Denial, DeviceListener, Limits
 from mikrobi.identity.credentials import Credential, Digest
 from mikrobi.identity.directory import Clocks, Device, Directory, Household
 from mikrobi.identity.principals import Board
@@ -50,6 +50,7 @@ class Rig:
         self.names = 0
         self.transport: Peer | None = None
         self.ends: list[tuple[str, int]] = []
+        self.accepted: list[int] = []  # When each 101 was written.
         for board in Board:
             features = frozenset({"tools"}) if board is Board.T25S else frozenset[str]()
             self.directory.put_household(Household(board, features, Quota(units)))
@@ -66,6 +67,10 @@ class Rig:
         self.ends.append((text, code))
         if self.transport:
             self.transport.abort(code)
+
+    def upgrade(self, peer: Handshake | Denial) -> Denial | None:
+        assert isinstance(peer, Handshake)
+        return peer.upgrade(lambda: self.accepted.append(self.clock.now))
 
     def connect(
         self,
@@ -104,7 +109,7 @@ class Rig:
     @asynccontextmanager
     async def connected(self, **options: Any) -> AsyncIterator[Handshake]:
         async with self.connect(**options) as peer:
-            assert isinstance(peer, Handshake) and peer.upgraded()
+            assert isinstance(peer, Handshake) and self.upgrade(peer) is None
             yield peer
 
     def rejected(self, code: str, close: int, sid: str | None = None) -> None:
@@ -157,7 +162,10 @@ async def test_expiry_binding_and_capacity(status: int) -> None:
     if status == 409:
         rig.directory.put_device(Device("other", "sim", "sim", Board.SIM, Quota(10)))
     async with rig.connect() as result:
+        if status == 503:  # A replacement would need no slot, so only the 101 knows.
+            result = rig.upgrade(result) or result
         assert isinstance(result, Denial) and result.status == status
+        assert not rig.accepted
         assert result.retry_after_s == (5 if status in {429, 503} else None)
         assert rig.access.inspect_usage().device_slots.reserved == rig.names == 0
 
@@ -360,19 +368,18 @@ async def test_binary_during_ack() -> None:
     rig.rejected("invalid_control", 1002)
 
 
-async def test_revocation_before_http_commit(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_revocation_while_101_is_written() -> None:
     rig = Rig()
-    original = rig.access.commit
+    async with rig.connect() as peer:
+        assert isinstance(peer, Handshake)
 
-    def revoke(admission: Admission) -> bool:
-        rig.directory.revoke("sim")
-        return original(admission)
+        def write() -> None:
+            rig.directory.revoke("sim")
+            assert peer.receive(SIM) is None and not rig.ends
 
-    monkeypatch.setattr(rig.access, "commit", revoke)
-    async with rig.connect() as result:
-        assert isinstance(result, Handshake)
-        assert not result.upgraded() and not result.check()
-        assert not rig.ends
+        assert peer.upgrade(write) is None
+        assert peer.receive(SIM) is None and rig.names == 0
+        rig.rejected("policy", 1008)
     assert rig.access.inspect_usage().device_slots.reserved == rig.clock.pending == 0
     assert rig.directory.inspect_device_usage("sim").free == 10
 
@@ -433,7 +440,7 @@ async def test_window_from_101_commit() -> None:
     async with rig.connect() as peer:
         assert isinstance(peer, Handshake)
         await rig.clock.advance(5_000)
-        assert not rig.clock.pending and peer.upgraded()
+        assert not rig.clock.pending and rig.upgrade(peer) is None
         await rig.clock.advance(4_997_000)
         assert peer.receive(SIM) and not rig.ends
 
@@ -442,7 +449,9 @@ async def test_duplicate_upgrade_cannot_extend_window() -> None:
     rig = Rig()
     async with rig.connected() as peer:
         await rig.clock.advance(1_000)
-        assert not peer.upgraded()
+        with pytest.raises(RuntimeError):
+            rig.upgrade(peer)
+        assert rig.accepted == [0]
         await rig.clock.advance(4_999_000)
         rig.rejected("invalid_control", 1002)
 
@@ -530,8 +539,9 @@ async def test_stale_before_101() -> None:
         assert isinstance(peer, Handshake)
         assert peer.receive(SIM) is None and rig.names == 0
         rig.directory.revoke("sim")
-        assert not peer.upgraded()
-        assert not rig.ends and rig.clock.pending == 0
+        denied = rig.upgrade(peer)
+        assert denied and denied.status == 401 and not peer.check()
+        assert not rig.ends and rig.clock.pending == len(rig.accepted) == 0
 
 
 async def test_missing_commit_and_late_callback() -> None:

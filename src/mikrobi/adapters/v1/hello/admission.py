@@ -15,20 +15,23 @@ from mikrobi.identity.admission import (
     Denial,
     DeviceListener,
     Headers,
+    Limits,
     Reason,
-    _bearer,
 )
-from mikrobi.identity.credentials import Digest
+from mikrobi.identity.quotas import Quota
 from mikrobi.sessions.core.ports import Clock, Effect, Frame, Socket, wait_until
 from mikrobi.sessions.core.session import Session
 from mikrobi.sessions.core.writer import WRITE_US, Writer
 
 HELLO_US = 5_000_000
+NO_SLOTS = Limits(0, 0, Quota(0), 0, 1)
 type Finish = Callable[[str, int], None]
+type Attempt = Callable[[AccessControl], Admission | Denial]
 
 
 class _Phase(Enum):
     HTTP = "http"
+    ADMITTED = "admitted"
     WAITING = "waiting"
     SELECTING = "selecting"
     READY = "ready"
@@ -38,40 +41,44 @@ class _Phase(Enum):
     CLOSED = "closed"
 
 
-def _admit(
-    access: AccessControl,
-    listener: DeviceListener,
-    method: str,
-    target: str,
-    headers: Headers,
-    secure: bool,
-) -> tuple[Admission, Digest | None] | Denial:
+def _attempt(
+    listener: DeviceListener, method: str, target: str, headers: Headers, secure: bool
+) -> Attempt:
     if secure is not True or not isinstance(listener, DeviceListener):
-        return Denial(Reason.ROUTE)
+        return lambda _: Denial(Reason.ROUTE)
     fields = tuple(headers)
     if any(key.lower() == "sec-websocket-extensions" and value.strip() for key, value in fields):
         # No compatible upgrade. Let ADM-1 still decide route and query first.
         fields = tuple((k, v) for k, v in fields if k.lower() != "upgrade")
-    result = access.admit(listener, method, target, fields)
-    if isinstance(result, Denial):
-        return result
-    return result, _bearer(fields)
+    return lambda access: access.admit(listener, method, target, fields)
+
+
+def _refused(access: AccessControl, attempt: Attempt) -> Denial | None:
+    """Answer a hopeless request before anything is prepared for it. Holds and fences nothing.
+
+    An access control without slots runs ADM-1 to ADM-5 on the same records and stops at its own
+    capacity. The real capacity depends on the socket to replace, so only the 101 decides it.
+    """
+    result = attempt(AccessControl(access._directory, NO_SLOTS))
+    return result if isinstance(result, Denial) and result.reason is not Reason.CAPACITY else None
 
 
 class Handshake:
-    """HTTP -> waiting -> selecting -> ready -> pending -> written -> drained.
+    """HTTP -> admitted -> waiting -> selecting -> ready -> pending -> written -> drained.
 
+    Before the 101 there is nothing to lose: no slot, quota, timer or fenced session.
     Only allowed + committed in the same socket step can publish the selection.
     Check at every boundary even if the timer task has not run yet.
+    Inv: whatever ends the ack watchdog before the drain also ends the ack write.
     """
 
     subprotocol = SUBPROTOCOL
+    admission: Admission  # Exists from the 101 on.
 
     def __init__(
         self,
         access: AccessControl,
-        admission: Admission,
-        presented: Digest | None,
+        attempt: Attempt,
         clock: Clock,
         group: TaskGroup,
         server: Server,
@@ -80,9 +87,8 @@ class Handshake:
         finish: Finish,
         lookup: Lookup | None,
     ) -> None:
-        self.admission = admission
         self._access = access
-        self._presented = presented
+        self._attempt: Attempt | None = attempt
         self._clock = clock
         self._group = group
         self._server = server
@@ -94,25 +100,33 @@ class Handshake:
         self._phase = _Phase.HTTP
         self._deadline = 0
         self._timer: Task[None] | None = None
+        self._writing: Task[None] | None = None
         self._ack = ""
         self._socket: _SessionSocket | None = None
         self._session: Session | None = None
 
-    def upgraded(self) -> bool:
-        """Charge once in the transport's irrevocable 101 step. No await before 101."""
-        if self._phase is not _Phase.HTTP:
-            return False
-        # SV-005 never reuses a digest. Authenticate that generation again
-        # before commit checks the lease and binding and charges quota.
-        identity = self._access._directory.authenticate(self._presented)
-        self._presented = None
-        if identity is None or not self._access.commit(self.admission):
+    def upgrade(self, write_101: Callable[[], None]) -> Denial | None:
+        """Admit, write the 101 and start the hello window in one loop step, once.
+
+        Pre: the transport is open and the 101 is fully prepared, so write_101 only hands it over.
+        Post: None after the 101, or the denial to answer instead, with write_101 not called and
+        every live session untouched. A raising write_101 charges nothing. Leave the context then.
+        """
+        attempt, self._attempt = self._attempt, None
+        if attempt is None:
+            raise RuntimeError("the upgrade was already decided")
+        result = attempt(self._access)
+        if isinstance(result, Denial):
             self._release()
-            return False
-        self._phase = _Phase.WAITING
+            return result
+        self.admission = result
+        self._phase = _Phase.ADMITTED
+        write_101()
         self._deadline = self._clock.now + HELLO_US
+        self._phase = _Phase.WAITING
+        self._access.commit(result)
         self._timer = self._group.create_task(self._timeout())
-        return True
+        return None
 
     def _disarm(self) -> None:
         if self._timer is not None:
@@ -128,11 +142,10 @@ class Handshake:
     def check(self) -> bool:
         if self._phase is _Phase.CLOSED:
             return False
+        if self._phase in (_Phase.HTTP, _Phase.ADMITTED):
+            return True
         if not self._access.is_current(self.admission):
-            if self._phase is _Phase.HTTP:
-                self._release()
-            else:
-                self._fail(ControlError("policy", 1008))
+            self._fail(ControlError("policy", 1008))
         elif self._timer is not None and self._clock.now >= self._deadline:
             self._fail(ControlError("overload", 1013) if self._selection else ControlError())
         else:
@@ -141,7 +154,7 @@ class Handshake:
 
     def receive(self, frame: Frame, *, raw_text: bool = False) -> str | None:
         """Observe a complete frame. A second frame before commit is always fatal."""
-        if not self.check() or self._phase is _Phase.HTTP:
+        if not self.check() or self._phase in (_Phase.HTTP, _Phase.ADMITTED):
             return None
         if self._phase is not _Phase.WAITING:
             self._fail(ControlError())
@@ -187,8 +200,18 @@ class Handshake:
         """Write once. Only successful drain transfers the writer to the session."""
         if self._phase is not _Phase.READY or not self.check():
             return False
-        self._socket = _SessionSocket(self, socket)
+        self._socket = link = _SessionSocket(self, socket)
         self._phase = _Phase.PENDING
+        # A child of the handshake, so its context joins the write wherever the caller runs.
+        self._writing = self._group.create_task(self._write_ack(link, socket))
+        try:
+            await link.ready.wait()
+        except CancelledError:
+            link.abort(1011)
+            raise
+        return self.opened is not None
+
+    async def _write_ack(self, link: "_SessionSocket", socket: Socket) -> None:
         # Prepare the watchdog first. An eager task must wait for the deadline.
         start = Event()
         self._timer = self._group.create_task(self._timeout(start))
@@ -196,19 +219,15 @@ class Handshake:
             start.set()
             self._deadline = self._clock.now + WRITE_US
             await socket.send(self._ack, self._allowed, self._committed)
-        except CancelledError:
-            self._socket.abort(1011)
-            raise
-        except Exception:
-            self._socket.abort(1011)
-            return False
+        except (Exception, CancelledError):
+            link.abort(1011)
+            return
         if self.opened is None:
-            self._socket.abort(1011)
-            return False
+            link.abort(1011)
+            return
         self._phase = _Phase.DRAINED
         self._disarm()
-        self._socket.ready.set()
-        return True
+        link.ready.set()
 
     @property
     def session(self) -> Session:
@@ -241,18 +260,31 @@ class Handshake:
         if self._phase is not _Phase.CLOSED:
             # Mark closed first so Session.close cannot abort the transport
             # recursively or preempt the owner's fatal error and close code.
+            admitted = self._phase is not _Phase.HTTP
             self._phase = _Phase.CLOSED
-            self._presented = None
+            self._attempt = None
             self._disarm()
+            if self._writing is not None:
+                self._writing.cancel()
             if self._session is not None:
                 self._session.close()
-            self._access.release(self.admission)
+            if admitted:
+                self._access.release(self.admission)
             if self._socket:
                 self._socket.ready.set()
 
+    def _leave(self) -> None:
+        """An unfinished write must not outlive the context that bounds it."""
+        if self._socket is not None:
+            self._socket.abort(1011)
+        self._release()
+
 
 class _SessionSocket:
-    """One SV-006 writer. Abort and input never wait behind hello_ack."""
+    """One SV-006 writer. Abort and input never wait behind hello_ack.
+
+    ready is set once the ack has drained or the handshake is closed.
+    """
 
     def __init__(self, owner: Handshake, socket: Socket) -> None:
         self._owner = owner
@@ -330,21 +362,21 @@ async def native(
     lookup: Lookup | None = None,
 ) -> AsyncIterator[Handshake | Denial]:
     """Enter at the upgrade decision. See the package contract for transport duties."""
-    result = _admit(access, listener, method, target, headers, secure)
+    attempt = _attempt(listener, method, target, headers, secure)
     del headers, target
-    if isinstance(result, Denial):
-        yield result
+    if refused := _refused(access, attempt):
+        yield refused
         return
     failure: Exception | CancelledError | None = None
     async with TaskGroup() as group:
-        peer = Handshake(access, *result, clock, group, server, new_sid, utc_ms, finish, lookup)
-        del result
+        peer = Handshake(access, attempt, clock, group, server, new_sid, utc_ms, finish, lookup)
+        del attempt  # It holds the credential, which the handshake drops at the 101.
         try:
             yield peer
         except (Exception, CancelledError) as error:
-            # Join the watchdog without wrapping transport loss in an ExceptionGroup.
+            # Join both tasks without wrapping transport loss in an ExceptionGroup.
             failure = error
         finally:
-            peer._release()
+            peer._leave()
     if failure is not None:
         raise failure

@@ -1,14 +1,17 @@
-"""SV-019 interface 3. Transport events own quota, session and write boundaries."""
+"""SV-019 interface 4. Transport events own quota, session and write boundaries."""
 
 import asyncio
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
+from typing import Any
 
 import pytest
 
 from mikrobi.adapters.v1.hello.admission import Handshake
-from mikrobi.identity.admission import Denial
 from mikrobi.identity.credentials import Credential, Digest
+from mikrobi.identity.directory import Device
+from mikrobi.identity.principals import Board
+from mikrobi.identity.quotas import Quota
 from mikrobi.sessions.core.ports import Fence, Frame
 from mikrobi.sessions.core.session import Session
 from tests.harness.clock import settle
@@ -18,21 +21,59 @@ from tests.sv_019.test_admission import SIM, Rig
 pytestmark = pytest.mark.asyncio
 
 
-async def test_expiry_at_101_returns_quota() -> None:
-    rig = Rig(slots=1, units=1)
-    rig.utc = 199
-    async with rig.connect() as pending:
-        assert isinstance(pending, Handshake)
-        rig.utc = 200
-        assert not pending.upgraded()
-        assert not pending.upgraded() and pending.receive(SIM) is None
-        assert rig.names == rig.clock.pending == len(rig.ends) == 0
-        assert rig.access.inspect_usage().device_slots.free == 1
-        assert rig.directory.inspect_device_usage("sim").free == 1
-        assert rig.directory.inspect_household_usage("sim").free == 1
-        rig.utc = 199
-        async with rig.connect() as retry:
-            assert isinstance(retry, Denial) and retry.status == 401
+def usage(rig: Rig) -> list[tuple[int, int]]:
+    """Used and reserved units of the device and of the household."""
+    sources = rig.directory.inspect_device_usage, rig.directory.inspect_household_usage
+    return [(account("sim").used, account("sim").reserved) for account in sources]
+
+
+@pytest.mark.parametrize("status", [401, 409, 429, 503])
+async def test_denial_at_101_is_typed_and_touches_nobody(status: int) -> None:
+    """The same change right before the request and right before the 101 gives the same answer."""
+    rig = Rig(slots=1, units=2)
+    rig.directory.rotate("sim", Credential(Digest.of("fixture-next"), 2, 100, 300), 150)
+    async with rig.connect() as pending, rig.connected(board=Board.T25S, claim="t25s") as live:
+        assert usage(rig) == [(0, 0)] * 2
+        if status == 401:
+            rig.utc = 150
+        elif status == 409:
+            rig.directory.put_device(Device("other", "sim", "sim", Board.SIM, Quota(10)))
+        elif status == 429:
+            rig.directory.put_device(Device("sim", "sim", "sim", Board.SIM, Quota(0)))
+        denied = rig.upgrade(pending)
+        assert denied and denied.status == status
+        assert (denied.retry_after_s is None) == (status in {401, 409})
+        assert isinstance(pending, Handshake) and not pending.check()
+        with pytest.raises(RuntimeError):
+            rig.upgrade(pending)
+        assert pending.receive(SIM) is None and usage(rig) == [(0, 0)] * 2
+        if status != 503:
+            async with rig.connect() as fresh:
+                assert fresh == denied
+        assert live.check() and rig.accepted == [0] and not rig.ends
+
+
+async def test_only_a_written_101_replaces_the_live_session() -> None:
+    rig = Rig(slots=1)
+    rig.directory.rotate("sim", Credential(Digest.of("fixture-next"), 2, 100, 300), 150)
+    rig.transport = socket = Peer()
+    async with rig.connected(claim="next") as live:
+        assert live.receive(SIM) and await live.send_ack(socket)
+        session = live.session
+        async with session.open():
+            turn = session.start(1, waiting, "cancel")
+            with pytest.raises(EOFError):
+                async with rig.connect(claim="next"):
+                    assert live.check() and session.live(turn)
+                    raise EOFError
+            async with rig.connect() as pending:
+                rig.utc = 150
+                denied = rig.upgrade(pending)
+                assert denied and denied.status == 401
+            assert live.check() and session.live(turn) and not socket.closed
+            async with rig.connected(claim="next"):
+                assert not live.check() and not session.live(turn)
+                assert socket.closed == [1008]
 
 
 @pytest.mark.parametrize("now", [149, 150])
@@ -43,45 +84,126 @@ async def test_101_checks_presented_generation(now: int) -> None:
         rig.directory.rotate("sim", Credential(Digest.of("fixture-next"), 2, 100, 300), 150)
         rig.utc = now
         if now == 149:
-            assert pending.upgraded()
+            assert rig.upgrade(pending) is None
             rig.utc = 150
             assert pending.receive(SIM)
         else:
-            async with rig.connect() as fresh:
-                assert isinstance(fresh, Denial) and fresh.status == 401
-            assert not pending.upgraded()
+            denied = rig.upgrade(pending)
+            assert denied and denied.status == 401
             async with rig.connected(claim="next") as replacement:
                 assert replacement.receive(SIM)
 
 
-async def test_eof_before_101_returns_last_unit() -> None:
+async def test_eof_before_101_holds_nothing() -> None:
     rig = Rig(slots=1, units=1)
     with pytest.raises(EOFError):
         async with rig.connect() as attempt:
             assert isinstance(attempt, Handshake)
-            late_commit = attempt.upgraded
             await rig.clock.advance(5000)
+            assert usage(rig) == [(0, 0)] * 2
             raise EOFError
-    async with rig.connect() as retry:
-        assert isinstance(retry, Handshake)
-        assert not late_commit()
-        assert retry.upgraded() and retry.receive(SIM)
-        assert await retry.send_ack(Peer())
-    assert rig.directory.inspect_device_usage("sim").used == 1
+    with pytest.raises(RuntimeError):
+        rig.upgrade(attempt)
+    assert not rig.accepted
+    async with rig.connected() as retry:
+        assert retry.receive(SIM) and await retry.send_ack(Peer())
+    assert usage(rig) == [(1, 0)] * 2
 
 
-async def test_quota_settles_only_at_101() -> None:
+async def test_failed_101_charges_nothing() -> None:
+    rig = Rig(slots=1, units=1)
+
+    def lost() -> None:
+        assert usage(rig) == [(0, 1)] * 2
+        raise ConnectionError
+
+    with pytest.raises(ConnectionError):
+        async with rig.connect() as attempt:
+            assert isinstance(attempt, Handshake)
+            attempt.upgrade(lost)
+    assert usage(rig) == [(0, 0)] * 2 and rig.clock.pending == 0
+    assert rig.access.inspect_usage().device_slots.free == 1
+
+
+async def test_hello_window_starts_after_101_write() -> None:
     rig = Rig()
+    loop = asyncio.get_running_loop()
+    original = loop.get_task_factory()
+
+    def slow(loop: asyncio.AbstractEventLoop, coro: Coroutine[Any, Any, Any]) -> asyncio.Task[Any]:
+        rig.clock.now += 5_000
+        return asyncio.Task(coro, loop=loop)
+
+    def write() -> None:
+        rig.clock.now += 5_000
+        rig.accepted.append(rig.clock.now)
+
     async with rig.connect() as peer:
         assert isinstance(peer, Handshake)
-        for inspect in (rig.directory.inspect_device_usage, rig.directory.inspect_household_usage):
-            usage = inspect("sim")
-            assert (usage.used, usage.reserved) == (0, 1)
-        assert rig.access.reserve_usage(peer.admission, 1) is None
-        assert peer.upgraded() and not peer.upgraded()
-        for inspect in (rig.directory.inspect_device_usage, rig.directory.inspect_household_usage):
-            usage = inspect("sim")
-            assert (usage.used, usage.reserved) == (1, 0)
+        try:
+            loop.set_task_factory(slow)
+            assert peer.upgrade(write) is None
+        finally:
+            loop.set_task_factory(original)
+        await rig.clock.advance(rig.accepted[0] + 4_999_999 - rig.clock.now)
+        assert peer.check() and not rig.ends
+        await rig.clock.advance(1)
+        rig.rejected("invalid_control", 1002)
+
+
+@pytest.mark.parametrize("committed", [False, True])
+@pytest.mark.parametrize("stubborn", [False, True])
+async def test_exit_ends_the_ack_write(committed: bool, stubborn: bool) -> None:
+    """The caller waits in an enclosing group, so only the context itself can end the write."""
+
+    class Stubborn(Peer):
+        def abort(self, code: int) -> None:
+            self.closed.append(code)
+
+    rig = Rig()
+    socket = Stubborn() if stubborn else Peer()
+    (socket.drained if committed else socket.ready).clear()
+    busy_at_exit: list[bool] = []
+
+    async def lose(owner: asyncio.TaskGroup) -> None:
+        with pytest.raises(EOFError):
+            async with rig.connected() as peer:
+                assert peer.receive(SIM)
+                sending.append(owner.create_task(peer.send_ack(socket)))
+                await settle()
+                assert socket.busy and (peer.opened is not None) == committed
+                raise EOFError
+        busy_at_exit.append(socket.busy)
+
+    sending: list[asyncio.Task[bool]] = []
+    async with asyncio.TaskGroup() as owner:
+        losing = owner.create_task(lose(owner))
+        await settle()
+        # Read the outcome first, so that a write that is still stuck fails instead of hanging.
+        left = losing.done()
+        closed, ended = list(socket.closed), [task.done() for task in sending]
+        socket.ready.set()
+        socket.drained.set()
+    assert left and closed == [1011] and ended == [True] and busy_at_exit == [False]
+    assert not sending[0].result()
+    assert len(socket.sent) == committed and rig.clock.pending == 0 and not rig.ends
+
+
+async def test_cancelled_ack_caller_closes_the_connection() -> None:
+    rig = Rig()
+    socket = Peer()
+    socket.ready.clear()
+    async with rig.connected() as peer:
+        assert peer.receive(SIM)
+        sending = asyncio.create_task(peer.send_ack(socket))
+        await settle()
+        sending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await sending
+        await settle()
+        assert socket.closed == [1011] and not socket.busy and not socket.sent
+        assert not peer.check() and rig.clock.pending == 0
+        assert rig.access.inspect_usage().device_slots.reserved == 0
 
 
 async def test_irreversible_ack_at_expiry_keeps_sid() -> None:
@@ -108,15 +230,15 @@ async def test_irreversible_ack_at_expiry_keeps_sid() -> None:
         rig.rejected("overload", 1013, json.loads(ack)["sid"])
 
 
-async def test_pre_upgrade_replacement_preserves_new_reservation() -> None:
-    rig = Rig(slots=1, units=2)
+async def test_crossed_upgrades_share_the_last_unit() -> None:
+    rig = Rig(slots=1, units=1)
     async with rig.connect() as first, rig.connect() as second:
         assert isinstance(first, Handshake) and isinstance(second, Handshake)
-        assert not first.check() and not first.upgraded()
-        assert second.upgraded() and second.receive(SIM)
-        assert not rig.ends
-    usage = rig.directory.inspect_device_usage("sim")
-    assert (usage.used, usage.reserved) == (1, 0)
+        assert rig.upgrade(second) is None
+        denied = rig.upgrade(first)
+        assert denied and denied.status == 429
+        assert second.receive(SIM) and not rig.ends
+    assert usage(rig) == [(1, 0)] * 2
 
 
 async def test_session_after_drain_writes_immediately() -> None:
