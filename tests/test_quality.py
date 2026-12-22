@@ -36,9 +36,11 @@ SMOKE = Path("src/mikrobi/gate_smoke.py")
 def test_reports_must_be_fresh_and_pytest_environment_is_sanitized(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="did not produce"):
         require_reports(tmp_path)
-    (tmp_path / "coverage.json").write_text("{}")
-    with pytest.raises(ValueError, match="did not produce"):
-        require_reports(tmp_path)
+    for only in (".coverage", "tests.json"):
+        (tmp_path / only).write_text("{}")
+        with pytest.raises(ValueError, match="did not produce"):
+            require_reports(tmp_path)
+        (tmp_path / only).unlink()
     env = clean_env(
         {
             "PYTEST_ADDOPTS": "--no-cov",

@@ -54,8 +54,11 @@ def timeout(_signum: int, _frame: object) -> None:
 
 
 class TestPolicy:
-    def __init__(self, output: Path):
+    """Check one pytest run. Only a `whole` run must hold every required test."""
+
+    def __init__(self, output: Path, whole: bool = True):
         self.output = output
+        self.whole = whole
         self.passed: set[str] = set()
         self.skipped: set[str] = set()
         self.collected: set[str] = set()
@@ -74,7 +77,7 @@ class TestPolicy:
         if self.collection_omissions:
             raise pytest.UsageError(f"collection omissions: {self.collection_omissions}")
         self.collected = {item.nodeid for item in session.items}
-        if missing := REQUIRED_TESTS - self.collected:
+        if self.whole and (missing := REQUIRED_TESTS - self.collected):
             raise pytest.UsageError(f"missing required tests: {sorted(missing)}")
         if len(self.collected) != len(session.items):
             raise pytest.UsageError("duplicate collected test IDs")
@@ -146,18 +149,18 @@ class TestPolicy:
     def pytest_sessionfinish(self, session: pytest.Session, exitstatus: int) -> None:
         if exitstatus:
             return
-        incomplete = (self.collected - self.passed) | self.skipped
-        if incomplete or REQUIRED_PROPERTIES.keys() - self.examples.keys():
+        # A shard owes only the properties it collected. The parent checks the union.
+        required = {test for test in REQUIRED_PROPERTIES if self.whole or test in self.collected}
+        incomplete = (
+            (self.collected - self.passed) | self.skipped | (required - self.examples.keys())
+        )
+        if incomplete and session.config.option.collectonly is not True:
             print(f"Test gate: incomplete tests {sorted(incomplete)}")
             session.exitstatus = pytest.ExitCode.TESTS_FAILED
             return
-        self.output.write_text(
-            json.dumps(
-                {
-                    "collected": len(self.collected),
-                    "passed": len(self.passed),
-                    "minimum_examples": min(self.examples.values()),
-                    "properties": len(self.examples),
-                }
-            )
-        )
+        outcome = {
+            "collected": sorted(self.collected),
+            "passed": sorted(self.passed),
+            "examples": self.examples,
+        }
+        self.output.write_text(json.dumps(outcome))

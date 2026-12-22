@@ -93,6 +93,23 @@ A different model checked the closing pass on `23a0218`. The fourth-review findi
 
 The author model of SV-049 is `gpt-6.1-sol`. Claude Opus 5.6 wrote the fifth-review fixes.
 
+## Several test children
+
+One child ran the whole suite and came close to its 180 second limit on the hosted runner. The gate now splits the suite by folder. The limit, the thresholds, the network guard, the environment and the plugins are unchanged, and so is the evidence file format. The regressions are in `tests/test_gate_policy.py`. The fake children there replace only the spawn, which the audit hook denies inside a test. Real children were probed as described in the [evidence](../evidence/SV-SHARDS.md).
+
+| Refused | Regression |
+|---|---|
+| A child that collects nothing | `test_the_children_must_equal_the_full_collection`, case `collected no tests`. Pytest itself also exits 5. |
+| A child that fails, dies or reaches its limit | `test_a_failed_child_shows_its_output_and_last_test` for the collection, a group and an unlisted folder. It also requires the pytest output, the exit status and the last started test. |
+| A missing coverage or report file | `test_a_child_without_a_report_fails` with exit status 0 |
+| A test in no child, or one outside the full collection | `test_the_children_must_equal_the_full_collection`, cases `differ from the full`. `test_unlisted_folders_run_alone_after_the_groups` covers a folder that no group lists. |
+| A test in two children | `test_the_children_must_equal_the_full_collection`, case `more than one child`, and `test_the_groups_must_be_disjoint_and_current` for a folder listed twice, an empty group and a stale entry |
+| A skipped test or one without a pass | `test_a_skipped_subtest_fails` in the child, case `tests did not pass` in the parent |
+| A required test or property outside the union | `test_the_union_needs_every_required_test`. The full collection still checks the registry and the kind of each property before any test runs. |
+| Unusable coverage data or a coverage warning in the parent | `test_unusable_coverage_data_and_report_warnings_fail` |
+
+Each child imports the empty package initializer `mikrobi` once, because coverage.py refuses a run that never imports the measured package and two gate test files do not. A suite that measures nothing still fails the combined statement floor.
+
 ## Open items
 
 | Follow-up | Owner | Suggested task |
