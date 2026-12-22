@@ -16,7 +16,8 @@ and uses spawn(fence, child) for all concurrent local work. No detached tasks.
 WorkerAdmission.try_acquire reserves before submission. SV-052 owns blocking
 work, hard containment and slot recovery. Local cleanup must be cancellable
 at every await. At the 100 ms cutoff the socket closes and the owner keeps
-interrupting cleanup until joined. Work that can block or suppress these
+interrupting cleanup until joined. Owner cancellation during shutdown propagates
+after the join and cannot interrupt the cutoff. Work that can block or suppress these
 interruptions requires containment. on_cancel registers one dispatch per provider
 class. The adapter owns remote completion with the absolute 1 s target.
 
@@ -32,8 +33,9 @@ Outbound.send queues ordinary controls and media in order. Media needs a
 stream token. Priority.FILLER excludes it from answer timing. False means
 backpressure or stale. Health uses reserved space and can pass media. Only
 the owner submits cancel(fence, frame), peer_cancel(turn, ack) and
-acknowledge(turn) for validated controls. Fence first, purge, dispatch,
-cancel children, then write on the reserved path. Never retry a partial write.
+acknowledge(turn) for validated controls. Fence first, purge, then queue the
+announcement on the reserved path before invoking cancellation hooks. A
+crossed acknowledgement follows the request. Never retry a partial write.
 A blocked old write forces immediate transport abort. Crossed cancels each
 need one acknowledgement. Missing acknowledgement ends the session at 1 s.
 

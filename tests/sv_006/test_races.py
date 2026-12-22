@@ -7,7 +7,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from mikrobi.sessions.core.ports import Fence, Frame, Priority
+from mikrobi.sessions.core.ports import Child, Fence, Frame, Priority
 from tests.harness.clock import Clock, settle
 from tests.sv_006.test_session import PACKET, Peer, done, make, waiting
 
@@ -248,11 +248,7 @@ async def test_commit_precedes_drain(terminal: str) -> None:
             assert session.trace.markers["server_output_drained"] is None
 
 
-async def test_nested_cleanup_at_local_deadline() -> None:
-    clock, peer = Clock(), Peer()
-    session = make(peer, clock)
-    stopped: list[int] = []
-
+def nested_cleanup(clock: Clock, stopped: list[int]) -> Child:
     async def child(f: Fence) -> None:
         try:
             try:
@@ -265,8 +261,16 @@ async def test_nested_cleanup_at_local_deadline() -> None:
             finally:
                 stopped.append(clock.now)
 
+    return child
+
+
+async def test_nested_cleanup_at_local_deadline() -> None:
+    clock, peer = Clock(), Peer()
+    session = make(peer, clock)
+    stopped: list[int] = []
+
     async def run(f: Fence) -> str:
-        assert session.spawn(f, child)
+        assert session.spawn(f, nested_cleanup(clock, stopped))
         return "end"
 
     async with session.open():
@@ -420,3 +424,63 @@ async def test_dispatch_cannot_reopen_before_ack() -> None:
         session.start(2, done, "stop")
         await settle()
         assert peer.sent == ["ack", "end"]
+
+
+@pytest.mark.parametrize("repeat", [False, True])
+async def test_owner_cancel_during_disconnect_join(repeat: bool) -> None:
+    clock, peer = Clock(), Peer()
+    peer.ready.clear()
+    session = make(peer, clock)
+    stopped: list[int] = []
+
+    async def work(f: Fence) -> str:
+        assert session.spawn(f, nested_cleanup(clock, stopped))
+        assert session.send(f, "blocked")
+        return "end"
+
+    async def owner() -> None:
+        async with session.open():
+            session.start(1, work, "stop")
+            await session.receive()
+
+    task = asyncio.create_task(owner())
+    await settle()
+    assert peer.busy
+    peer.incoming.put_nowait(None)
+    await clock.advance(50_000)
+    assert peer.closed == [1000] and not task.done()
+    task.cancel()
+    await clock.advance(49_999)
+    assert not task.done()
+    if repeat:
+        task.cancel()
+    await clock.advance(1)
+    joined = task.done()
+    await clock.advance(300_000)
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert stopped == [100_000] and joined
+    assert session.trace.markers["server_abort_local_work_stopped"] == 100_001
+    assert not clock.pending and not peer.sent
+
+
+async def test_dispatch_crossing_preserves_cancel_order() -> None:
+    clock, peer = Clock(), Peer()
+    session = make(peer, clock)
+    crossed: list[bool] = []
+
+    def dispatch(deadline: int) -> None:
+        crossed.append(session.peer_cancel(f, "cancelled"))
+
+    async with session.open():
+        f = session.start(1, waiting, "stop")
+        assert session.on_cancel(f, "asr", dispatch)
+        assert session.send(f, "withdrawn")
+        assert session.cancel(f, "cancel")
+        await settle()
+        assert crossed == [True] and not session.peer_cancel(f, "duplicate")
+        assert peer.sent == ["cancel", "cancelled"]
+        assert session.acknowledge(f)
+        session.start(2, done, "stop")
+        await clock.advance(1_000_000)
+        assert peer.sent[-1] == "end" and not peer.closed

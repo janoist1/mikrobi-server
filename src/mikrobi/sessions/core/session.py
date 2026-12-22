@@ -1,6 +1,6 @@
 """Single-loop ownership of one admitted socket and its latest turn."""
 
-from asyncio import CancelledError, Task, TaskGroup
+from asyncio import CancelledError, Event, Task, TaskGroup
 from collections.abc import AsyncIterator, Callable, Iterable
 from contextlib import asynccontextmanager
 
@@ -52,7 +52,6 @@ class Session:
         self._cutoff: Task[None] | None = None
         self._ack_timer: Task[None] | None = None
         self._controls: dict[Write, Task[None]] = {}
-        self._dispatching = False
         self._dispatch: dict[str, Callable[[int], None]] = {}
         self._writer = Writer(
             socket, clock, frame_ms, max_payload, self.check, self.close, self._committed
@@ -76,6 +75,16 @@ class Session:
                 failure = error
             finally:
                 self.close()
+                # Cancelling TaskGroup.__aexit__ would also cancel the cutoff.
+                # Wait inside the group, deferring owner cancellation until join.
+                if self._task is not None:
+                    stopped = Event()
+                    self._task.add_done_callback(lambda _: stopped.set())
+                    while not stopped.is_set():
+                        try:
+                            await stopped.wait()
+                        except CancelledError as error:
+                            failure = error
         if failure is not None:
             raise failure
 
@@ -149,7 +158,6 @@ class Session:
             or self._active
             or self._task is not None
             or self._waiting
-            or self._dispatching
             or self.output_depth
             or type(number) is not int
             or number != expected
@@ -285,8 +293,8 @@ class Session:
         self._stream = None
         self._mail.bind(self.trace)
 
-    def _fence(self) -> None:
-        """Fence first, withdraw uncommitted output, then dispatch without joining."""
+    def _fence(self, announcement: Write | None = None) -> None:
+        """Retire and purge before queuing the announcement ahead of reentrant hooks."""
         start = self._clock.now
         self.trace.expect(ABORT)
         self.trace.mark("server_abort_received")
@@ -294,6 +302,10 @@ class Session:
         self.trace.mark("server_abort_turn_fenced")
         available = self._writer.purge()
         self.trace.mark("server_abort_output_dropped")
+        if not available:
+            self.close(1011)
+        elif announcement is not None:
+            self._queue_control(announcement)
         if self._task is None:
             self.trace.mark("server_abort_local_work_stopped")
         elif self._task.done():
@@ -301,21 +313,14 @@ class Session:
         else:
             self._task.cancel()
             self._cutoff = self._group.create_task(self._interrupt(self._task, start + ABORT_US))
-        if not available:
-            self.close(1011)
-        # A synchronous provider callback can re-enter before the ack is queued.
         pending, self._dispatch = self._dispatch, {}
-        self._dispatching = True
-        try:
-            for provider, dispatch in pending.items():
-                try:
-                    dispatch(start + REMOTE_US)
-                except (Exception, CancelledError):
-                    self.trace.dispatch(provider, False)
-                else:
-                    self.trace.dispatch(provider, True)
-        finally:
-            self._dispatching = False
+        for provider, dispatch in pending.items():
+            try:
+                dispatch(start + REMOTE_US)
+            except (Exception, CancelledError):
+                self.trace.dispatch(provider, False)
+            else:
+                self.trace.dispatch(provider, True)
 
     async def _interrupt(self, task: Task[None], deadline: int) -> None:
         """Interrupt cooperative cleanup that exhausted the original local budget."""
@@ -355,7 +360,11 @@ class Session:
         assert self._latest is not None
         item = Write(self._latest, frame, Priority.CANCEL, self._clock.now, request)
         if self._active:
-            self._fence()
+            self._fence(item)
+        else:
+            self._queue_control(item)
+
+    def _queue_control(self, item: Write) -> None:
         if not self.check():
             return
         if not self._writer.put(item, self.trace):
