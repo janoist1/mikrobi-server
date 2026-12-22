@@ -15,6 +15,7 @@ from aiohttp import (
     DummyCookieJar,
     TCPConnector,
 )
+from aiohttp.abc import AbstractStreamWriter
 from aiohttp.connector import Connection
 
 from mikrobi.dialogue.prompt import Prompt
@@ -195,6 +196,14 @@ class _Request(ClientRequest):
 
     attempt: "_Attempt"
 
+    async def write_bytes(
+        self, writer: AbstractStreamWriter, conn: Connection, content_length: int | None = None
+    ) -> None:
+        # aiohttp 3.14 coalesces headers with our nonempty, uncompressed JSON
+        # body. Its body callback follows transport acceptance, before drain.
+        writer.on_body_write = self.attempt.written
+        await super().write_bytes(writer, conn, content_length)
+
     async def send(self, conn: Connection) -> ClientResponse:
         self.attempt.connected(conn)
         response = await super().send(conn)
@@ -226,7 +235,7 @@ class _Attempt:
             raise GatewayError("gateway unavailable")
         hook.release()
 
-    async def _bind(self, request: ClientRequest, handler: ClientHandlerType) -> ClientResponse:
+    async def __call__(self, request: ClientRequest, handler: ClientHandlerType) -> ClientResponse:
         assert isinstance(request, _Request)
         request.attempt = self
         return await handler(request)
@@ -256,15 +265,14 @@ class _Attempt:
         hook = self._session.on_cancel(self._fence, "model", self._cancel)
         if hook is None:
             raise GatewayError("gateway unavailable")
-        self._dispatched()
 
-    def _dispatched(self) -> None:
-        if not self._session.mark(self._fence, "server_reply_dispatched"):
-            raise GatewayError("gateway expired")
-        self.charge = ATTEMPT_UNITS
+    def written(self, size: int, output_size: int) -> None:
+        if size and not self.charge:
+            self.charge = ATTEMPT_UNITS
+            self._session.mark(self._fence, "server_reply_dispatched")
 
     def _cancel(self, deadline: int) -> None:
-        if not self._abort():
+        if not self._abort() or not self.charge:
             raise GatewayError("gateway disconnected")
 
     def _abort(self) -> bool:
@@ -299,10 +307,18 @@ class _Attempt:
         if not self._session.live(self._fence):
             raise GatewayError("gateway expired")
         if self._clock.now >= self._deadline:
+            self._timeout()
             raise TimeoutError
+
+    def _timeout(self) -> None:
+        # The timer and an already-ready read can notice the same expiry.
+        if self._session.live(self._fence):
+            self._session.trace.increment("timeouts")
+            self._session._fail(self._fence)
 
     async def _expire(self) -> None:
         await wait_until(self._clock, self._deadline)
+        self._timeout()
         raise TimeoutError
 
     async def run(
@@ -317,7 +333,7 @@ class _Attempt:
                     self.response = await pool.post(
                         config.endpoint,
                         json=body,
-                        middlewares=(self._bind,),
+                        middlewares=(self,),
                         allow_redirects=False,
                         headers={
                             "Authorization": f"Bearer {config.key}",
@@ -325,10 +341,12 @@ class _Attempt:
                             "Accept-Encoding": "identity",
                         },
                     )
-                    # A transport double may deliver a response without a connector.
                     if not self.charge:
-                        self._dispatched()
+                        raise GatewayError("gateway request unwritten")
                     calls = await self._read(self.response, reply, emit)
+                except TimeoutError:
+                    self._timeout()
+                    raise
                 finally:
                     timer.cancel()
                     if self.response is not None:
@@ -338,7 +356,6 @@ class _Attempt:
         else:
             return calls
         if timed_out:
-            self._session.trace.increment("timeouts")
             raise GatewayError("gateway timeout")
         raise GatewayError("gateway failed")
 

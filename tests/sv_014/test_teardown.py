@@ -7,7 +7,8 @@ import pytest
 from aiohttp import TCPConnector, ThreadedResolver
 from aiohttp.client_proto import ResponseHandler
 
-from mikrobi.providers.gateway.client import open_gateway
+from mikrobi.providers.gateway.client import TOTAL_US, open_gateway
+from mikrobi.providers.gateway.stream import ATTEMPT_UNITS
 from mikrobi.sessions.core.ports import Fence
 from tests.harness.clock import Clock, settle
 from tests.sv_005.service import Service
@@ -287,3 +288,120 @@ async def test_conflict_after_connect_aborts_before_send(monkeypatch: pytest.Mon
             peer.protocol.connection_lost(None)
             await settle()
         assert run.error and service.directory.inspect_device_usage("sim").used == 1
+
+
+@pytest.mark.parametrize("source", ["timer", "ready", "read"])
+async def test_timeout_fences_before_transport_join(
+    monkeypatch: pytest.MonkeyPatch, source: str
+) -> None:
+    clock, service = Clock(), Service(device=100_000, household=100_000)
+    run = Run(service, clock, service.admitted("sim"))
+    peer = SilentPeer()
+    cue = asyncio.Event()
+
+    async def sibling(f: Fence) -> None:
+        await cue.wait()
+        run.session.send(f, "late cue")
+
+    async def connect(*args: object, **kwargs: object) -> ResponseHandler:
+        return peer.protocol
+
+    monkeypatch.setattr(TCPConnector, "_create_connection", connect)
+    async with open_gateway(CONFIG, service.access, clock) as gateway, run.session.open():
+        run.begin(gateway)
+        await settle()
+        peer.headers()
+        assert run.session.spawn(run.fence, sibling)
+        await settle()
+        try:
+            await trigger_timeout(peer, clock, source)
+            cue.set()
+            await clock.advance(10_000)
+            assert peer.aborts == 1 and gateway._active
+            assert run.peer.sent == ["cancel"]
+            marks = run.session.trace.markers
+            assert marks["server_abort_received"] == clock.now - 10_000 + 1
+            assert marks["server_abort_turn_fenced"] == marks["server_abort_received"]
+            assert marks["server_model_cancel_dispatched"] == marks["server_abort_received"]
+            assert run.session.trace.counters["timeouts"] == 1
+        finally:
+            peer.protocol.connection_lost(None)
+            await settle()
+        assert not gateway._active and not run.text
+        assert run.session.trace.markers["server_abort_local_work_stopped"] == clock.now + 1
+        assert service.directory.inspect_device_usage("sim").used == ATTEMPT_UNITS + 1
+
+
+async def trigger_timeout(peer: SilentPeer, clock: Clock, source: str) -> None:
+    if source == "timer":
+        await clock.advance(TOTAL_US)
+    elif source == "ready":
+        clock.now = TOTAL_US
+        peer.body(TEXT)
+    else:
+        peer.protocol._on_read_timeout()
+    await settle()
+
+
+@pytest.mark.parametrize("failure", ["closing", "rejected"])
+async def test_zero_post_bytes_leave_usage_and_dispatch_unset(
+    monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    clock, service = Clock(), Service(device=100_000, household=100_000)
+    run = Run(service, clock, service.admitted("sim"))
+    peer = SilentPeer()
+
+    def reject(data: object) -> None:
+        raise ConnectionResetError
+
+    async def connect(*args: object, **kwargs: object) -> ResponseHandler:
+        if failure == "closing":
+            peer.close()
+        else:
+            monkeypatch.setattr(peer, "write", reject)
+            monkeypatch.setattr(peer, "writelines", reject)
+        return peer.protocol
+
+    monkeypatch.setattr(TCPConnector, "_create_connection", connect)
+    async with open_gateway(CONFIG, service.access, clock) as gateway, run.session.open():
+        run.begin(gateway)
+        await settle()
+        peer.protocol.connection_lost(None)
+        await settle()
+        assert run.error and peer.posts == 0 and not gateway._active
+        usage = service.directory.inspect_device_usage("sim")
+        assert (
+            run.session.trace.markers["server_reply_dispatched"],
+            usage.used,
+            usage.reserved,
+        ) == (None, 1, 0)
+
+
+async def test_dispatch_at_accepted_write_before_headers(monkeypatch: pytest.MonkeyPatch) -> None:
+    clock, service = Clock(), Service(device=100_000, household=100_000)
+    run = Run(service, clock, service.admitted("sim"))
+    peer = SilentPeer()
+    before: list[int | None] = []
+
+    def accept(data: object) -> None:
+        before.append(run.session.trace.markers["server_reply_dispatched"])
+        clock.now += 71
+        peer.posts += 1
+
+    async def connect(*args: object, **kwargs: object) -> ResponseHandler:
+        return peer.protocol
+
+    monkeypatch.setattr(peer, "write", accept)
+    monkeypatch.setattr(peer, "writelines", accept)
+    monkeypatch.setattr(TCPConnector, "_create_connection", connect)
+    async with open_gateway(CONFIG, service.access, clock) as gateway, run.session.open():
+        run.begin(gateway)
+        await settle()
+        try:
+            assert before == [None] and peer.posts == 1
+            assert run.session.trace.markers["server_reply_dispatched"] == 72
+        finally:
+            run.session.peer_cancel(run.fence, "ack")
+            peer.protocol.connection_lost(None)
+            await settle()
+        assert service.directory.inspect_device_usage("sim").used == 1 + ATTEMPT_UNITS

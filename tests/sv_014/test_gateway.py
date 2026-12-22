@@ -136,6 +136,8 @@ class Rig:
             if self.fail:
                 raise RuntimeError(CONFIG.endpoint + CONFIG.model + CONFIG.key)
             response = self.response
+            # The double accepts one synthetic body before waiting for headers.
+            kwargs["middlewares"][0].written(1, 1)
             await response.headers_ready.wait()
             return response
 
@@ -553,3 +555,20 @@ async def test_usage_on_finish_and_exact_byte_limit(rig: Rig) -> None:
         await settle()
         assert run.peer.sent == ["end"] and len(run.text[0].encode()) == 8192
         assert rig.service.directory.inspect_device_usage("sim").used == 100
+
+
+async def test_response_without_accepted_body_is_not_dispatch(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def early_response(pool: ClientSession, url: str, **kwargs: Any) -> Response:
+        kwargs["middlewares"][0].written(0, 0)
+        return rig.response
+
+    monkeypatch.setattr(ClientSession, "post", early_response)
+    rig.response.send(GOOD)
+    async with rig.open() as gateway, rig.run.session.open():
+        rig.run.begin(gateway)
+        await settle()
+        assert rig.run.error and not rig.run.text and rig.run.calls is None
+        assert rig.run.session.trace.markers["server_reply_dispatched"] is None
+        assert rig.service.directory.inspect_device_usage("sim").used == 1

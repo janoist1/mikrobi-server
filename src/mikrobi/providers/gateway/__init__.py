@@ -17,9 +17,11 @@ tool proposals, after finish, [DONE], object validation, settlement and a
 final liveness check. SV-023 must recheck the fence, schema and authority
 before any effect. SV-015/017 mark the first finalized segment separately.
 
-On sink refusal synchronously invoke the session owner's
-failure path before any cleanup await. Bind the request to its connection
-only until aiohttp releases it. Dispatch means abort of an attached transport.
+On timeout detection or sink refusal, invoke the session owner's failure
+path synchronously before any cleanup await. Count one timeout per attempt.
+The first accepted POST body write marks reply dispatch and makes usage
+uncertain until confirmed. Bind the request to its connection only until
+aiohttp releases it. Cancel dispatch requires aborting an attached transport.
 No send means no provider dispatch or usage. Hold the household and process
 slot through connection_lost after abort, even if cleanup is interrupted.
 

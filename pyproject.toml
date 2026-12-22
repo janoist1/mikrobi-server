@@ -257,6 +257,7 @@ critical_patterns = [
 "mikrobi.providers.gateway.client" = [
     "aiohttp.ClientHandlerType",
     "aiohttp.ClientRequest",
+    "aiohttp.abc.AbstractStreamWriter",
     "aiohttp.connector.Connection",
     "asyncio.Event",
     "aiohttp.ClientResponse",
