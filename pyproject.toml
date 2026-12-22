@@ -141,7 +141,11 @@ branch_modules = [
 critical_patterns = [
     "mikrobi.gate_smoke",
     "mikrobi.adapters.v1",
-    "mikrobi.dialogue.turn",
+    "mikrobi.dialogue.turn.capture",
+    "mikrobi.dialogue.turn.history",
+    "mikrobi.dialogue.turn.intent",
+    "mikrobi.dialogue.turn.speech",
+    "mikrobi.dialogue.turn.turn",
     "mikrobi.identity",
     "mikrobi.identity_migration",
     "mikrobi.media.endpoint",
