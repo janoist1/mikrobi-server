@@ -1,5 +1,6 @@
 """Two nested cleanup awaits end inside FEN-7's 100 ms with every supported delay together."""
 
+from asyncio import Event, gather, get_running_loop
 from collections.abc import Callable
 
 import pytest
@@ -67,3 +68,59 @@ async def test_interrupted_cleanup_may_end_until_the_overrun(cause: str, member:
     clock = ChargedClock()
     clock.lag, clock.cost = 0, 2_500
     assert await measure(clock, cause, member) == (35_000, [30_000], [1011], 1)
+
+
+async def test_overrun_is_seen_when_the_late_timer_wakes(cause: str, member: bool) -> None:
+    """Work that ends at 35 ms, before the timer of 20 ms wakes at 40, keeps the socket."""
+    clock = ChargedClock()
+    release = Event()
+
+    async def cleanup(_: Fence) -> None:
+        try:
+            await Event().wait()
+        finally:
+            await release.wait()
+
+    peer = TimedPeer(clock)
+    session = make(peer, clock)
+    async with session.open():
+        turn = session.start(1, in_turn(session.spawn, cleanup, member), "stop")
+        await settle()
+        assert CAUSES[cause](session, turn)
+        clock.cost = 0
+        await clock.advance(35_000)
+        release.set()
+        await settle()
+        marks = session.trace.markers
+        start, stop = marks["server_abort_received"], marks["server_abort_local_work_stopped"]
+        assert start is not None and stop == start + 35_000
+        assert not peer.closed and not session.trace.counters.get("timeouts", 0)
+
+
+async def test_composed_cleanup_is_outside_the_contract(cause: str, member: bool) -> None:
+    """A gather takes more passes than are counted. The socket still ends in time."""
+    clock = ChargedClock()
+
+    async def cleanup(_: Fence) -> None:
+        loop = get_running_loop()
+        try:
+            await Event().wait()
+        finally:
+            try:
+                await gather(loop.create_future(), loop.create_future())
+            finally:
+                await gather(loop.create_future(), loop.create_future())
+
+    peer = TimedPeer(clock)
+    session = make(peer, clock)
+    async with session.open():
+        turn = session.start(1, in_turn(session.spawn, cleanup, member), "stop")
+        await settle()
+        assert CAUSES[cause](session, turn)
+        await clock.advance(500_000)
+        marks = session.trace.markers
+        start, stop = marks["server_abort_received"], marks["server_abort_local_work_stopped"]
+        assert start is not None and stop is not None
+        # The real join time is recorded, the abort itself stays inside FEN-7.
+        assert stop - start == 120_000 and peer.ended == [50_000]
+        assert peer.closed == [1011] and session.trace.counters["timeouts"] == 1
