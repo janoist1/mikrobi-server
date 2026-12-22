@@ -25,8 +25,8 @@ Retirement seals the stream before replacement. Old work can neither enter
 from the executor queue nor fail a successor by raising, crashing or passing
 its work deadline. If its exit cannot be verified within the 100 ms limit, the
 whole turn fails. The lease acts on that at 70 ms (RETIRED_MARGIN_US), and a
-joiner resumes after it. If its owner had cancelled the lease before, that limit
-stands and acts 60 ms early like any other.
+joiner resumes after it. If its owner also cancels the lease, before or after,
+that limit stands and acts 60 ms early like any other.
 Posted callbacks follow the session's rule for effects instead: one that
 starts live and raises fails the turn, even if it retired its own stream.
 Work and cancellation limits act 60 ms early (JOIN_MARGIN_US), which covers a

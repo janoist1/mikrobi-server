@@ -172,20 +172,30 @@ async def test_retired_work_deadline_spares_the_successor(
 
 @pytest.mark.parametrize("clock_type", CLOCKS)
 @pytest.mark.parametrize("join", [direct, gathered, grouped])
-async def test_retirement_keeps_the_limit_of_an_earlier_cancel(
-    delayed: Stuck, clock_type: type[Clock], join: Callable[[Lease], object]
+@pytest.mark.parametrize(
+    ("before", "after"), [(100_000, None), (None, 100_000), (None, 110_000), (100_000, 90_000)]
+)
+async def test_retirement_keeps_the_limit_of_a_cancel(
+    delayed: Stuck,
+    clock_type: type[Clock],
+    join: Callable[[Lease], object],
+    before: int | None,
+    after: int | None,
 ) -> None:
     clock = clock_type()
     session = make(Peer(), clock)
     streams: list[Fence] = []
+    leases: list[Lease] = []
     ended: list[int] = []
 
     async def work(turn: Fence) -> str:
         streams.append(session.stream(turn, 1))
         lease = pool.bind(session).try_acquire(streams[0], 900_000, blocking)
         assert lease
+        leases.append(lease)
         await asyncio.sleep(0)
-        lease.cancel(100_000)
+        if before:
+            lease.cancel(before)
         try:
             await join(lease)  # type: ignore[misc]
         finally:
@@ -197,5 +207,8 @@ async def test_retirement_keeps_the_limit_of_an_earlier_cancel(
         await settle()
         await clock.advance(10_000)
         assert session.retire(streams[0]) and session.stream(turn, 2) and not ended
+        if after:
+            leases[0].cancel(after)
         await clock.advance(200_000)
-        assert len(ended) == 1 and 40_000 <= ended[0] <= 100_000
+        limit = after or before
+        assert limit and len(ended) == 1 and limit - 60_000 <= ended[0] <= limit

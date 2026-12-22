@@ -206,8 +206,7 @@ class Lease:
         self._trace = session.trace
         self._reclamation = session._reclamation
         self._deadline = deadline
-        self._margin = JOIN_MARGIN_US
-        self._cutoff = deadline - self._margin
+        self._cutoff = deadline - JOIN_MARGIN_US
         self._queued = self._clock.now
         self._work = work
         self._child: Child | None = None
@@ -222,6 +221,7 @@ class Lease:
         # Waiting tasks and the cancel requests that a failure already answers for.
         self._joiners: dict[Task[object], int] = {}
         self._limit: int | None = None
+        self._act = self._cutoff  # When the limit of a cancel or retirement acts.
         self._alarm: Task[None] | None = None
         self._kill_timer: Task[None] | None = None
         self._observer: Task[None] | None = None
@@ -254,14 +254,12 @@ class Lease:
         with self._lock:
             self._sealed = True
             self._pending = 0
-        # The work deadline no longer applies. A limit its owner set before does.
+        # The work deadline no longer applies. A limit its owner sets does, in either order.
         limit = self._clock.now + ABORT_US
-        if self._limit is None:
-            self._margin = RETIRED_MARGIN_US
-        self._deadline, self._cutoff = limit + 1, limit - self._margin
+        self._deadline, self._cutoff = limit + 1, limit - RETIRED_MARGIN_US
         if self._limit is not None:
             self._bound_wait()
-        self.cancel(limit)
+        self._end_by(limit, RETIRED_MARGIN_US)
 
     def _withdraw(self) -> None:
         if not self._started and not self._exited:
@@ -411,12 +409,19 @@ class Lease:
             self._joiners[task] = task.cancelling()
 
     def cancel(self, deadline_us: int) -> None:
+        self._end_by(deadline_us, JOIN_MARGIN_US)
+
+    def _end_by(self, deadline_us: int, margin_us: int) -> None:
         if self._stopped.is_set():
             return
+        limit = min(deadline_us, self._clock.now + ABORT_US)
+        act = limit - margin_us
         if self._limit is not None:
             tighter = deadline_us < self._limit
             if tighter:
                 self._limit = deadline_us
+            if act < self._act:
+                self._act = act
                 self._bound_wait()
             if (
                 self._kill_timer
@@ -429,7 +434,7 @@ class Lease:
             return
         with self._lock:
             self._sealed = True
-        self._limit = min(deadline_us, self._clock.now + ABORT_US)
+        self._limit, self._act = limit, act
         if not self._started:
             return  # The queued session child still owns its dispatch credit.
         if self._exited:
@@ -440,10 +445,9 @@ class Lease:
             self._cancel_running()
 
     def _bound_wait(self) -> None:
-        assert self._limit is not None
         if self._alarm and self._error is None:
             self._alarm.cancel()
-            at = min(self._limit - self._margin, self._cutoff)
+            at = min(self._act, self._cutoff)
             self._alarm = get_running_loop().create_task(self._expire(at))
 
     def _cancel_running(self) -> None:
