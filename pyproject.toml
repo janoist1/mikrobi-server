@@ -169,6 +169,8 @@ critical_patterns = [
 "mikrobi.adapters.v1.control" = ["json.loads", "math.isfinite"]
 "mikrobi.adapters.v1.hello" = [
     "asyncio.CancelledError",
+    "asyncio.Event",
+    "asyncio.Task",
     "asyncio.TaskGroup",
     "collections.abc.AsyncIterator",
     "collections.abc.Callable",

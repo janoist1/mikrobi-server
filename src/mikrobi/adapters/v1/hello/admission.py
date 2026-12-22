@@ -1,6 +1,6 @@
 """Single-loop native upgrade and acknowledgement ownership."""
 
-from asyncio import CancelledError, TaskGroup
+from asyncio import CancelledError, Event, Task, TaskGroup
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from enum import Enum
@@ -17,7 +17,7 @@ from mikrobi.identity.admission import (
     Headers,
     Reason,
 )
-from mikrobi.sessions.core.ports import Clock, Frame, wait_until
+from mikrobi.sessions.core.ports import Clock, Effect, Frame, Socket, wait_until
 from mikrobi.sessions.core.writer import WRITE_US
 
 HELLO_US = 5_000_000
@@ -25,8 +25,10 @@ type Finish = Callable[[str, int], None]
 
 
 class _Phase(Enum):
+    HTTP = "http"
     WAITING = "waiting"
     SELECTING = "selecting"
+    READY = "ready"
     PENDING = "pending"
     WRITTEN = "written"
     DRAINED = "drained"
@@ -51,7 +53,7 @@ def _admit(
 
 
 class Handshake:
-    """One successful 101. Waiting -> pending write -> open, or terminal at any step.
+    """HTTP -> waiting -> selecting -> ready -> pending -> written -> drained.
 
     Only allowed + committed in the same socket step can publish the selection.
     Check at every boundary even if the timer task has not run yet.
@@ -81,20 +83,41 @@ class Handshake:
         self._finish = finish
         self._lookup = lookup
         self._selection: Selection | None = None
-        self._phase = _Phase.WAITING
-        self._deadline = clock.now + HELLO_US
-        self._timer = group.create_task(self._timeout(self._deadline))
+        self._phase = _Phase.HTTP
+        self._deadline = 0
+        self._timer: Task[None] | None = None
+        self._ack = ""
+        self._session: _SessionSocket | None = None
 
-    async def _timeout(self, deadline: int) -> None:
-        await wait_until(self._clock, deadline)
+    def upgraded(self) -> bool:
+        """Transport callback at irrevocable 101 commitment. Never rearm on replay."""
+        if self._phase is not _Phase.HTTP or not self.check():
+            return False
+        self._phase = _Phase.WAITING
+        self._deadline = self._clock.now + HELLO_US
+        self._timer = self._group.create_task(self._timeout())
+        return True
+
+    def _disarm(self) -> None:
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
+
+    async def _timeout(self, start: Event | None = None) -> None:
+        if start is not None:
+            await start.wait()
+        await wait_until(self._clock, self._deadline)
         self.check()
 
     def check(self) -> bool:
         if self._phase is _Phase.CLOSED:
             return False
         if not self._access.is_current(self.admission):
-            self._fail(ControlError("policy", 1008))
-        elif self._phase is not _Phase.DRAINED and self._clock.now >= self._deadline:
+            if self._phase is _Phase.HTTP:
+                self._release()
+            else:
+                self._fail(ControlError("policy", 1008))
+        elif self._timer is not None and self._clock.now >= self._deadline:
             self._fail(ControlError("overload", 1013) if self._selection else ControlError())
         else:
             return True
@@ -102,11 +125,12 @@ class Handshake:
 
     def receive(self, frame: Frame, *, raw_text: bool = False) -> str | None:
         """Observe a complete frame. A second frame before commit is always fatal."""
-        if not self.check():
+        if not self.check() or self._phase is _Phase.HTTP:
             return None
         if self._phase is not _Phase.WAITING:
             self._fail(ControlError())
             return None
+        self._disarm()
         self._phase = _Phase.SELECTING
         try:
             selection = negotiate(
@@ -121,34 +145,58 @@ class Handshake:
         except ControlError as error:
             self._fail(error)
             return None
-        if not self._selecting():
+        ack = selection.wire()
+        if not self._selecting() or not self.check():
             return None
         self._selection = selection
-        # The hello window ends on receipt. Now the ordinary write window starts.
-        self._phase = _Phase.PENDING
-        self._timer.cancel()
-        self._deadline = self._clock.now + WRITE_US
-        self._timer = self._group.create_task(self._timeout(self._deadline))
-        return self._selection.wire() if self.allowed() else None
+        self._ack = ack
+        self._phase = _Phase.READY
+        return ack
 
     def _selecting(self) -> bool:
         # A synchronous owner callback may have closed this socket.
         return self._phase is _Phase.SELECTING
 
-    def allowed(self) -> bool:
+    def _allowed(self) -> bool:
         return self.check() and self._phase is _Phase.PENDING
 
-    def committed(self) -> None:
-        if self.allowed():
+    def _committed(self) -> None:
+        if self._allowed():
             self._phase = _Phase.WRITTEN
 
-    def drained(self) -> bool:
-        """Successful socket return. Late completion cannot revive the connection."""
-        if not self.check() or self._phase is not _Phase.WRITTEN:
+    async def send_ack(self, socket: Socket) -> bool:
+        """Write once. Only successful drain transfers the writer to the session."""
+        if self._phase is not _Phase.READY or not self.check():
+            return False
+        self._session = _SessionSocket(self, socket)
+        self._phase = _Phase.PENDING
+        # Prepare the watchdog first. An eager task must wait for the deadline.
+        start = Event()
+        self._timer = self._group.create_task(self._timeout(start))
+        try:
+            start.set()
+            self._deadline = self._clock.now + WRITE_US
+            await socket.send(self._ack, self._allowed, self._committed)
+        except CancelledError:
+            self._session.abort(1011)
+            raise
+        except Exception:
+            self._session.abort(1011)
+            return False
+        if self.opened is None:
+            self._session.abort(1011)
             return False
         self._phase = _Phase.DRAINED
-        self._timer.cancel()
+        self._disarm()
+        self._session.ready.set()
         return True
+
+    @property
+    def session_socket(self) -> Socket:
+        """The only socket to pass to SV-006, accessible from commit onward."""
+        if self.opened is None or self._session is None:
+            raise RuntimeError("session is not open")
+        return self._session
 
     @property
     def opened(self) -> Selection | None:
@@ -168,8 +216,33 @@ class Handshake:
     def _release(self) -> None:
         if self._phase is not _Phase.CLOSED:
             self._phase = _Phase.CLOSED
-            self._timer.cancel()
+            self._disarm()
             self._access.release(self.admission)
+            if self._session:
+                self._session.ready.set()
+
+
+class _SessionSocket:
+    """One SV-006 writer. Abort and input never wait behind hello_ack."""
+
+    def __init__(self, owner: Handshake, socket: Socket) -> None:
+        self._owner = owner
+        self._socket = socket
+        self.ready = Event()
+
+    async def receive(self) -> Frame:
+        return await self._socket.receive()
+
+    async def send(self, frame: Frame, allowed: Callable[[], bool], committed: Effect) -> None:
+        await self.ready.wait()
+        if not self._owner.check() or not allowed():
+            raise ConnectionError
+        await self._socket.send(frame, allowed, committed)
+
+    def abort(self, code: int) -> None:
+        if self._owner._phase is not _Phase.CLOSED:
+            self._owner._release()
+            self._socket.abort(code)
 
 
 @asynccontextmanager
