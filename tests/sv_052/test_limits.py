@@ -211,7 +211,7 @@ async def test_hang_on_a_retired_stream_fails_the_turn(
             replacement = session.stream(turn, 2)
             if ending:
                 finish.set()
-            await clock.advance(39_999)
+            await clock.advance(69_999)  # Not earlier than one late wake and one pass need.
             assert session.live(replacement) and not peer.sent
             await clock.advance(400_000)
             failed = session.trace.markers["server_abort_received"]

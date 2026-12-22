@@ -16,9 +16,12 @@ from mikrobi.sessions.core.session import (
     WorkerFailed,
     WorkerTimeout,
 )
-from mikrobi.sessions.core.writer import ABORT_US
+from mikrobi.sessions.core.writer import ABORT_US, PASS_US, WAKE_MARGIN_US
 
 TERM_GRACE_US = 5_000
+# A retired job has no work deadline left and must not cost the successor its
+# turn early. One late wake and the pass that fences are all the turn needs.
+RETIRED_MARGIN_US = WAKE_MARGIN_US + PASS_US
 
 
 class Workers:
@@ -203,7 +206,8 @@ class Lease:
         self._trace = session.trace
         self._reclamation = session._reclamation
         self._deadline = deadline
-        self._cutoff = deadline - JOIN_MARGIN_US
+        self._margin = JOIN_MARGIN_US
+        self._cutoff = deadline - self._margin
         self._queued = self._clock.now
         self._work = work
         self._child: Child | None = None
@@ -250,7 +254,13 @@ class Lease:
         with self._lock:
             self._sealed = True
             self._pending = 0
-        self.cancel(self._clock.now + ABORT_US)
+        # Only the cleanup limit still applies, also to a lease cancelled before.
+        limit = self._clock.now + ABORT_US
+        self._margin = RETIRED_MARGIN_US
+        self._deadline, self._cutoff = limit + 1, limit - self._margin
+        if self._limit is not None:
+            self._bound_wait()
+        self.cancel(limit)
 
     def _withdraw(self) -> None:
         if not self._started and not self._exited:
@@ -432,7 +442,7 @@ class Lease:
         assert self._limit is not None
         if self._alarm and self._error is None:
             self._alarm.cancel()
-            at = min(self._limit - JOIN_MARGIN_US, self._cutoff)
+            at = min(self._limit - self._margin, self._cutoff)
             self._alarm = get_running_loop().create_task(self._expire(at))
 
     def _cancel_running(self) -> None:

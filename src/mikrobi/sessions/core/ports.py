@@ -92,9 +92,10 @@ class TurnWork(Protocol):
     blocking or deeper teardown. Work that is still unfinished at the 30 ms
     cutoff is counted as one timeout and closes the socket with 1011. A turn
     that held a worker lease at the abort gets until 60 ms, because its exit
-    must be observed. Both end the socket before 100 ms. The peer keeps its
-    acknowledgement window only if local work ended first. All effects stay
-    fenced. Record actual join time even if it exceeds 100 ms.
+    must be observed. If every exit was seen by then, the join still gets its
+    three ready passes inside the limit. All end the socket by 100 ms. The peer
+    keeps its acknowledgement window only if local work ended first. All effects
+    stay fenced. Record actual join time even if it exceeds 100 ms.
     """
 
     async def __call__(self, fence: Fence, /) -> str:

@@ -1,0 +1,168 @@
+"""Reviews 9 and 10: a worker that did exit costs neither the successor nor the peer's window."""
+
+import asyncio
+
+import pytest
+
+from mikrobi.runtime_workers.pool import Workers
+from mikrobi.sessions.core.ports import Fence
+from tests.harness.clock import Clock, settle
+from tests.sv_006.test_session import Peer, make, waiting
+from tests.sv_052.test_limits import ChargedClock, TimedPeer
+from tests.sv_052.test_review5 import exiting
+from tests.sv_052.test_workers import Stuck, blocking
+
+pytestmark = pytest.mark.asyncio
+
+
+class ExitClock(ChargedClock):
+    """The worker exits as soon as time reaches `exit_us`, between any two timers."""
+
+    exit_us = 0
+    exited: asyncio.Event | None = None
+
+    @property
+    def now(self) -> int:
+        return self._now
+
+    @now.setter
+    def now(self, value: int) -> None:
+        self._now = max(value, self._now)
+        if self.exited and self._now >= self.exit_us:
+            self.exited.set()
+
+
+@pytest.mark.parametrize("lag", [0, 20_000])
+@pytest.mark.parametrize("exit_us", [40_000, 50_000])
+async def test_observed_exit_keeps_the_peers_window(delayed: Stuck, lag: int, exit_us: int) -> None:
+    clock, peer = ExitClock(), Peer()
+    clock.lag = lag
+    session = make(peer, clock)
+    async with Workers(clock, blocking=blocking) as pool, session.open(), exiting(delayed):
+        turn = session.start(1, waiting, "stop")
+        await settle()
+        assert pool.bind(session).try_acquire(turn, 500_000, blocking)
+        await settle()
+        clock.exit_us, clock.exited = exit_us, delayed.exited
+        assert session.cancel(turn, "stop")
+        await clock.advance(400_000)
+        stopped = session.trace.markers["server_abort_local_work_stopped"]
+        # The join is still running at the 60 ms cutoff, and ends inside the limit.
+        assert stopped is not None and 60_000 < stopped - 1 <= 100_000
+        assert not peer.closed and not session.trace.counters.get("timeouts")
+        await clock.advance(700_000 - clock.now)
+        assert session.acknowledge(turn) and not peer.closed
+
+
+@pytest.mark.parametrize("clock_type", [Clock, ExitClock])
+@pytest.mark.parametrize("exit_us", [10_000, 50_000])
+async def test_turn_code_that_never_ends_after_the_exit(
+    delayed: Stuck, clock_type: type[Clock], exit_us: int
+) -> None:
+    clock = clock_type()
+    peer = TimedPeer(clock)
+    session = make(peer, clock)
+    release = asyncio.Event()
+
+    async def swallow(turn: Fence) -> str:
+        while not release.is_set():
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                pass
+        return "end"
+
+    guard = exiting(delayed, release)
+    async with Workers(clock, blocking=blocking) as pool, session.open(), guard:
+        turn = session.start(1, swallow, "stop")
+        await settle()
+        assert pool.bind(session).try_acquire(turn, 500_000, blocking)
+        await settle()
+        assert session.cancel(turn, "stop")
+        if isinstance(clock, ExitClock):
+            clock.exit_us, clock.exited = exit_us, delayed.exited
+        else:
+            await clock.advance(exit_us)
+            delayed.exited.set()
+        await clock.advance(400_000)
+        assert pool.usage == (0, 0)
+        assert peer.closed == [1011] and session.trace.counters["timeouts"] == 1
+        # Counted passes cost no time here, so the end stays at the cutoff.
+        assert peer.ended[0] == 60_000 if clock_type is Clock else 60_000 < peer.ended[0] <= 100_000
+
+
+async def test_exit_in_the_step_of_the_cutoff_gets_all_passes(delayed: Stuck) -> None:
+    clock, peer = ExitClock(), Peer()
+    clock.lag, clock._charging = 0, True  # Punctual, and no pass costs time.
+    session = make(peer, clock)
+    async with Workers(clock, blocking=blocking) as pool, session.open(), exiting(delayed):
+        turn = session.start(1, waiting, "stop")
+        await settle()
+        assert pool.bind(session).try_acquire(turn, 500_000, blocking)
+        await settle()
+        clock.exit_us, clock.exited = 60_000, delayed.exited
+        assert session.cancel(turn, "stop")
+        await clock.advance(200_000)
+        assert session.trace.markers["server_abort_local_work_stopped"] == 60_001
+        assert not peer.closed and not session.trace.counters.get("timeouts")
+
+
+@pytest.mark.parametrize("exited", [False, True])
+async def test_late_or_missing_exit_gets_no_extra_passes(delayed: Stuck, exited: bool) -> None:
+    clock = ExitClock()
+    peer = TimedPeer(clock)
+    clock.lag, clock._charging = 0, exited
+    session = make(peer, clock)
+    release = asyncio.Event()
+
+    async def swallow(turn: Fence) -> str:
+        while not release.is_set():
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                pass
+        return "end"
+
+    guard = exiting(delayed, release)
+    async with Workers(clock, blocking=blocking) as pool, session.open(), guard:
+        turn = session.start(1, swallow if exited else waiting, "stop")
+        await settle()
+        assert pool.bind(session).try_acquire(turn, 500_000, blocking)
+        await settle()
+        assert session.cancel(turn, "stop")
+        if exited:
+            delayed.exited.set()
+            await clock.advance(49_999)
+            clock.lag = 20_000  # The wake for the cutoff is late and its passes cost 10 ms.
+            await clock.advance(1)
+            clock._charging = False
+        await clock.advance(200_000)
+        # A worker that still runs ends the socket at once. Else the limit cuts the passes.
+        assert peer.ended == [100_000 if exited else 60_000]
+
+
+@pytest.mark.parametrize("deadline_us, retired_us", [(500_000, 438_000), (100_000, 39_000)])
+@pytest.mark.parametrize("cancelled", [False, True])
+async def test_retired_work_deadline_spares_the_successor(
+    delayed: Stuck, deadline_us: int, retired_us: int, cancelled: bool
+) -> None:
+    clock, peer = Clock(), Peer()
+    session = make(peer, clock)
+    async with Workers(clock, blocking=blocking) as pool, session.open(), exiting(delayed):
+        turn = session.start(1, waiting, "stop")
+        await settle()
+        stream = session.stream(turn, 1)
+        lease = pool.bind(session).try_acquire(stream, deadline_us, blocking)
+        assert lease and session.spawn(stream, lambda _: lease.join())
+        await clock.advance(retired_us)
+        if cancelled:  # By the stream's owner, just before the retirement.
+            lease.cancel(clock.now + 100_000)
+        assert session.retire(stream)
+        successor = session.stream(turn, 2)
+        await clock.advance(69_999)  # Past the work deadline's alarm.
+        assert session.live(successor)
+        delayed.exited.set()
+        await settle()
+        await clock.advance(1_000_000)
+        assert session.live(successor) and not peer.sent and not peer.closed
+        assert pool.usage == (0, 0) and not session.trace.counters.get("timeouts")

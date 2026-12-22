@@ -24,8 +24,9 @@ from mikrobi.sessions.core.writer import ABORT_US, CUTOFF_US, WAKE_MARGIN_US, Wr
 from mikrobi.sessions.core.writer import PASS_US as PASS_US
 
 REMOTE_US = 1_000_000
-# Two cleanup awaits, member completion, group exit and the owner's done callback.
-JOIN_PASSES = 2 + 3
+# Member completion, group exit and the owner's done callback.
+UNWIND_PASSES = 3
+JOIN_PASSES = 2 + UNWIND_PASSES  # After two cleanup awaits.
 # Preserve the tested 32-level immediate unwind, then rate-limit a child
 # that keeps suppressing cancellation. The cutoff counts the timeout once.
 INTERRUPT_BURST = 32
@@ -503,22 +504,23 @@ class Session:
     async def _interrupt(self, task: Task[None], limit: int, contained: bool) -> None:
         """Force the unwind early and end the socket before the abort's one absolute limit.
 
-        The peer's acknowledgement window is granted only once local work has
-        ended. Observing a worker's exit may take until the cutoff, plain turn
-        work has no such excuse.
+        A worker's exit may take until the cutoff, plain turn work has no such
+        excuse. Once every exit was seen, only the counted join passes are left.
         """
         await wait_until(self._clock, limit - ABORT_US + CLEANUP_CUTOFF_US)
         cutoff = limit - ABORT_US + CUTOFF_US if contained else self._clock.now
         # Each cancellation can enter another finally. Yield directly to
         # ready tasks without scheduling a new timer per nesting level.
-        passes = 0
+        passes, spare = 0, UNWIND_PASSES if contained else 0
         while self._task is task and not task.done():
             now = self._clock.now
             if now >= cutoff:
-                self._overrun()
+                if self._workers or not spare or now + PASS_US > limit:
+                    self._overrun()
+                spare -= 1
             self._cancel_members()
             passes += 1
-            if passes < INTERRUPT_BURST:
+            if passes < INTERRUPT_BURST or (now >= cutoff and not self._overran):
                 await sleep(0)
             else:
                 # An out-of-contract child must not monopolize the loop.
