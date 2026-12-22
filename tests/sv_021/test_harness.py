@@ -62,6 +62,9 @@ class Reply:
     def stop(self, audio: Audio | None, windows: tuple[Window, ...]) -> None:
         self.closed.set()
 
+    def drained(self) -> None:
+        """No reply of these scenarios ends a conversation."""
+
     async def __call__(self, fence: Fence, /) -> str:
         await self.closed.wait()
         services, scope = self.services, self.services.scope

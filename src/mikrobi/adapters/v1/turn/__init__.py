@@ -25,22 +25,27 @@ Invariants
     media_begin is out before the first packet is encoded. turn_end follows the device's
     drained report and our own drain, and only turn_end or a settled cancel lets the next
     turn in. `speaking` follows the reports of the device, not what was sent.
-    A `playout` is judged and applied in the step that received it. Other input of the
-    upload waits for the turn's mailbox.
+    A `playout`, and a `listen_close` or `silence` after the upload has ended, are judged and
+    applied in the step that received them. Other input of the upload waits for the turn's
+    mailbox.
     While turn_end waits for the line, the turn is over here and open for the device: its
     messages reach no turn code, but a breach is still fatal.
     A control of a fenced turn is counted in `discarded`, and never reaches Streams.
     Streams are retired with their turn, and closed whenever the transport is aborted.
 Postconditions
     A gap cancels the turn with media_gap. An overrun of the turn's mailbox fences it at once
-    and sends `error retry_capture` if a capture is lost, then cancel(backpressure). Every other violation of the peer is
-    told and closes the socket with its number. Our own decoder fault closes with 1011.
+    and sends `error retry_capture` if a capture is lost, then cancel(backpressure). If the
+    reserved lane has no room for the first, the socket closes with 1011 instead. Every other
+    violation of the peer is told and closes the socket with its number. Our own decoder
+    fault closes with 1011.
     A cancel is answered once. Its local work stops as SV-006 promises. If a packet is
     then in the hands of a blocked transport, the socket closes with 1011 (FEN-8).
     Only answer text that the device reports as played is remembered, at the grain of a
     segment, also from the position in `cancelled`. If `talk.conversation`
-    changed in a turn, a resume gets no text of the turns before it. After a farewell it
-    gets none of that turn either, once the end is out. A cancelled farewell drops nothing.
+    changed in a turn, a resume gets no text of the turns before it. The change counts in the
+    step of the input that caused it, so a socket lost right after a voice keeps no old text.
+    A farewell is over with the confirmed drain of its audio. Then a resume gets none of that
+    turn either, whatever comes later. One that is cancelled before that drops nothing.
 Waits
     A `wake_event` without a greeting waits RESERVE_US for its `listen_open`.
     SV-017 ends a turn whose player waits 10 s for PCM. PAUSE_US is only a backstop

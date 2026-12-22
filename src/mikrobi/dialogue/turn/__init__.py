@@ -13,6 +13,8 @@ Preconditions
     and calls the turn through Session.post, so that an error fails the turn:
     hear(audio) for accepted packets and silence in order, stop(audio, windows)
     with all that the device's own listen_close released.
+    It calls drained() in the step that takes the device's confirmed drain of a
+    reply stream. Without that call a farewell is over when its play() returns.
     A provider that fails after it started has fenced the turn (SV-012, SV-014,
     SV-015). It may report that with its own error or as CancelledError, which
     nothing here catches. A provider that refuses has changed nothing.
@@ -50,13 +52,15 @@ Invariants
     clean up, and the report in a late `cancelled` still counts.
 
 A conversation ends 120 s after the last voice or the end of the last reply,
-whichever is later, and with a farewell that was not cancelled. The next
+whichever is later, and with the confirmed drain of a farewell. One that is
+cancelled before that ends nothing, and no later cancel undoes the end. The next
 greeting or first voice then finds an empty history, and "Szia!" is a hello
 again. A greeting before that continues the conversation. `talk.conversation`
-is a number that grows in the step that ends one: at the greeting, after the
-upload with the first voice, or when the farewell has played, before its
-turn_end. An adapter that finds it changed since its last look drops the text
-of all earlier turns, and with a farewell also that of its own turn. No timer
+is a number that grows in the step that ends one: at the greeting, in the
+hear() or stop() with the first voice, or at the drain of the farewell, before
+its turn_end. A farewell without a sound ends it when its turn_end is made. An
+adapter that finds it changed since its last look drops the text of all earlier
+turns, and with a farewell also that of its own turn. No timer
 raises it, so a socket that is lost while idle still has the old number.
 
 Every ending is defined
@@ -77,12 +81,12 @@ Every ending is defined
                                     device reports ends this window, no filler does.
     Player waits 10 s for PCM       cancel(timeout), on the model or the speech, also
                                     with a partial frame in hand
-    A reply stream of 15 min        cancel(timeout), also when it only trickles or the
+    A reply stream of 10 min        cancel(timeout), also when it only trickles or the
                                     device never drains
 
 So no turn stays open. Until capture ends it follows the clock and the limit of
 the endpoint decision. Then the 30 s run until a reply sounds, and from its
-start the 15 min. These need no cooperation of a provider or the device.
+start the 10 min. These need no cooperation of a provider or the device.
 
 Cancellation. The fence cancels the coroutine and its children in one step.
 None of them awaits anything while it unwinds. Timers are cancelled without a

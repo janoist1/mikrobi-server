@@ -42,6 +42,9 @@ class Turn(TurnWork, Protocol):
 
     def stop(self, audio: Audio | None, windows: tuple[Window, ...]) -> None: ...
 
+    def drained(self) -> None:
+        """The device has confirmed the end of a reply stream."""
+
 
 class Talk(Protocol):
     """SV-017's Dialogue."""
@@ -271,7 +274,8 @@ class Adapter:
         session, wire = self._session, state.wire
         if self._capturing(state):
             retry = self._link.control("error", code="retry_capture", fatal=False)
-            session.send(session.socket_fence, retry, Priority.HEALTH)
+            if not session.send(session.socket_fence, retry, Priority.HEALTH):
+                session.close(1011)  # The loss of the socket tells the device as well.
         session.cancel(wire.fence, wire.frame("cancel", reason="backpressure"))
 
     def _streamed[T](
@@ -313,6 +317,7 @@ class Adapter:
     def _hear(self, state: _State, audio: Audio | None) -> None:
         if audio is not None and state.turn is not None:
             state.turn.hear(audio)
+            state.wire.forget()  # Now, because the socket may be lost before the turn ends.
 
     def _usable(self, state: _State, audio: Capture | None) -> None:
         """Decoded capture only. The projection of speech counts from where it starts."""
@@ -329,6 +334,8 @@ class Adapter:
         match m["type"]:
             case "playout":
                 self._playout(state, m)
+            case "silence" | "listen_close" if not self._capturing(state):
+                self._apply(state, m)  # The turn hears nothing of it, so nothing may yield.
             case "silence" | "listen_close":
                 if not await self._within(state, lambda: self._apply(state, m)):
                     self._discarded += 1
@@ -351,6 +358,7 @@ class Adapter:
                     assert state.turn is not None
                     self._usable(state, end.audio)
                     state.turn.stop(end.audio, end.windows)
+                    state.wire.forget()
 
                 close = m["reason"], m["packets"], m["samples"]
                 self._streamed(state, lambda: streams.listen_close(stream, *close), closed)
@@ -379,11 +387,16 @@ class Adapter:
     def _played(self, state: _State, playback: Playback, queued_ms: int) -> None:
         wire = state.wire
         reply = wire.replies[-1]
+        taken = False
         try:
             if reply.output is not None and reply.token is not None:
                 position = playback.accepted, playback.played, queued_ms
-                reply.output.playout(reply.token, *position, playback.drained)
+                taken = reply.output.playout(reply.token, *position, playback.drained)
             wire.report(reply, playback.played)
+            if taken and playback.drained and state.turn is not None:
+                # In this step, so that no cancel comes between a farewell and its effect.
+                state.turn.drained()
+                wire.forget(own=True)
         except Exception:  # A fault of the dialogue costs its turn, as in the mailbox.
             self._session.cancel(wire.fence, wire.cancel(Cancel.TIMEOUT))
 
@@ -559,7 +572,8 @@ class Adapter:
             state = self._open()
             if self._known(m) != (state.wire.number if state else 0):
                 self._discarded += 1
-            elif state is not None:
+            else:
+                assert state is not None
                 self._trigger(state, m)
 
     def _telemetry(self, m: Message) -> None:

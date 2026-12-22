@@ -68,6 +68,7 @@ class Act:
         self.source = Source()
         self.steps: asyncio.Queue[Callable[[], Awaitable[object]] | str] = asyncio.Queue()
         self.on_hear: Callable[[], object] = lambda: None
+        self.on_drained: Callable[[], object] = lambda: None
         self.finished: list[int] = []
 
     def hear(self, audio: Audio) -> None:
@@ -76,6 +77,9 @@ class Act:
 
     def stop(self, audio: Audio | None, windows: tuple[Window, ...]) -> None:
         self.stopped.append((audio, windows))
+
+    def drained(self) -> None:
+        self.on_drained()
 
     async def __call__(self, fence: Fence, /) -> str:
         while not isinstance(step := await self.steps.get(), str):

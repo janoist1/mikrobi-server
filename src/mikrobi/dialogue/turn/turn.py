@@ -35,7 +35,7 @@ FIRST_AUDIO_US = 30_000_000
 # Once the reply plays: the longest wait for its next PCM, and the whole reply.
 # SV-015 needs up to 8 s to open a segment, after up to 1 s of refusals.
 PAUSE_US = 10_000_000
-REPLY_US = 900_000_000
+REPLY_US = 600_000_000  # PROTOCOL.md allows 10 min per story stream.
 # Without a voice or a reply for this long the conversation is over. The fork
 # closed its connection then (close_connection_no_voice_time).
 CONVERSATION_US = 120_000_000
@@ -102,7 +102,7 @@ class Dialogue[S: Segment]:
         self.conversation += 1
 
     def voiced(self, capture: Capture) -> None:
-        """However the turn ended, its voice belongs to a conversation."""
+        """At each input, so that the voice counts however the turn ends."""
         if capture.voiced_at is not None and capture.last_voiced_at is not None:
             self.resume(capture.voiced_at)
             self.active(capture.last_voiced_at)
@@ -130,10 +130,12 @@ class Turn[S: Segment]:
         self._timers: list[Task[None]] = []
         self._hurried = False
         self._audible = False
+        self._leaving = False  # The farewell is being said.
         self._filler: Filler[S] | None = None
 
     def hear(self, audio: Audio) -> None:
         end = self._upload.hear(audio)
+        self._talk.voiced(self._upload)
         if end is None:
             return
         # In this very step, so that no later packet counts as accepted.
@@ -144,7 +146,14 @@ class Turn[S: Segment]:
 
     def stop(self, audio: Audio | None = None, windows: Iterable[Window] = ()) -> None:
         self._upload.stop(audio, windows)
+        self._talk.voiced(self._upload)
         self._signal.notify()
+
+    def drained(self) -> None:
+        """The device has confirmed the end of a reply stream. A farewell is then over."""
+        if self._leaving:
+            self._leaving = False
+            self._talk.end()
 
     @property
     def _upload(self) -> Capture:
@@ -166,8 +175,6 @@ class Turn[S: Segment]:
         finally:
             for timer in self._timers:
                 timer.cancel()
-            if self._capture is not None:
-                self._talk.voiced(self._capture)
 
     # Capture and recognition
 
@@ -204,8 +211,9 @@ class Turn[S: Segment]:
         if intent is Intent.CALL:
             return await self._canned(Role.ANSWER, CALLED, following)
         if intent is Intent.FAREWELL:
+            self._leaving = True
             frame = await self._canned(Role.ANSWER, FAREWELLS, Next.SLEEP)
-            talk.end()  # Not before: a cancelled farewell ends no conversation.
+            self.drained()  # Nobody else tells if there was nothing to play.
             return frame
         return await self._answer(text, hurry, following)
 

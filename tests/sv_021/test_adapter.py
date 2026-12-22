@@ -557,7 +557,15 @@ async def test_a_diagnostic_error_names_a_used_stream() -> None:
         assert room.closed == ("invalid_control", 1002)
 
 
-async def test_a_session_that_ends_while_an_opener_waits_starts_nothing() -> None:
+OPENERS: dict[str, dict[str, Any]] = {
+    "wake_event": {"source": "button", "greeting": True},
+    "listen_open": {"stream": 1, "origin": "button", "mode": "auto", "pre_samples": 0},
+    "notify": {"kind": "departure", "ref": "d1", "args": {"stop": "x", "route": "a"}},
+}
+
+
+@pytest.mark.parametrize("kind", OPENERS)
+async def test_a_session_that_ends_while_an_opener_waits_starts_nothing(kind: str) -> None:
     async with connected() as room:
         await room.wake()
         release = asyncio.Event()
@@ -571,10 +579,10 @@ async def test_a_session_that_ends_while_an_opener_waits_starts_nothing() -> Non
         assert room.session.spawn(room.wire.fence, slow)
         await settle()
         await room.tell("cancel", turn=1, reason="button")
-        opener = asyncio.create_task(room.wake(2))
+        opener = asyncio.create_task(room.tell(kind, turn=2, **OPENERS[kind]))
         await settle()
         assert not opener.done(), "the old turn still unwinds"
         room.session.close()
         release.set()
         await opener
-        assert len(room.stage.acts) == 1
+        assert len(room.stage.acts) == 1 and room.wire.number == 1

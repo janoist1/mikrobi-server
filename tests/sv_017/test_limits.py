@@ -96,7 +96,7 @@ async def test_trickling_reply_ends() -> None:
         rig.brain.steps = ("a" * 500 + ".",)
         rig.mouth.gaps = {"a": (1, 9 * SECOND)}
         await rig.ask("Mesélj!")
-        await ends_at(rig, REPLY_US)
+        await ends_at(rig, 10 * 60 * SECOND)  # PROTOCOL.md: "10 min per story stream".
 
 
 async def test_reply_that_the_robot_never_plays_ends() -> None:

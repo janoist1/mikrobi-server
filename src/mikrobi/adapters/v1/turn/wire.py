@@ -13,12 +13,9 @@ from mikrobi.dialogue.turn.ports import Cancel, Close, Next, Outcome, Role
 from mikrobi.media.output.stream import OutputStream, Packet
 from mikrobi.sessions.core.ports import Clock, Fence, Frame, wait_until
 from mikrobi.sessions.core.session import Session
-from mikrobi.sessions.resume.records import MAX_BYTES, Exchange
+from mikrobi.sessions.resume.records import Exchange
 
 STRING_BYTES = 2048
-# More text than a resume record takes. By SV-022's contract that leaves a gap, and nothing
-# from before a gap is restored after it.
-GAP = Exchange("", " " * (MAX_BYTES + 1))
 # Only a backstop for one gap in the audio of a dialogue. SV-017 itself ends the turn after
 # 10 s without PCM for the player, so this one acts only if that limit fails.
 PAUSE_US = 35_000_000
@@ -48,6 +45,8 @@ class Records(Protocol):
     def confirm(self) -> object: ...
 
     def remember(self, turn: int, exchange: Exchange) -> object: ...
+
+    def forget(self, turn: int) -> object: ...
 
     def health(self, uptime_ms: object, counters: object) -> object: ...
 
@@ -142,6 +141,7 @@ class TurnWire:
         self._heard = ""
         self._conversation = link.conversation()
         self._farewell = False
+        self._over = False  # A farewell has ended this turn's own conversation.
 
     def frame(self, kind: str, /, **fields: object) -> str:
         return self._link.control(kind, turn=self.number, **fields)
@@ -271,15 +271,17 @@ class TurnWire:
         if self._heard and reply.role is Role.ANSWER and (spoken := reply.spoken(played)):
             self._remember(spoken)
 
-    def forget(self) -> None:
+    def forget(self, *, own: bool = False) -> None:
         """If a conversation has ended in this turn, no resume gets its text any more.
 
-        Usually it ended before this turn's voice or greeting. A farewell is part of it.
+        Usually it ended before this turn's voice or greeting. A farewell is part of it, and
+        no later report brings its text back. `own` says that the end of a reply caused it.
         """
         if self._conversation != (number := self._link.conversation()):
             self._conversation = number
-            last = self.number if self._farewell else self.number - 1
-            self._link.records.remember(last, GAP)
+            self._over = own or self._farewell
+            self._link.records.forget(self.number if self._over else self.number - 1)
 
     def _remember(self, spoken: str) -> None:
-        self._link.records.remember(self.number, Exchange(self._heard, spoken))
+        if not self._over:
+            self._link.records.remember(self.number, Exchange(self._heard, spoken))

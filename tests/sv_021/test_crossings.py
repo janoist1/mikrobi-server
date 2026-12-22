@@ -10,6 +10,7 @@ import pytest
 from mikrobi.adapters.v1.turn.wire import _Pull
 from mikrobi.dialogue.turn.ports import Close, Role
 from mikrobi.media.input.stream import InputStream
+from mikrobi.sessions.core.ports import Priority
 from tests.harness.clock import settle
 from tests.sv_021.rig import FRAME, MS, Room, Source, connected, packet
 from tests.sv_021.test_adapter import answer, close
@@ -66,13 +67,67 @@ async def test_an_overrun_fences_at_once_behind_a_blocked_line(blocked: int) -> 
 
 
 async def test_only_a_lost_capture_is_worth_a_retry() -> None:
+    """Urgent effects starve the packet, and the first of them closes the upload."""
+    async with connected() as room:
+        act = await room.listen()
+        room.fresh()
+
+        def again() -> None:
+            room.session.post(room.wire.fence, again, Priority.CANCEL)
+
+        def first() -> None:
+            act.wire.close_upload(Close.ENDPOINT)
+            again()
+
+        assert room.session.post(room.wire.fence, first, Priority.CANCEL)
+        await room.send(packet(1, 0))
+        assert room.fresh()[-1] == OVERRUN and act.heard == []
+        assert room.closed is None
+
+
+async def test_an_overrun_that_cannot_be_explained_ends_the_socket() -> None:
+    """The reserved lane is full. A cancel without the reason would lose the capture unseen."""
+    async with connected() as room:
+        await room.listen()
+        room.fresh()
+        for _ in range(2):
+            fence, health = room.session.socket_fence, room.text("health")
+            assert room.session.send(fence, health, Priority.HEALTH)
+        flood(room)
+        start = room.clock.now
+        await room.adapter.receive(packet(1, 0))
+        assert room.closed == ("", 1011), "in the same step, well inside the abort budget"
+        await settle()
+        marks = room.session.trace.markers
+        stopped = marks["server_abort_local_work_stopped"]
+        assert stopped is not None and stopped - start <= 100 * MS
+        assert "cancel" not in room.kinds()
+
+
+# A repeated close counts as of its arrival
+
+
+@pytest.mark.parametrize("reason", ["limit", "stop"])
+async def test_a_repeated_close_is_judged_before_our_end_can_overtake_it(reason: str) -> None:
+    """CLO-4. The line of turn 1 frees up just after the repeat came, and takes turn_end."""
     async with connected() as room:
         await room.listen()
         await close(room)
-        room.fresh()
-        flood(room)
-        await close(room)
-        assert room.fresh() == [OVERRUN]
+        room.act.end(room.wire.frame("turn_end", outcome="empty", next="idle"))
+        await settle()
+        await room.listen(2, 3)
+        await close(room, 2, 3)
+        room.peer.ready.clear()
+        room.act.end(room.wire.frame("turn_end", outcome="empty", next="idle"))
+        for _ in range(2):  # The turn is still live here, and its end is about to be queued.
+            await asyncio.sleep(0)
+        assert not room.wire.told
+        room.peer.ready.set()
+        fields = {"reason": reason, "packets": 0, "samples": 0}
+        repeat = room.adapter.receive(room.text("listen_close", turn=2, stream=3, **fields))
+        with pytest.raises(StopIteration):
+            repeat.send(None)  # Not one pass of the loop.
+        assert room.closed == (("invalid_control", 1002) if reason == "limit" else None)
 
 
 # A playout report counts as of its arrival
@@ -117,6 +172,26 @@ async def test_a_dialogue_that_fails_on_a_report_costs_its_turn() -> None:
         await room.playout(1, 240)
         assert room.fresh()[-1] == {"type": "cancel", "turn": 1, "reason": "timeout"}
         assert room.closed is None
+
+
+async def test_a_report_can_overtake_the_opening_of_its_stream() -> None:
+    """The device answers media_begin before the turn has seen that the socket took it."""
+    async with connected() as room:
+        await room.listen()
+        await close(room)
+        room.act.play()
+        for _ in range(20):
+            if not room.wire.replies:
+                await asyncio.sleep(0)
+        assert room.wire.replies[0].token is None
+        counts = {"accepted": 0, "played": 0, "queued_ms": 0, "underruns": 0}
+        await room.adapter.receive(room.text("playout", turn=1, stream=2, drained=False, **counts))
+        assert room.act.played == [0] and room.closed is None
+        room.act.say(FRAME)
+        await settle()
+        await room.playout(1, 480, drained=True)
+        await room.clock.advance(5 * MS)
+        assert room.act.finished == [480]
 
 
 # Our turn_end waits for the line
@@ -180,21 +255,22 @@ async def test_after_our_end_everything_of_the_turn_is_late() -> None:
 
 
 async def test_an_input_that_waited_while_the_turn_ended_is_still_judged() -> None:
+    """The first close of the device crosses ours. Its counts are impossible."""
     async with connected() as room:
         act = await room.listen()
-        await close(room)
         block(room)
         await settle()
 
         def end() -> None:
+            act.wire.close_upload(Close.ENDPOINT)
             act.end(act.wire.frame("turn_end", outcome="empty", next="idle"))
 
         assert room.session.post(room.wire.fence, end)
-        for _ in range(20):  # The turn returns while the contradiction waits behind these.
+        for _ in range(20):  # The turn returns while the close waits behind these.
             assert room.session.post(room.wire.fence, lambda: None)
-        fields = {"reason": "limit", "packets": 0, "samples": 0}
+        fields = {"reason": "limit", "packets": 5, "samples": 3}
         await room.tell("listen_close", turn=1, stream=1, **fields)
-        assert room.closed == ("invalid_control", 1002) and len(act.stopped) == 1
+        assert room.closed == ("invalid_control", 1002) and act.stopped == []
 
 
 async def test_a_cancel_replaces_our_waiting_end() -> None:
@@ -378,6 +454,67 @@ async def test_a_crossed_upload_can_be_named_later() -> None:
         await room.tell("listen_open", turn=1, stream=1, **fields)
         await room.tell("cancel", turn=1, stream=1, reason="button")
         assert room.closed is None and room.kinds() == ["cancel", "cancelled"]
+
+
+async def test_a_cancelled_names_no_playback_that_never_began() -> None:
+    async with connected() as room:
+        await room.listen()
+        cancel(room)
+        await settle()
+        await room.tell("cancelled", turn=1, playback_stream=2, played=0)
+        assert room.closed == ("invalid_control", 1002)
+
+
+@pytest.mark.parametrize(
+    ("kind", "fields"),
+    [
+        ("silence", {"sample": 0, "samples": 320}),
+        ("listen_close", {"reason": "stop", "packets": 0, "samples": 0}),
+    ],
+    ids=["silence", "listen_close"],
+)
+async def test_an_input_that_waits_during_our_cancel_is_late(
+    kind: str, fields: dict[str, Any]
+) -> None:
+    async with connected() as room:
+        act = await room.listen()
+        assert room.session.post(room.wire.fence, lambda: cancel(room))
+        await room.tell(kind, turn=1, stream=1, **fields)
+        assert act.heard == [] and act.stopped == []
+        assert room.adapter.discarded == 1 and room.closed is None
+
+
+# What the turn asks for cannot be done, so it costs the turn and not the socket
+
+
+@pytest.mark.parametrize("step", ["transcript", "play"])
+async def test_a_full_line_costs_the_turn(step: str) -> None:
+    async with connected() as room:
+        await room.listen()
+        await close(room)
+        block(room)
+        await settle()
+        room.fresh()
+        for _ in range(28):
+            assert room.session.send(room.wire.fence, room.wire.frame("cue"))
+        if step == "play":
+            room.act.play()
+        else:
+            room.act.do(lambda: room.wire.transcript("Kérdés?"))
+        await settle()
+        assert not room.session.live(room.wire.fence)
+        room.peer.drained.set()
+        await settle()
+        assert room.fresh() == [{"type": "cancel", "turn": 1, "reason": "timeout"}]
+        assert room.wire.replies == [] and room.closed is None
+
+
+async def test_a_greeting_has_no_upload_to_close() -> None:
+    async with connected() as room:
+        await room.wake()
+        room.act.do(lambda: room.wire.close_upload(Close.ENDPOINT))
+        await settle()
+        assert room.fresh() == [{"type": "cancel", "turn": 1, "reason": "timeout"}]
 
 
 # Small rules

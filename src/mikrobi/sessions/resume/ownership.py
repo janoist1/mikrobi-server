@@ -142,6 +142,13 @@ class Owner:
         self._turns = dict(tuple(older.items())[len(older) - fitting :]) | {turn: kept}
         return kept is not None
 
+    def forget(self, turn: int) -> bool:
+        """The conversation ended in this turn. Nothing up to it is restored, settled or not."""
+        if not self.open or turn < max(self._turns, default=0):
+            return False
+        self._carried, self._turns = (), {turn: None}
+        return True
+
     def jobs(self, store: DurableJobs) -> JobPlan:
         """Compare with the offer only if it was accepted, otherwise rediscover everything."""
         if not self.open:
