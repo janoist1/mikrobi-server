@@ -1,0 +1,64 @@
+{
+  "context": "A pontos idő tizenöt óra negyven perc. Az előző válaszod ez volt: A kék sárkány hazarepült. A megszakadt mese a holdról szól.",
+  "home_functions": ["set_light", "set_volume"],
+  "functions": {
+    "set_light": {
+      "description": "Lámpa be- vagy kikapcsolása.",
+      "parameters": {"type": "object", "properties": {"on": {"type": "boolean"}}, "required": ["on"]}
+    },
+    "set_volume": {
+      "description": "Hangerő állítása.",
+      "parameters": {"type": "object", "properties": {"change": {"type": "string", "enum": ["up", "down"]}}, "required": ["change"]}
+    },
+    "find_contact": {
+      "description": "Egy ismerős megkeresése név szerint, alanyesetben.",
+      "parameters": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}
+    },
+    "tell_story": {
+      "description": "Mese egy szereplőről, a neve alanyesetben.",
+      "parameters": {"type": "object", "properties": {"subject": {"type": "string"}}, "required": ["subject"]}
+    },
+    "find_route": {
+      "description": "Útvonal egy helyre, a neve alanyesetben.",
+      "parameters": {"type": "object", "properties": {"place": {"type": "string"}}, "required": ["place"]}
+    },
+    "next_arrival": {
+      "description": "Egy járat következő érkezése.",
+      "parameters": {"type": "object", "properties": {"service": {"type": "string"}}, "required": ["service"]}
+    }
+  },
+  "requests": {
+    "1": {"reply": "Felkapcsoltam a lámpát.", "call": ["set_light", {"on": true}]},
+    "2": {"reply": "Leoltottam a lámpát.", "call": ["set_light", {"on": false}]},
+    "3": {"reply": "Tizenöt óra negyven perc van.", "must_include": ["negyven"]},
+    "4": {"reply": "Azt mondtam, hogy a kék sárkány hazarepült.", "must_include": ["sárkány"], "fast": true},
+    "5": {"reply": "Rendben, halkabban beszélek.", "call": ["set_volume", {"change": "down"}]},
+    "6": {"reply": "Rendben, megálltam.", "must_include": ["rendben"], "fast": true},
+    "7": {"reply": "Ott tartottunk, hogy a kis űrhajós leszállt a holdra, és körülnézett.", "must_include": ["hold"]},
+    "8": {"reply": "Jó éjszakát, pihenek.", "must_include": ["pihen"], "fast": true},
+    "9": {"reply": "Felkapcsoltam a csillaglámpát.", "call": ["set_light", {"on": true}]},
+    "10": {"reply": "Most tizenöt óra negyven perc van, nemsokára uzsonna.", "must_include": ["negyven"]},
+    "11": {"reply": "Megtaláltam Bodza Annát.", "call": ["find_contact", {"name": "Bodza Anna"}]},
+    "12": {"reply": "Kikapcsoltam a zöld lámpát.", "call": ["set_light", {"on": false}]},
+    "13": {"reply": "Volt egyszer egy kerek hold, amelyik minden este lenézett a kertre.", "must_include": ["hold"]},
+    "14": {"reply": "Bekapcsoltam a kék lámpát.", "call": ["set_light", {"on": true}]},
+    "15": {"reply": "Bodza Annát keresed, de most nem találom a listában.", "must_include": ["bodza"]},
+    "16": {"reply": "A Holdvirág tér a képzeletbeli város közepén van a nagy szökőkút mellett.", "must_include": ["holdvirág"]},
+    "17": {"reply": "Mesélek Csillag Bendegúzról.", "call": ["tell_story", {"subject": "Csillag Bendegúz"}]},
+    "18": {"reply": "A Felhőjárat indulását nem ismerem. Nézzük meg együtt a táblán!", "must_include": ["felhőjárat"]},
+    "19": {"reply": "Bekapcsoltam a kék lámpát.", "call": ["set_light", {"on": true}]},
+    "20": {"reply": "Kikapcsoltam a kék lámpát.", "call": ["set_light", {"on": false}]},
+    "21": {"reply": "Rendben, nem kapcsolom be a kék lámpát.", "must_include": ["nem"]},
+    "22": {"reply": "Most be vagy ki szeretnéd kapcsolni?", "must_include": ["?"]},
+    "30": {"reply": "A csillagvonat minden este elindult az égen, és ezüst füstöt eregetett.", "must_include": ["csillagvonat"]},
+    "31": {"reply": "Azért kék az ég mert a levegő a kék fényt szórja szét a legjobban.", "must_include": ["kék"]},
+    "32": {"reply": "Kikapcsoltam a holdlámpát.", "call": ["set_light", {"on": false}]},
+    "33": {"reply": "Jó, akkor a rövidebb mese következik. Volt egyszer egy apró csiga.", "must_include": ["mese"]},
+    "34": {"reply": "Rendben, a bejárati lámpához még nem nyúlok.", "must_include": ["nem"]},
+    "35": {"reply": "Rézrigó Panna egy bátor kislány volt aki az erdő szélén lakott.", "must_include": ["rézrigó"]},
+    "36": {"reply": "Megmutatom az utat a Szélcsengő hídhoz.", "call": ["find_route", {"place": "Szélcsengő híd"}]},
+    "37": {"reply": "A Csillagkomp hamarosan megérkezik.", "call": ["next_arrival", {"service": "Csillagkomp"}]},
+    "38": {"reply": "Ködmanó Miklós kastélyában egy éjjel minden óra egyszerre kezdett zenélni.", "must_include": ["ködmanó"]},
+    "39": {"reply": "Ezüstmakk-völgy.", "must_include": ["ezüstmakk-völgy"]}
+  }
+}

@@ -1,0 +1,82 @@
+{
+  "delays_us": {
+    "partial": [600000, 100000],
+    "asr_final": [50000, 20000],
+    "synthesis": [240000, 60000],
+    "connect": [120000, 40000],
+    "opus": [3000, 5000],
+    "send": [5000, 15000]
+  },
+  "models": {
+    "reference-sonnet": {
+      "dispatch": [30000, 10000],
+      "first_text": [750000, 250000],
+      "chunk": [40000, 10000],
+      "done": [0, 20000]
+    },
+    "low-latency": {
+      "dispatch": [30000, 10000],
+      "first_text": [400000, 150000],
+      "chunk": [20000, 5000],
+      "done": [0, 20000]
+    }
+  },
+  "candidates": {
+    "reference": {
+      "model": "reference-sonnet",
+      "quick_ms": 450,
+      "first_min": 14,
+      "first_force": 48,
+      "pooled": false,
+      "fast_phrases": ["állj meg", "most pihenj"]
+    },
+    "model-low-latency": {
+      "model": "low-latency",
+      "quick_ms": 450,
+      "first_min": 14,
+      "first_force": 48,
+      "pooled": false,
+      "fast_phrases": ["állj meg", "most pihenj"]
+    },
+    "quick-350": {
+      "model": "reference-sonnet",
+      "quick_ms": 350,
+      "first_min": 14,
+      "first_force": 48,
+      "pooled": false,
+      "fast_phrases": ["állj meg", "most pihenj"]
+    },
+    "quick-750": {
+      "model": "reference-sonnet",
+      "quick_ms": 750,
+      "first_min": 14,
+      "first_force": 48,
+      "pooled": false,
+      "fast_phrases": ["állj meg", "most pihenj"]
+    },
+    "short-first-segment": {
+      "model": "reference-sonnet",
+      "quick_ms": 450,
+      "first_min": 14,
+      "first_force": 28,
+      "pooled": false,
+      "fast_phrases": ["állj meg", "most pihenj"]
+    },
+    "pooled-tts": {
+      "model": "reference-sonnet",
+      "quick_ms": 450,
+      "first_min": 14,
+      "first_force": 48,
+      "pooled": true,
+      "fast_phrases": ["állj meg", "most pihenj"]
+    },
+    "combined": {
+      "model": "low-latency",
+      "quick_ms": 350,
+      "first_min": 14,
+      "first_force": 28,
+      "pooled": true,
+      "fast_phrases": ["állj meg", "most pihenj", "mondd még egyszer"]
+    }
+  }
+}
