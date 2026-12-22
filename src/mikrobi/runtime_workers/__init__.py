@@ -40,15 +40,24 @@ leaves the peer its acknowledgement window.
 Data channel: Workers(linked=work) and bind_linked give a LinkedLease, whose
 link is one private byte stream to its child, for example audio in and partial
 results out at the same time. Work gets the other end as its only argument.
-The link has no name and buffers nothing: send holds its caller while the child
-stalls, receive returns exactly the size or less only at the end. Frames are the
-caller's. Cancel, retirement, expiry, failure and the turn fence close it in
-their own step, drop what was not read and wake a pending receive. After a
-normal exit the last bytes stay readable, and publishing them still needs a live
-fence. One child, one link, one lease: a child whose lease never started is
-replaced, not reused.
-Workers(warm=hook) runs a function of the same module in each child before it is
-offered. A hook that raises, exits or needs over 5 s makes the child unavailable.
+The link has no name and no write buffer: send holds its caller while the child
+stalls. Each send and receive gives the loop at least one pass and copies at
+most 64 KiB per step, so a busy child delays no fence, cancel or expiry.
+Frames are the caller's. receive returns exactly the size. An end before the
+first byte of it returns b"", an end after some raises ConnectionResetError and
+drops them. The end of the stream is no proof of success, only join is: whole
+reads made while the child still ran were delivered, whatever its exit says.
+Cancel, retirement, expiry, failure and the turn fence close the link in their
+own step, drop what was not read and wake a pending receive, which returns b"".
+After an exit verified as successful up to 1 MiB of last bytes stays readable
+while the lease's fence is live. A longer tail is dropped whole and receive
+raises. Once the stream retired or the turn ended nothing more is delivered, and
+the bytes are freed by the next receive or with the lease. Any other exit drops
+the tail at once. One child, one link, one lease: a child whose lease was handed
+out but never started is replaced, not reused.
+Workers(warm=hook) runs a synchronous function of the same module in each child
+before it is offered. A hook that raises, exits, returns an awaitable or needs
+over 5 s makes the child unavailable.
 
 Invariants: each reservation counts against its lane through exit, even if a
 joiner is cancelled. Only the session child starts work. The session cannot

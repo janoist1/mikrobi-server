@@ -8,7 +8,7 @@ from threading import Lock
 from mikrobi.identity.principals import DemoPrincipal
 from mikrobi.metrics.trace import Trace
 from mikrobi.runtime_workers.link import Link, LinkedWork
-from mikrobi.runtime_workers.process import Child, prewarm
+from mikrobi.runtime_workers.process import Child, complete, prewarm
 from mikrobi.sessions.core.ports import Clock, Effect, Fence, wait_until
 from mikrobi.sessions.core.session import (
     JOIN_MARGIN_US,
@@ -81,19 +81,7 @@ class Workers:
 
     async def _close(self) -> None:
         self._closed = True
-        # A cancelled owner must not cancel the sole waiter on a child.
-        finished = Event()
-        draining = get_running_loop().create_task(self._drain())
-        draining.add_done_callback(lambda _: finished.set())
-        interrupted = False
-        while not finished.is_set():
-            try:
-                await finished.wait()
-            except CancelledError:
-                interrupted = True
-        draining.result()
-        if interrupted:
-            raise CancelledError
+        await complete(self._drain())
 
     async def _drain(self) -> None:
         leases = tuple(self._active)
@@ -150,7 +138,7 @@ class Workers:
         if not self._opened or self._closed:
             return False
         registered = self._linked if isinstance(lease, LinkedLease) else self._blocking
-        if lease._work is registered:
+        if registered is not None and lease._work is registered:
             if not self._idle:
                 return False
             lease._child = self._idle.pop()
@@ -169,7 +157,7 @@ class Workers:
         self._active.remove(lease)
         self._sample(lease._trace)
         unused = None if lease._started else lease._child
-        if unused is not None and unused.link is not None:
+        if unused is not None and unused.link is not None and lease._offered:
             # The holder may have written to the link before dispatch. No later
             # turn may inherit those bytes, so this child cannot be leased again.
             unused.kill()
@@ -210,6 +198,9 @@ class _Capability:
         if not session.spawn(fence, lease._run):
             lease._withdraw()
             return None
+        lease._offered = True
+        if lease._child is not None and lease._child.link is not None:
+            lease._child.link.bind(lambda: session.live(fence))
         session._workers[lease] = (fence, lease._retire)
         lease._trace.queue(self._pool._sample(lease._trace), 0)
         # Session.spawn may skip the body on retirement or cancellation before
@@ -257,7 +248,7 @@ class Lease:
         self._queued = self._clock.now
         self._work = work
         self._child: Child | None = None
-        self._started = self._entered = self._exited = False
+        self._offered = self._started = self._entered = self._exited = False
         self._failed = self._sealed = False
         self._error: type[WorkerError] | None = None
         self._pending = 0

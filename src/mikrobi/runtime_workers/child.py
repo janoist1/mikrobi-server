@@ -7,7 +7,9 @@ from os import close, dup, dup2, write
 
 
 def adopt(number: bytes) -> socket.socket:
-    link = socket.socket(fileno=int.from_bytes(number, "big"))
+    if len(number) != 4:
+        raise SystemExit(1)  # The parent has gone. Zero would be stdin.
+    link = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM, fileno=int.from_bytes(number, "big"))
     link.set_inheritable(False)
     return link
 
@@ -22,8 +24,8 @@ def main() -> None:
     entries = vars(import_module(module))
     work = entries[name]
     try:
-        if warm:
-            entries[warm]()
+        if warm and hasattr(entries[warm](), "__await__"):
+            raise TypeError("expected a synchronous hook")  # Nobody would run it.
         write(ready, b"R")
         if commands.read(1) != b"G":
             raise SystemExit(1)

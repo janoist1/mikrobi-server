@@ -20,7 +20,9 @@ from unittest.mock import patch
 from mikrobi.runtime_workers import process
 from mikrobi.runtime_workers.link import LinkedWork, Pipe
 from mikrobi.runtime_workers.pool import LinkedLease, Workers
-from mikrobi.sessions.core.session import Session
+from mikrobi.sessions.core.ports import Fence
+from mikrobi.sessions.core.session import JOIN_MARGIN_US, Session
+from mikrobi.sessions.core.writer import ABORT_US
 from tests.sv_006.test_session import Peer, make, waiting
 
 ROOT = str(Path(__file__).parents[2])
@@ -79,6 +81,18 @@ def quits(pipe: Pipe) -> None:
     read(pipe, 4)
     pipe.sendall(b"half a fra")
     os._exit(3)
+
+
+def floods(pipe: Pipe) -> None:
+    """Keep the link full from another core, frame by frame."""
+    frame = (60).to_bytes(5, "big") + bytes(60)
+    while True:
+        pipe.sendall(frame)
+
+
+def drains(pipe: Pipe) -> None:
+    while pipe.recv(1 << 20):
+        pass
 
 
 def last_words(pipe: Pipe) -> None:
@@ -141,10 +155,13 @@ def device(pool: Workers) -> Session:
     return make(Peer(), clock)
 
 
-async def turn_lease(pool: Workers, session: Session, turn: int, work: LinkedWork) -> LinkedLease:
+async def turn_lease(
+    pool: Workers, session: Session, turn: int, work: LinkedWork, deadline: int = 0
+) -> LinkedLease:
     fence = session.start(turn, waiting, "stop")
     await asyncio.sleep(0)
-    lease = pool.bind_linked(session).try_acquire(fence, pool.clock.now + 30_000_000, work)
+    deadline = deadline or pool.clock.now + 30_000_000
+    lease = pool.bind_linked(session).try_acquire(fence, deadline, work)
     assert lease
     return lease
 
@@ -176,11 +193,12 @@ async def test_partials_while_streaming() -> str:
             sent = asyncio.Event()
             async with asyncio.TaskGroup() as group:
                 receiving = group.create_task(results())
-                for _ in range(FRAMES):
+                for i in range(FRAMES):
+                    if i == FRAMES - 1:
+                        sent.set()  # The final partial needs the final frame.
                     await lease.link.send(bytes(FRAME))
                     await asyncio.sleep(0.0005)
-                sent.set()
-            assert receiving.result() == FRAMES and early > FRAMES // 20
+            assert receiving.result() == FRAMES and FRAMES // 20 < early < FRAMES // 10
             return f"{FRAMES} frames, {early} of {FRAMES // 10} partials before the last frame"
 
 
@@ -230,16 +248,83 @@ async def ends_with(work: LinkedWork, first: int) -> list[int]:
                 await refilled(pool, lease)
                 idle = idle or descriptors()
                 assert descriptors() == idle
-    return sorted(took)
+    return took
 
 
 async def test_fenced_children() -> str:
     lines = []
     for work, first in ((silent, 0), (stubborn, 1)):
         took = await ends_with(work, first)
-        assert took[-1] <= 100_000
-        lines.append(f"{work.__name__} n={len(took)} p50={median(took)} max={took[-1]} us")
+        assert max(took) <= 100_000
+        lines.append(f"{work.__name__} {spread(took)}")
     return ", ".join(lines)
+
+
+def spread(took: list[int]) -> str:
+    took = sorted(took)
+    p95, p99 = (took[-(-len(took) * p // 100) - 1] for p in (95, 99))
+    failed = sum(us > 100_000 for us in took)
+    return f"n={len(took)} failed={failed} p50={median(took)} p95={p95} p99={p99} max={took[-1]} us"
+
+
+async def busy_link(work: LinkedWork, use: Callable[[LinkedLease], Awaitable[object]]) -> str:
+    """End 20 turns by fence and 20 by expiry while the link is never idle. All must be on time."""
+    late: list[int] = []
+    took: list[int] = []
+    idle = 0
+    async with Workers(RealClock(), linked=work) as pool:
+        for turn in range(40):
+            session = device(pool)
+            async with session.open():
+                due = pool.clock.now + 50_000
+                limit = JOIN_MARGIN_US if turn % 2 else 30_000_000
+                lease = await turn_lease(pool, session, 1, work, due + limit)
+                calls = 0
+
+                async def busy(_: Fence, lease: LinkedLease = lease) -> None:
+                    nonlocal calls
+                    while lease.link._sock:
+                        await use(lease)
+                        calls += 1
+
+                assert session.spawn(lease._fence, busy)
+                if turn % 2 == 0:
+                    wait = (due - pool.clock.now) / 1_000_000
+                    asyncio.get_running_loop().call_later(
+                        wait, session.peer_cancel, lease._fence, "ack"
+                    )
+                async with asyncio.timeout(5):
+                    await session._stopped.wait()
+                await refilled(pool, lease)
+                assert calls > 100 and session.local_deadline_us is not None
+                late.append(session.local_deadline_us - ABORT_US - due)
+                assert session.trace.counters.get("timeouts", 0) == turn % 2
+                start = session.trace.markers["server_abort_received"]
+                stop = session.trace.markers["server_abort_local_work_stopped"]
+                assert start is not None and stop is not None
+                took.append(stop - start)
+            idle = idle or descriptors()
+            assert descriptors() == idle
+    assert max(late) <= 20_000 and max(took) <= 100_000
+    return f"lateness {spread(late)}, abort {spread(took)}"
+
+
+async def test_flooding_child() -> str:
+    async def frame(lease: LinkedLease) -> None:
+        if header := await lease.link.receive(5):
+            await lease.link.receive(int.from_bytes(header, "big"))
+
+    return await busy_link(floods, frame)
+
+
+async def test_draining_child() -> str:
+    async def frame(lease: LinkedLease) -> None:
+        try:
+            await lease.link.send(bytes(FRAME))
+        except OSError:
+            pass  # The turn has ended.
+
+    return await busy_link(drains, frame)
 
 
 async def test_child_that_quits() -> str:
@@ -249,7 +334,10 @@ async def test_child_that_quits() -> str:
             lease = await turn_lease(pool, session, 1, quits)
             pending = asyncio.create_task(lease.link.receive(99))
             await lease.link.send(b"go!!")
-            assert await pending in (b"half a fra", b"")  # Then the crash fences the turn.
+            try:
+                assert await pending == b""  # The crash was seen first and closed the link.
+            except ConnectionResetError:
+                pass  # The end of the stream was seen first. Never half a frame.
             await refilled(pool, lease)
             assert not session.live(lease._fence) and lease.link._sock is None
             assert session.trace.counters.get("timeouts", 0) == 0
@@ -262,7 +350,7 @@ async def test_last_words() -> str:
         async with session.open():
             lease = await turn_lease(pool, session, 1, last_words)
             await lease.join()
-            assert await lease.link.receive(99) == b"final result"
+            assert await lease.link.receive(12) == b"final result"
             assert session.live(lease._fence)
     return "read after exit"
 
@@ -317,6 +405,8 @@ async def main() -> None:
         test_partials_while_streaming,
         test_slow_reader_holds_the_sender,
         test_fenced_children,
+        test_flooding_child,
+        test_draining_child,
         test_child_that_quits,
         test_last_words,
         test_two_slots_inherit_nothing,

@@ -1,8 +1,15 @@
 """One isolated interpreter per execution. No pickle, shell or inherited environment."""
 
 import sys
-from asyncio import create_subprocess_exec, subprocess, timeout
-from collections.abc import Callable
+from asyncio import (
+    CancelledError,
+    Event,
+    create_subprocess_exec,
+    get_running_loop,
+    subprocess,
+    timeout,
+)
+from collections.abc import Callable, Coroutine
 from typing import Protocol
 
 from mikrobi.runtime_workers.link import Link, LinkedWork, open_link
@@ -76,10 +83,28 @@ class _Interpreter:
 
     async def wait(self) -> int:
         status = await self.process.wait()
-        if self.link is not None:
-            self.link.finish()
         # Early clean exit (e.g. SystemExit) is not proof of completion.
-        return status or int(not await self._status(b"D"))
+        status = status or int(not await self._status(b"D"))
+        if self.link is not None:
+            # Only a verified success leaves last words.
+            self.link.close() if status else self.link.finish()
+        return status
+
+
+async def complete(work: Coroutine[object, None, object]) -> None:
+    """Run work to its end. A cancelled owner must not cancel the sole waiter on a child."""
+    finished = Event()
+    running = get_running_loop().create_task(work)
+    running.add_done_callback(lambda _: finished.set())
+    interrupted = False
+    while not finished.is_set():
+        try:
+            await finished.wait()
+        except CancelledError:
+            interrupted = True
+    running.result()
+    if interrupted:
+        raise CancelledError
 
 
 def _entry(module: str, work: Callable[..., object]) -> str:
@@ -104,6 +129,7 @@ async def prewarm(
         raise ValueError("expected an importable worker")
     names = _entry(module, work), _entry(module, warm) if warm else ""
     link, theirs = open_link() if linked else (None, None)
+    number = theirs.fileno() if theirs else None
     try:
         process = await create_subprocess_exec(
             sys.executable,
@@ -118,11 +144,8 @@ async def prewarm(
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             env={},
-            pass_fds=(theirs.fileno(),) if theirs else (),
+            pass_fds=() if number is None else (number,),
         )
-        if theirs:
-            assert process.stdin is not None
-            process.stdin.write(theirs.fileno().to_bytes(4, "big"))
     except BaseException:
         if link:
             link.close()
@@ -132,12 +155,16 @@ async def prewarm(
             theirs.close()
     child = _Interpreter(process, link)
     try:
-        assert process.stdout is not None
+        assert process.stdin is not None and process.stdout is not None
+        if number is not None:
+            process.stdin.write(number.to_bytes(4, "big"))
         async with timeout(5):
             if await process.stdout.readexactly(1) != b"R":
                 raise RuntimeError("worker unavailable")
     except BaseException:
+        if link:
+            link.close()
         child.kill()
-        await child.wait()
+        await complete(child.wait())
         raise
     return child
