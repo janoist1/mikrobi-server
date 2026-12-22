@@ -58,9 +58,25 @@ class Link:
         if hasattr(self, "guard"):
             self.guard.abort(code)
 
-    async def upgrade(self, rig: "Rig") -> None:
-        owner = rig.owners.claim(self.peer)
-        assert owner is not None and self.peer.upgraded()
+    def upgrade(self) -> None:
+        """The 101 alone. The listener claims in the same loop step."""
+        written: list[int] = []
+        assert self.peer.upgrade(lambda: written.append(101)) is None and written == [101]
+
+    def claim(self, rig: "Rig") -> Owner | None:
+        """The 101 is out, so without an owner only a close is left."""
+        owner = None
+        try:
+            owner = rig.owners.claim(self.peer)
+        finally:
+            if owner is None:
+                self.transport.abort(1008)
+        return owner
+
+    def own(self, rig: "Rig") -> None:
+        self.upgrade()
+        owner = self.claim(rig)
+        assert owner is not None
         self.owner = self.stack.enter_context(owner)
         self.guard = owner.guard(self.transport)
 
@@ -135,7 +151,7 @@ class Rig:
         self,
         principal: str = "robot-a",
         *,
-        upgrade: bool = True,
+        own: bool = True,
         server: Server | None = None,
         transport: Peer | None = None,
     ) -> AsyncIterator[Link]:
@@ -165,8 +181,8 @@ class Rig:
             )
             assert isinstance(peer, Handshake), peer
             link.peer = peer
-            if upgrade:
-                await link.upgrade(self)
+            if own:
+                link.own(self)
             yield link
 
     @asynccontextmanager

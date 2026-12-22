@@ -34,9 +34,12 @@ async def test_replacement_fences_before_the_claim_returns() -> None:
         await settle()
         assert old.transport.busy
         before = list(old.transport.sent)
-        async with rig.link(upgrade=False) as new:
+        async with rig.link(own=False) as new:
+            assert old.owner.open  # A prepared attempt touches nobody.
             # From here to the assertions nothing awaits, so no task can hide a late end.
-            owner = rig.owners.claim(new.peer)
+            new.upgrade()
+            assert not old.owner.open and not old.transport.closed
+            owner = new.claim(rig)
             assert owner is not None
             assert old.transport.closed == [1008] and old.dispatched == [1_000_000]
             assert not old.peer.check() and not old.session.check()
@@ -55,7 +58,6 @@ async def test_replacement_fences_before_the_claim_returns() -> None:
             assert old.transport.sent == before and not late
             assert old.session.trace.markers["server_abort_local_work_stopped"] == 1
             with owner:
-                assert new.peer.upgraded()
                 new.owner, new.guard = owner, owner.guard(new.transport)
                 assert await new.greet(hello("s1", 1)) == "context"
                 assert turns(new.owner.context) == [1] and new.sid == "s2"
@@ -184,10 +186,11 @@ async def test_a_session_that_notices_its_revocation_leaves_no_record() -> None:
 
 async def test_a_transport_wrapped_after_the_replacement_is_aborted() -> None:
     rig = Rig()
-    async with rig.link(upgrade=False) as old:
-        # The listener still flushes the 101 of the older socket when the newer one arrives.
-        owner = rig.owners.claim(old.peer)
-        assert owner is not None and old.peer.upgraded()
+    async with rig.link(own=False) as old:
+        # This listener waits between its claim and guard(), and the newer one arrives there.
+        old.upgrade()
+        owner = old.claim(rig)
+        assert owner is not None
         async with rig.link() as new:
             with owner:
                 guard = owner.guard(old.transport)
@@ -202,19 +205,29 @@ async def test_a_transport_wrapped_after_the_replacement_is_aborted() -> None:
 
 async def test_an_outdated_claim_leaves_the_newer_owner_alone() -> None:
     rig = Rig()
-    async with rig.link(upgrade=False) as slow, rig.session() as new:
-        assert rig.owners.claim(slow.peer) is None
-        assert rig.owners.claim(new.peer) is None  # Duplicate of the live one.
-        assert new.owner.open and not new.transport.closed
-        await new.turn(1)
+    async with rig.link(own=False) as slow:
+        slow.upgrade()
+        async with rig.session() as new:
+            assert slow.claim(rig) is None and slow.transport.closed == [1008]
+            assert rig.owners.claim(new.peer) is None  # Duplicate of the live one.
+            assert new.owner.open and not new.transport.closed
+            await new.turn(1)
+
+
+async def test_the_later_101_wins_over_the_earlier_request() -> None:
+    rig = Rig()
+    async with rig.link(own=False) as early, rig.session() as old:
+        early.own(rig)
+        assert old.transport.closed == [1008] and old.owner.ended
+        assert await early.greet(hello()) == "fresh" and early.owner.open
 
 
 async def test_lookup_needs_a_claim_and_ends_with_the_acknowledgement() -> None:
     rig = Rig()
     async with rig.session() as old:
         await old.turn(1)
-        async with rig.link(upgrade=False) as new:
-            assert new.peer.upgraded()
+        async with rig.link(own=False) as new:
+            new.upgrade()
             ack = new.peer.receive(hello("s1", 1))
             assert ack and json.loads(ack)["resume_state"] == "expired"
         async with rig.session() as other:
@@ -284,8 +297,9 @@ async def test_a_hook_that_ends_the_new_admission_wins(action: str) -> None:
         # The hook runs inside the claim, while the older turn is being fenced.
         turn = old.session.start(1, waiting, "cancel")
         assert old.session.on_cancel(turn, "asr", hook)
-        async with rig.link(upgrade=False) as new:
-            assert rig.owners.claim(new.peer) is None
+        async with rig.link(own=False) as new:
+            new.upgrade()
+            assert new.claim(rig) is None and new.transport.closed == [1008]
             assert old.transport.closed == [1008]
             assert rig.owners.stored == 1
         rig.owners.check()

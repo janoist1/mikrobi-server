@@ -1,21 +1,27 @@
-"""SV-022 interface 2. One Owners registry per device listener process, on its loop.
+"""SV-022 interface 3. One Owners registry per device listener process, on its loop.
 
 Rules ADM-5, ADM-6, SES-1, SES-3, SES-4, RES-1 to RES-4 and J3 of the frozen v1.0
 contract. Import Owners from .ownership, Exchange and DurableJobs from .records and
-Media from .telemetry. Pass owners.lookup to native().
+Media from .telemetry. Pass owners.lookup to native() of hello interface 4.
 
 Composition, in this order:
 
     async with native(..., lookup=owners.lookup) as peer:      # or a Denial
-        owner = owners.claim(peer)                             # None: refuse with 401
+        denial = peer.upgrade(write_101)                       # or answer the denial
+        owner = owners.claim(peer)                             # None: close with 1008
         with owner:
-            peer.upgraded()                                    # commits the 101
             socket = owner.guard(transport)                    # always, even if it has ended
             ... peer.receive(hello), await peer.send_ack(socket)
             owner.bind(peer.session)                           # at ack commitment
             async with peer.session.open(): ...
 
-Claim. Pre: a device admission that is still current. Post: the older socket of the
+The first three calls belong in one loop step. The 101 already voids the older admission,
+so its owner can do nothing more, but only claim ends it. A prepared or denied attempt
+touches nobody.
+
+Claim. Pre: the 101 is written, nothing received yet. None means that the admission is
+no longer the current one. The 101 is out by then, so close the transport with 1008, also
+if claim raises. No other owner is harmed. Post on success: the older socket of the
 principal has ended before claim returns. Its gate is shut, its record is stored, its
 turn is fenced, its transport is aborted with 1008 and it says itself that it is over.
 Without that proof the claim raises and the older owner stays registered, so nobody
