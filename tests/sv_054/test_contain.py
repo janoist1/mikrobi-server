@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from typing import Any
 
 import pytest
 
@@ -349,3 +350,48 @@ def test_marker_tells_whose_kill_was_sent(limit_us: int, loaded: bool) -> None:
     if world.session.local_deadline_us is not None and "abort" in order:
         marked = world.session.trace.markers.get("server_asr_cancel_dispatched")
         assert (marked is not None) is (order[:2] == ["abort", "kill"])
+
+
+def test_abort_in_the_instant_after_the_kill_of_the_caller_is_not_marked() -> None:
+    """Both fall on one time stamp. Only the order tells that the abort sent nothing."""
+    at: list[float] = []
+
+    async def crossed(world: World, workers: pool.Workers, fence: Fence) -> None:
+        def abort() -> None:
+            at.append(world.loop.time())
+            world.session.peer_cancel(fence, "ack")
+
+        class Crossing(Kept):
+            def kill(self) -> None:
+                if not at:
+                    at.append(self._loop.time())
+                    self._loop.call_soon(abort)
+                super().kill()
+
+        [child] = workers._idle
+        child.__class__ = Crossing
+        async with asyncio.timeout(0.05):
+            await call(world, workers, fence)
+
+    world, _, live = in_turn(crossed, Kept, loaded=False)
+    assert not live and at[0] == at[1] and unsent(world)
+
+
+def test_provider_class_taken_during_the_start_is_refused() -> None:
+    started: list[Phantom] = []
+
+    async def second(world: World, workers: pool.Workers, fence: Fence) -> None:
+        admission = workers.bind(world.session)
+        acquire = admission.try_acquire
+
+        def crossed(*args: Any) -> pool.Lease | None:
+            assert world.session.on_cancel(fence, "asr", lambda _: None)
+            return acquire(*args)
+
+        admission.try_acquire = crossed  # type: ignore[method-assign, assignment]
+        with pytest.raises(ContainmentError, match="provider unavailable"):
+            await contained(world.session, admission, fence, "asr", 1_000_000, blocking)
+        assert workers.usage == (0, 0)
+
+    _, error, live = in_turn(second, noted(started), loaded=False)
+    assert error is None and live and not started
