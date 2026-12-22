@@ -90,7 +90,7 @@ GREETINGS = frozenset(
 
 
 def words(text: str) -> tuple[str, ...]:
-    return tuple("".join(c if c.isalnum() else " " for c in text.lower()).split())
+    return tuple("".join(c if c.isalnum() or c == "_" else " " for c in text.lower()).split())
 
 
 def _is_name(word: str, names: frozenset[str]) -> bool:

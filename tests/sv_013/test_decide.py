@@ -6,10 +6,11 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from mikrobi.media.codec.opus import Encoder, Format
 from mikrobi.media.endpoint import decide
 from mikrobi.media.endpoint.decide import Endpoint, Endpointer, Heard, Policy, Reason
 from mikrobi.media.endpoint.hungarian import Kind, classify
-from mikrobi.media.input.stream import InputStream
+from mikrobi.media.input.stream import Decision, InputStream
 from mikrobi.media.input.vad import ScriptedVad
 from tests.sv_013.legacy import LEGACY, LEGACY_QUICK, legacy_classify
 from tests.sv_013.speech import MS, PAIRS, WINDOW, Case, corpus, play
@@ -199,11 +200,9 @@ def test_input_stream_windows_fit() -> None:
         for window in stream.silence(samples).windows:
             assert endpointer.vad(window.start, window.end, window.voiced) is None
         endpointer.heard(Heard("Csend", 5 * WINDOW))
-    (tail,) = stream.finish()
-    assert (tail.start, tail.end) == (17 * WINDOW, 8960)
-    assert endpointer.vad(tail.start, tail.end, tail.voiced) is None
-    result = endpointer.stop()
-    assert result == Endpoint(Reason.STOP, Kind.QUICK, 8960, 5 * WINDOW)
+    tail = stream.finish()
+    assert [(w.start, w.end) for w in tail] == [(17 * WINDOW, 8960)]
+    assert endpointer.stop(tail) == Endpoint(Reason.STOP, Kind.QUICK, 8960, 5 * WINDOW)
 
 
 @pytest.mark.parametrize("manual", [False, True])
@@ -214,21 +213,73 @@ def test_the_device_close_at_30_s_stays_a_stop(manual: bool) -> None:
     for _ in range(100):
         for window in stream.silence(4800).windows:
             assert endpointer.vad(window.start, window.end, window.voiced) is None
-    (tail,) = stream.finish()
-    assert endpointer.vad(tail.start, tail.end, tail.voiced) is None
-    assert endpointer.heard(Heard("Csend", 480_000)) is None
-    assert endpointer.stop() == Endpoint(Reason.STOP, Kind.QUICK, 480_000, 480_000)
+    result = endpointer.stop(stream.finish())
+    assert result == Endpoint(Reason.STOP, Kind.EMPTY, 480_000, 480_000)
 
 
-def test_a_tail_that_completes_a_hold_does_not_decide() -> None:
+def test_a_padded_final_frame_does_not_decide_after_the_close() -> None:
+    """The close releases a held frame whose first whole window completes the quick hold."""
+    encoder = Encoder(Format(16000, 60))
+    padded = encoder.encode(bytes(1920))
+    encoder.close()
+    stream = InputStream(60, vad_factory=lambda: ScriptedVad((True,) * 10 + (False,) * 17))
+    endpointer = Endpointer()
+    for samples in (4800, 4800, 2880):
+        for window in stream.silence(samples).windows:
+            assert endpointer.vad(window.start, window.end, window.voiced) is None
+    assert endpointer.heard(Heard("Csend", 10 * WINDOW)) is None
+    released = (*stream.packet(padded, valid_samples=900).windows, *stream.finish())
+    assert released[0].end - 10 * WINDOW >= 450 * MS
+    assert endpointer.stop(released) == Endpoint(Reason.STOP, Kind.QUICK, 13_380, 10 * WINDOW)
+
+
+def test_the_closing_windows_still_move_the_speech_end_and_show_a_gap() -> None:
     feed = spoken("Csend")
-    assert feed.windows(14) is None  # 448 ms.
-    end = feed.position + 100
-    assert feed.endpointer.vad(feed.position, end, False) is None
-    assert feed.endpointer.heard(Heard("Csend.", feed.position, final=True)) is None
-    with pytest.raises(ValueError, match="out of order"):
-        feed.endpointer.vad(end, end + WINDOW, False)
-    assert feed.endpointer.stop() == Endpoint(Reason.STOP, Kind.QUICK, end, 20 * WINDOW)
+    at = feed.position
+    assert feed.endpointer.stop([Decision(at, at + 100, True)]) == Endpoint(
+        Reason.STOP, Kind.QUICK, at + 100, at + 100
+    )
+    assert feed.endpointer.stop([Decision(0, 1, True)]) is None
+    lost = spoken("Csend").endpointer.stop([Decision(at + 1, at + 100, True)])
+    assert lost == Endpoint(Reason.GAP, Kind.QUICK, at, at)
+
+
+@pytest.mark.parametrize("voiced", [1, 2])
+def test_a_click_is_not_speech(voiced: int) -> None:
+    feed = Feed()
+    feed.windows(5)
+    for _ in range(3):
+        assert feed.windows(voiced, voiced=True) is None
+        assert feed.windows(60) is None  # 1,920 ms, well past the hold for EMPTY.
+    feed.windows(3, voiced=True)
+    said = feed.position
+    result = feed.windows(38)
+    assert result == Endpoint(Reason.SILENCE, Kind.EMPTY, said + 38 * WINDOW, said)
+
+
+def test_words_open_the_speech_without_the_vad() -> None:
+    feed = Feed()
+    feed.windows(5)
+    assert feed.say("Csend") is None
+    feed.windows(1, voiced=True)
+    assert feed.windows(14) is None
+    assert feed.windows(1) == Endpoint(Reason.SILENCE, Kind.QUICK, 21 * WINDOW, 6 * WINDOW)
+
+
+def test_an_earlier_word_end_does_not_uncover_the_speech() -> None:
+    feed = spoken("Csend a")
+    assert feed.endpointer.heard(Heard("Csend", 10 * WINDOW)) is None
+    result = feed.windows(15)
+    assert result is not None and result.kind is Kind.QUICK
+
+
+def test_settling_starts_no_earlier_than_the_silence() -> None:
+    feed = Feed(Policy(settle_ms=1500))
+    feed.windows(20, voiced=True)
+    feed.endpointer.heard(Heard("lámpa", 10 * WINDOW))
+    feed.windows(40, voiced=True)
+    assert feed.windows(46) is None
+    assert feed.windows(1) is not None  # 1,504 ms of silence, 2,784 ms after the last change.
 
 
 @pytest.mark.parametrize("window", [(-512, 0), (0, 512), (WINDOW, WINDOW), (2 * WINDOW, WINDOW)])

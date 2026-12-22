@@ -1,12 +1,15 @@
 """One end-of-turn decision per upload, in media time only."""
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Protocol
 
 from mikrobi.media.endpoint.hungarian import DEFAULT_NAMES, QUICK_PHRASES, Kind, classify, words
-from mikrobi.media.input.vad import WINDOW
 
 SAMPLES_PER_MS = 16
+# Consecutive voiced windows that open the speech. A click touches at most two.
+ONSET_WINDOWS = 3
 
 
 class Reason(StrEnum):
@@ -71,11 +74,26 @@ DEFAULT_POLICY = Policy()
 
 @dataclass(frozen=True, slots=True, repr=False)
 class Heard:
-    """Recognized text of the open segment, covering the upload up to sample end."""
+    """Recognized text of the open segment.
+
+    end is the sample where the last recognized word ends, for partials and
+    finals, and 0 without words. It is never the position fed so far.
+    """
 
     text: str
     end: int
     final: bool = False
+
+
+class Window(Protocol):
+    """A VAD decision over [start, end), such as SV-011's Decision."""
+
+    @property
+    def start(self) -> int: ...
+    @property
+    def end(self) -> int: ...
+    @property
+    def voiced(self) -> bool: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,8 +114,8 @@ class Endpointer:
     and elapsed wall time add none. New words can move the end of speech
     later, never earlier. Text that does not yet cover the speech never earns
     the quick hold and waits until the recognizer settled or stale_ms passed.
-    A window shorter than WINDOW is the tail of a closed upload. From then on
-    only stop() and gap() decide, because the device has closed already.
+    Speech opens with ONSET_WINDOWS voiced windows in a row or with words.
+    Windows that the device's close releases go to stop() and cannot decide.
     """
 
     def __init__(self, policy: Policy = DEFAULT_POLICY, *, manual: bool = False) -> None:
@@ -111,23 +129,28 @@ class Endpointer:
         self._kind = Kind.EMPTY
         self._covered = 0
         self._changed_at = 0
-        self._ending = False
+        self._voiced_run = 0
         self._decided = False
 
     def vad(self, start: int, end: int, voiced: bool) -> Endpoint | None:
         if self._decided:
             return None
-        if self._ending or end <= start or start < self._position:
+        return self._evaluate() if self._advance(start, end, voiced) else self.gap()
+
+    def _advance(self, start: int, end: int, voiced: bool) -> bool:
+        """Add one window. False means that media before it is missing."""
+        if end <= start or start < self._position:
             raise ValueError("VAD window out of order")
         if start > self._position:
-            return self.gap()
+            return False
         self._position = end
-        self._ending = end - start < WINDOW
-        if voiced:
-            if self._speech_end is not None:
-                self._longest_pause = max(self._longest_pause, start - self._speech_end)
+        self._voiced_run = self._voiced_run + 1 if voiced else 0
+        if self._speech_end is not None and voiced:
+            self._longest_pause = max(self._longest_pause, start - self._speech_end)
             self._speech_end = end
-        return self._evaluate()
+        elif self._voiced_run >= ONSET_WINDOWS:
+            self._speech_end = end
+        return True
 
     def heard(self, result: Heard) -> Endpoint | None:
         if self._decided:
@@ -148,8 +171,12 @@ class Endpointer:
             self._closed_text, self._open_text = self._text, ""
         return self._evaluate()
 
-    def stop(self) -> Endpoint | None:
-        return self._decide(Reason.STOP)
+    def stop(self, windows: Iterable[Window] = ()) -> Endpoint | None:
+        """The device closed. windows are those that its close released, in order."""
+        if self._decided:
+            return None
+        complete = all(self._advance(w.start, w.end, w.voiced) for w in windows)
+        return self._decide(Reason.STOP if complete else Reason.GAP)
 
     def gap(self) -> Endpoint | None:
         return self._decide(Reason.GAP)
@@ -160,8 +187,6 @@ class Endpointer:
 
     def _evaluate(self) -> Endpoint | None:
         policy = self._policy
-        if self._ending:
-            return None
         if self._position >= policy.capture_ms * SAMPLES_PER_MS:
             return self._decide(Reason.LIMIT)
         if self._manual or self._speech_end is None:

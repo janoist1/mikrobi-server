@@ -10,19 +10,21 @@ from mikrobi.media.endpoint.hungarian import DEFAULT_NAMES, QUICK_PHRASES, Kind,
 from tests.sv_013.legacy import LEGACY, LEGACY_QUICK, legacy_classify
 
 EXAMPLES = {
-    Kind.EMPTY: ["", " . ", "!", "_"],
+    Kind.EMPTY: ["", " . ", "!"],
     Kind.VOCATIVE: ["Robika!", "Mikrobi,", "helló Robika", "Hali, robot…", "Jó napot, mikrob"],
     Kind.QUICK: ["stop", "  CSEND!", "Viszlát."],
     Kind.INCOMPLETE: [
         "rajzolj egy", "Mikrobi, rajzolj egy", "rajzolj egy, Robika", "Rajzolj egy.",
         "azt kérem, hogy", "holnap tudnál", "Csend,", "egy piros…", "hosszú-", "ő öö", "hát hm",
-        "ez mmm", "a sárkány meg", "Robika meg", "holnap mikor", "Robika, ki", "Mi, Robika", "mondd el, miért",
+        "ez mmm", "a sárkány meg", "Robika meg", "holnap mikor", "Robika, ki", "Mi, Robika",
+        "mondd el, miért", "_,",
         "nem tudom, hogy ki", "nézd Robika meg", "Szerinted ez a sok kis sárkány holnap mikor?",
     ],
     Kind.COMPLETE: [
         "Rajzolj egy sárkányt.", "hallgasd meg", "Mikrobi, rajzold meg", "húzd ki",
         "Húzd ki, Robika", "Ez mi?", "Oké", "Nem.", "elég", "Helló!", "Hol lakik a sárkány?",
         "Keresd meg Bodza Annát.", "terem m", "h", "akkor csend", "Mikrobi, stop", "Csend legyen",
+        "_", "csend_",
     ],
 }  # fmt: skip
 
@@ -34,7 +36,7 @@ def test_kinds(kind: Kind, text: str) -> None:
 
 VOCABULARY = """
     stop csend jó éjt igen mondd újra nézd kapcsold állj meg ki mikor mit miért hogy vagy egy a
-    lámpát Bodza Robika mikrob robot helló öö hmm m izé szeretném
+    lámpát Bodza Robika mikrob robot helló öö hmm m izé szeretném _ stop_
 """.split()
 
 
