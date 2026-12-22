@@ -75,8 +75,9 @@ async def open_azure(
                 cookie_jar=DummyCookieJar(),
                 auto_decompress=False,
                 trust_env=False,
-                # Pause the socket at 32 KiB, 0.7 s of unread PCM.
-                read_bufsize=16_384,
+                # Pause the socket at 16 KiB, 0.3 s of unread PCM. The transport read
+                # that crosses it is still kept whole, so this is not a hard bound.
+                read_bufsize=8192,
             ) as http:
                 tts = AzureSynthesizer(config, voice, clock, timbre, slots, http, jobs)
                 try:
@@ -106,6 +107,7 @@ class AzureSynthesizer:
         self._http = http
         self._jobs = jobs
         self._busy: set[_Attempt] = set()
+        self._freed = Event()
         self.idle = Event()
         self.idle.set()
         # The session accepts one hook per provider, but two segments may overlap.
@@ -130,8 +132,8 @@ class AzureSynthesizer:
             raise SpeechError("speech unavailable")
         if not segment.text or len(segment.text) > MAX_CHARS:
             raise SpeechError("invalid speech segment")
-        own = sum(attempt.session is session for attempt in self._busy)
-        if own >= SESSION_SLOTS or len(self._busy) >= self._slots:
+        entered = [attempt.session for attempt in self._busy if not attempt.closed]
+        if entered.count(session) >= SESSION_SLOTS or len(entered) >= self._slots:
             raise SpeechError("speech busy")
         attempt = _Attempt(
             self, self._jobs, session, fence, segment.index, self._clock, self._timbre, filler
@@ -171,8 +173,15 @@ class AzureSynthesizer:
         if not any(cancelled):
             raise SpeechError("nothing to cancel")
 
+    async def room(self) -> None:
+        """Wait for connections of finished segments. Pre: the caller is counted already."""
+        while len(self._busy) > self._slots:
+            self._freed.clear()
+            await self._freed.wait()
+
     def free(self, attempt: "_Attempt") -> None:
         self._busy.discard(attempt)
+        self._freed.set()
         if not self._busy:
             self.idle.set()
 
@@ -192,6 +201,19 @@ class _Request(ClientRequest):
     async def send(self, conn: Connection) -> ClientResponse:
         self.attempt.attach(conn)
         return await super().send(conn)
+
+
+def _usable(response: ClientResponse) -> bool:
+    """Plain PCM whose end is marked. Without framing a cut body would look complete."""
+    headers = response.headers
+    return (
+        response.status == 200
+        and not response.content_type.startswith(REFUSALS)
+        and headers.get("Content-Encoding", "identity").lower() == "identity"
+        and (
+            "Content-Length" in headers or headers.get("Transfer-Encoding", "").lower() == "chunked"
+        )
+    )
 
 
 class _Attempt:
@@ -233,7 +255,7 @@ class _Attempt:
         self._wake = 0
         self._waited = 0
         self._conn: Connection | None = None
-        self._released = self._closed = self._ended = False
+        self._released = self.closed = self._ended = False
         self._closing = 0
         self._response: ClientResponse | None = None
         self._tail = b""
@@ -285,7 +307,7 @@ class _Attempt:
         self._settle()
 
     def _settle(self) -> None:
-        if self._closed and not self._closing:
+        if self.closed and not self._closing:
             self._owner.free(self)
 
     def _drop(self) -> None:
@@ -295,7 +317,7 @@ class _Attempt:
         self._owner.dismiss(self)
 
     def close(self) -> None:
-        self._closed = True
+        self.closed = True
         self._due = None
         if self._timer is not None:
             self._timer.cancel()
@@ -309,7 +331,7 @@ class _Attempt:
             self.session.mark(self.fence, name)
 
     def _check(self) -> None:
-        if self._closed or not self.session.live(self.fence):
+        if self.closed or not self.session.live(self.fence):
             raise SpeechError("speech expired")
 
     def _fail(self) -> None:
@@ -343,6 +365,8 @@ class _Attempt:
 
     async def request(self, http: ClientSession, config: Config, body: str) -> None:
         self._arm(RESPONSE_US)
+        await self._owner.room()
+        self._check()
         if await self._post(http, config, body):
             self._drop()
             await self._post(http, config, body)
@@ -352,12 +376,12 @@ class _Attempt:
         if response is None:
             self._fail()
             raise SpeechError("speech request failed")
-        if response.status != 200 or response.content_type.startswith(REFUSALS):
+        if not _usable(response):
             self._fail()
             raise SpeechError("speech rejected")
 
     async def _post(self, http: ClientSession, config: Config, body: str) -> bool:
-        """Return whether Azure closed the connection before any answer.
+        """Return whether Azure closed the connection before a complete response head.
 
         It may have done so to a pooled one just before we wrote.
         """

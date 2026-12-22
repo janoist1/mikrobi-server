@@ -7,6 +7,7 @@ MAX_CHARS = 500
 FIRST_MIN = 14  # The first segment may end at a comma after this many characters,
 FIRST_FORCE = 48  # and at a safe word from here on, so that speech starts early.
 LATER_MIN = 50
+LIST_MAX = 200  # A list of numbers may end a segment at a comma from here on.
 QUOTE_MAX = 200  # An unclosed quote or bracket cannot hold back sentences for longer.
 
 TERMINATORS = ("!", "?", "…", "..")
@@ -23,7 +24,7 @@ MONTHS = frozenset(
 # A dot after these belongs to the word, whatever follows.
 ABBREVIATIONS = frozenset(
     "dr ifj id özv prof mr mrs ms sz szt st kb ún pl ill vö ld tel u br gr kr bp krt ker "
-    "hiv ua uő évf ezr alez szds őrm".split()
+    "hiv ua uő évf ezr alez szds őrm kft bt zrt nyrt kkt".split()
 )
 BEFORE_NUMBER = MONTHS | {"max", "min", "old", "bek", "em", "fsz"}
 
@@ -50,7 +51,7 @@ def _dot_ends(stem: str, before: str, after: str) -> bool:
         ordinal = not before or before.endswith(".") or _bare(before) in FUNCTION_WORDS
         return after.isupper() and not year and not ordinal
     last = stem.rpartition(".")[2]
-    if last and not last.strip("IVX"):
+    if last and not last.strip("IVXLC"):
         return False  # 'XIV. Lajos'
     last = last.casefold()
     if len(last) == 1 and last.isalpha():
@@ -75,11 +76,29 @@ def ends_sentence(text: str, after: str) -> bool:
     return newline and not (head[-1:].isdigit() and after.isdigit())
 
 
+def _dash(text: str) -> int | None:
+    """Where a lone dash with no word after it yet starts: 'Gyere! – mondta', '- alma', '-5'."""
+    at = len(text.rstrip()) - 1
+    lone = at >= 0 and text[at] in "-–—" and (at == 0 or text[at - 1].isspace())
+    return at if lone else None
+
+
+def _gap(text: str) -> int:
+    """The last place between two words, if possible not between two groups of digits.
+
+    Only a single word that fills the whole text is cut inside.
+    """
+    gaps = [at for at in range(1, len(text)) if text[at - 1].isspace() and not text[at].isspace()]
+    words = [at for at in gaps if not (text[:at].rstrip()[-1].isdigit() and text[at].isdigit())]
+    return (words or gaps or [len(text)])[-1]
+
+
 def _pauses(text: str, after: str, minimum: int) -> bool:
     head = text.rstrip().rstrip(CLOSERS)
     if len(head) <= minimum or head[-1] not in ",;:":
         return False
-    return not (head[-2].isdigit() and after.isdigit())  # '3, 5 és 7'
+    # '3, 5 és 7' stays whole, but numbers take long to say, so a long list does not.
+    return len(head) >= LIST_MAX or not (head[-2].isdigit() and after.isdigit())
 
 
 def _splittable(text: str, after: str) -> bool:
@@ -96,10 +115,18 @@ class Segmenter:
     """One reply. Any split of the same text gives the same segments, and no word is lost.
 
     Every decision falls when the next word starts, so it sees the whole
-    previous word and never waits for more than one character after it.
+    previous word and never waits for more than one character after it. A lone
+    dash is not a word, so there the next one decides.
+
+    The first segment may end at a pause after first_min characters and must
+    end at the last safe word once first_force have arrived.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, first_min: int = FIRST_MIN, first_force: int = FIRST_FORCE) -> None:
+        if not 0 < first_min < first_force <= MAX_CHARS:
+            raise ValueError("invalid first segment limits")
+        self._first_min = first_min
+        self._first_force = first_force
         self._text = ""
         self._safe = 0
         self._count = 0
@@ -119,6 +146,8 @@ class Segmenter:
     def finish(self) -> list[Segment]:
         """Release the rest. The missing next word counts as a new sentence."""
         found: list[Segment] = []
+        if (dash := _dash(self._text)) and not self._done:
+            self._boundary("-", dash, found)
         if self._text and not self._done:
             head = self._text.rstrip().rstrip(CLOSERS)
             self._cut(len(self._text), head.endswith((".", *TERMINATORS)), found)
@@ -126,17 +155,29 @@ class Segmenter:
         return found
 
     def _push(self, char: str, found: list[Segment]) -> None:
-        if self._text[-1:].isspace() and not char.isspace():
-            self._boundary(char, found)
+        if not char.isspace():
+            self._start(char, found)
         self._text += char
         self._track(char)
-        if self._safe and not self._count and len(self._text) >= FIRST_FORCE:
+        if self._safe and not self._count and len(self._text) >= self._first_force:
             self._cut(self._safe, False, found)
         if len(self._text) >= MAX_CHARS:
-            self._cut(self._safe or len(self._text), False, found)
+            self._cut(self._safe or _gap(self._text), False, found)
 
-    def _boundary(self, after: str, found: list[Segment]) -> None:
-        text = self._text
+    def _start(self, char: str, found: list[Segment]) -> None:
+        """Find the word that starts here, with the dash before it if there is one."""
+        spaced = self._text[-1:].isspace()
+        dash = _dash(self._text)
+        if dash is None:
+            if spaced and char not in "-–—":
+                self._boundary(char, len(self._text), found)
+        elif dash:
+            # A bullet on its own line, or a sign as in '-5', counts as the word itself.
+            line = "\n" in self._text[len(self._text[:dash].rstrip()) : dash]
+            self._boundary(char if spaced and not line else "-", dash, found)
+
+    def _boundary(self, after: str, at: int, found: list[Segment]) -> None:
+        text = self._text[:at]
         if self._quote or self._angle or self._brackets:
             if len(text) < QUOTE_MAX:
                 return
@@ -144,13 +185,18 @@ class Segmenter:
             self._brackets = 0
         if ends_sentence(text, after):
             self._cut(len(text), True, found)
-        elif _pauses(text, after, LATER_MIN if self._count else FIRST_MIN):
+        elif _pauses(text, after, LATER_MIN if self._count else self._first_min):
             self._cut(len(text), False, found)
-        elif len(text.rstrip()) >= FIRST_MIN and _splittable(text, after):
+        elif len(text.rstrip()) >= self._first_min and _splittable(text, after):
             self._safe = len(text)
 
     def _track(self, char: str) -> None:
         """Hungarian „…” and the mixtures models produce, tracked across cuts."""
+        before = self._text[-2:-1]
+        if (char == "(" and before in (":", ";")) or (
+            char == '"' and before.isdigit() and not self._quote
+        ):
+            return  # A sad smiley or an inch mark
         if char in '“"':
             self._quote = not self._quote
         elif char in "„”":
@@ -271,7 +317,7 @@ def ssml(segment: Segment, voice: Voice, style: Style) -> str:
     body = pronounce(segment.text, voice.words)
     body = "".join(char for char in body if _spoken(char) or char == " ")
     body = body.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    rate = voice.rate + style.rate
+    rate = max(-50, min(50, voice.rate + style.rate))
     if rate or voice.pitch:
         body = f"<prosody rate='{rate:+d}%' pitch='{voice.pitch:+d}%'>{body}</prosody>"
     if segment.sentence_end and style.pause_ms:

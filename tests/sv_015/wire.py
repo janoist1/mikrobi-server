@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import Callable
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 from aiohttp import TCPConnector
@@ -69,9 +69,11 @@ class Wire(asyncio.Transport):
             self.protocol.connection_lost(error)
 
     def headers(self, status: str = "200 OK", kind: str = "audio/basic", extra: str = "") -> None:
+        self.head(f"{extra}Transfer-Encoding: chunked\r\n", status, kind)
+
+    def head(self, rest: str, status: str = "200 OK", kind: str = "audio/basic") -> None:
         self.protocol.data_received(
-            f"HTTP/1.1 {status}\r\nContent-Type: {kind}\r\n{extra}"
-            "Transfer-Encoding: chunked\r\n\r\n".encode()
+            f"HTTP/1.1 {status}\r\nContent-Type: {kind}\r\n{rest}\r\n".encode()
         )
 
     def body(self, *chunks: bytes, end: bool = False) -> None:
@@ -88,8 +90,17 @@ class Wire(asyncio.Transport):
 class Net:
     """Hand out the given wires in order. None stalls until the turn gives up."""
 
+    given: ClassVar[list[Wire]] = []
+
+    @classmethod
+    def drop(cls) -> None:
+        """Let a service exit that a failed test would otherwise hold forever."""
+        while cls.given:
+            cls.given.pop().drop()
+
     def __init__(self, patch: pytest.MonkeyPatch, *wires: Wire | None) -> None:
         self.wires = list(wires)
+        self.given.extend(wire for wire in wires if wire is not None)
         self.opened = 0
 
         async def connect(*args: object, **kwargs: object) -> ResponseHandler:
@@ -136,6 +147,7 @@ class Run:
         self.gate = asyncio.Event()
         self.gate.set()
         self.finished = asyncio.Event()
+        self.task: asyncio.Task[object] | None = None
 
     def begin(
         self, tts: Synthesizer, *segments: Segment, turn: int = 1, filler: bool = False
@@ -154,6 +166,7 @@ class Run:
     async def say(
         self, tts: Synthesizer, fence: Fence, segment: Segment = HELLO, filler: bool = False
     ) -> None:
+        self.task = asyncio.current_task()
         async with tts.speak(self.session, fence, segment, filler=filler) as audio:
             async for part in audio:
                 self.parts.append(part)

@@ -6,7 +6,7 @@ import pytest
 from aiohttp import ThreadedResolver
 from aiohttp.abc import ResolveResult
 
-from mikrobi.providers.tts.azure import open_azure
+from mikrobi.providers.tts.azure import RESPONSE_US, open_azure
 from mikrobi.providers.tts.resolver import Resolver
 from mikrobi.sessions.core.ports import Fence
 from tests.harness.clock import Clock, settle
@@ -266,6 +266,60 @@ async def test_peer_requested_close_does_not_linger(rig: Rig) -> None:
     assert rig.run.parts[-1].final and wire.aborts == 1 and rig.run.peer.sent == ["end"]
 
 
+@pytest.mark.parametrize("crowded", [False, True])
+async def test_closing_connection_does_not_refuse_the_next_segment(rig: Rig, crowded: bool) -> None:
+    """Segment 1 is open and segment 0 ends with a close when segment 2 enters at once."""
+    first, second, third = Wire(held=True), Wire(), Wire()
+    if crowded:
+        rig.tts._slots = 2
+    net = rig.wires(first, second, third)
+    cue = asyncio.Event()
+
+    async def ahead(fence: Fence) -> None:
+        await cue.wait()
+        await rig.run.say(rig.tts, fence, SECOND)
+
+    async def work(fence: Fence) -> str:
+        assert rig.run.session.spawn(fence, ahead)
+        await rig.run.say(rig.tts, fence)
+        await rig.run.say(rig.tts, fence, SECOND)
+        return "end"
+
+    fence = rig.run.session.start(1, work, "cancel")
+    await settle()
+    cue.set()
+    await settle()
+    second.headers()
+    first.headers(extra="Connection: close\r\n")
+    first.body(b"\1\2", end=True)
+    await settle()
+    # With every connection in use the next request waits for the closing one.
+    assert first.aborts == 1 and not first.lost and rig.run.session.live(fence)
+    assert rig.tts.usage == 3 and net.opened == (2 if crowded else 3)
+    first.drop()
+    await settle()
+    assert rig.tts.usage == 2 and net.opened == 3
+    second.body(end=True)
+    third.reply(b"\3\4")
+    await settle()
+    assert rig.run.pcm == b"\1\2\3\4" and not rig.failures
+
+
+async def test_waiting_for_a_connection_is_bounded(rig: Rig) -> None:
+    rig.tts._slots = 1
+    first = Wire(held=True)
+    net = rig.wires(first)
+    rig.run.begin(rig.tts, HELLO, SECOND)
+    await settle()
+    first.headers(extra="Connection: close\r\n")
+    first.body(b"\1\2", end=True)
+    await rig.clock.advance(RESPONSE_US - 1)
+    assert not rig.run.peer.sent and rig.tts.usage == 2
+    await rig.clock.advance(1)
+    assert rig.run.peer.sent == ["cancel"] and net.opened == 1 and rig.tts.usage == 1
+    first.drop()
+
+
 async def test_retired_stream_stops_its_own_audio(rig: Rig) -> None:
     wire = Wire()
     rig.wires(wire)
@@ -323,18 +377,32 @@ async def test_stalled_lookup_has_one_owner(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(ThreadedResolver, "resolve", stall)
     clock = Clock()
     run = Run(clock)
+    leave = asyncio.Event()
+
+    async def service() -> None:
+        async with open_azure(CONFIG, VOICE, clock) as tts, run.session.open():
+            for turn in (1, 2, 3):
+                fence = run.begin(tts, turn=turn)
+                await settle()
+                assert run.session.peer_cancel(fence, "ack")
+                await settle()
+                assert lookups == 1 and idle(tts) and run.marks()["stopped"] == 1
+                assert run.marks()["dispatched"] is None and not run.peer.closed
+            run.begin(tts, turn=4)
+            await clock.advance(8_000_000)
+            assert run.peer.sent[-1] == "cancel" and idle(tts)
+            leave.set()
+
     # Closing the service does not wait for the native lookup either.
-    async with open_azure(CONFIG, VOICE, clock) as tts, run.session.open():
-        for turn in (1, 2, 3):
-            fence = run.begin(tts, turn=turn)
+    task = asyncio.create_task(service())
+    try:
+        while not leave.is_set() and not task.done():
             await settle()
-            assert run.session.peer_cancel(fence, "ack")
-            await settle()
-            assert lookups == 1 and idle(tts) and run.marks()["stopped"] == 1
-            assert run.marks()["dispatched"] is None and not run.peer.closed
-        run.begin(tts, turn=4)
-        await clock.advance(8_000_000)
-        assert run.peer.sent[-1] == "cancel" and idle(tts)
+        await settle()
+        assert task.done()
+    finally:
+        task.cancel()
+    await task
 
 
 async def test_lookup_result_is_shared_and_recovers(monkeypatch: pytest.MonkeyPatch) -> None:

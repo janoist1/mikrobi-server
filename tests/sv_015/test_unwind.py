@@ -40,7 +40,7 @@ async def test_slow_passes_keep_the_acknowledgement_window(
     if phase in ("headers", "body"):
         rig.wires(wire)
     else:
-        stall(rig.patch, phase, answer, reached)
+        stall(rig, phase, answer, reached)
     fence = run.begin(rig.tts)
     await settle()
     if phase == "body":
@@ -70,7 +70,7 @@ async def test_slow_passes_keep_the_acknowledgement_window(
     await settle()
 
 
-def stall(patch: pytest.MonkeyPatch, phase: str, answer: asyncio.Event, reached: list[str]) -> None:
+def stall(rig: Rig, phase: str, answer: asyncio.Event, reached: list[str]) -> None:
     """Stop at a real aiohttp suspension: the lookup or a TCP connect to two addresses."""
 
     async def lookup(*args: object, **kwargs: object) -> list[ResolveResult]:
@@ -83,8 +83,9 @@ def stall(patch: pytest.MonkeyPatch, phase: str, answer: asyncio.Event, reached:
         ]
 
     async def connect(*args: object) -> None:
-        reached.append("connect")
+        # Racing addresses would connect in tasks that a cancelled turn must join.
+        reached.append("connect" if asyncio.current_task() is rig.run.task else "race")
         await asyncio.Event().wait()
 
-    patch.setattr(ThreadedResolver, "resolve", lookup)
-    patch.setattr(asyncio.get_running_loop(), "sock_connect", connect)
+    rig.patch.setattr(ThreadedResolver, "resolve", lookup)
+    rig.patch.setattr(asyncio.get_running_loop(), "sock_connect", connect)

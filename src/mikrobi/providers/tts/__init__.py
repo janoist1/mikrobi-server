@@ -24,7 +24,8 @@ again only after connection loss, which the service joins at its exit.
 
 Entering sends the request and waits for the response headers. The next
 segment may be entered while the previous one is still read, at most two at a
-time per session. A refusal raises SpeechError before any I/O and changes
+time per session. A connection that is still closing refuses nobody, but with
+every connection in use the next request waits for it. A refusal raises SpeechError before any I/O and changes
 nothing. A later failure means missing words, also in a filler, so it ends the
 turn through the session's failure path before any cleanup. The caller then
 sees SpeechError or, if it was waiting, the cancellation. Diagnostics are fixed

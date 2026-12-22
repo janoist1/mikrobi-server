@@ -41,10 +41,13 @@ async def rig(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Rig]:
     clock = Clock()
     async with open_azure(CONFIG, VOICE, clock) as tts:
         rig = Rig(monkeypatch, tts, clock)
-        async with rig.run.session.open():
-            yield rig
-        await settle()
-        assert idle(tts) and not clock.pending
+        try:
+            async with rig.run.session.open():
+                yield rig
+            await settle()
+            assert idle(tts) and not clock.pending
+        finally:
+            Net.drop()
 
 
 @pytest.mark.parametrize("sizes", [[10040], [1] * 9 + [10031], [3, 4095, 1, 5941], [4801, 5239]])
@@ -226,6 +229,46 @@ async def test_garbage_ends_with_the_read_window(rig: Rig) -> None:
     assert wire.closing and not wire.lost
     await rig.clock.advance(1)
     assert wire.aborts == 1 and wire.lost and rig.run.peer.sent == ["cancel"]
+
+
+@pytest.mark.parametrize(
+    "head",
+    [
+        "",
+        "Connection: close\r\n",
+        "Transfer-Encoding: chunked\r\nContent-Encoding: gzip\r\n",
+    ],
+)
+async def test_body_without_a_marked_end_is_rejected(rig: Rig, head: str) -> None:
+    """A cut would look like the end, and compressed bytes would play as noise."""
+    wire = Wire()
+    rig.wires(wire)
+    rig.run.begin(rig.tts)
+    await settle()
+    wire.head(head)
+    if "chunked" in head:
+        wire.body(b"\1\2", end=True)
+    else:
+        wire.protocol.data_received(b"\1\2\3\4")
+        wire.drop()
+    await failed(rig, "speech rejected")
+    assert not rig.run.parts
+
+
+@pytest.mark.parametrize("sent", [4, 6])
+async def test_content_length_marks_the_end(rig: Rig, sent: int) -> None:
+    wire = Wire()
+    rig.wires(wire)
+    rig.run.begin(rig.tts)
+    await settle()
+    wire.head("Content-Length: 6\r\nContent-Encoding: identity\r\n")
+    wire.protocol.data_received(bytes(sent))
+    await settle()
+    if sent == 6:
+        assert rig.run.parts[-1].final and rig.run.parts[-1].sample == 3
+    else:
+        wire.drop()
+        await failed(rig, "speech incomplete")
 
 
 async def test_oversized_audio_is_stopped(rig: Rig) -> None:

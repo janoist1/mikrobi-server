@@ -8,6 +8,7 @@ from hypothesis import strategies as st
 
 from mikrobi.providers.tts.text import (
     FIRST_FORCE,
+    LIST_MAX,
     MAX_CHARS,
     QUOTE_MAX,
     Segment,
@@ -69,6 +70,17 @@ def texts(*pieces: str) -> list[str]:
         "Itt (na! Ez jó.) van. |Vége.",
         "„Gyere ide!” |Aztán elindult.",
         "Szia :). |Hogy vagy?",
+        # A lone dash belongs to the word after it
+        "„Gyere ide!” – mondta a róka. |Vége.",
+        "– Gyere ide! – mondta a róka. |– Jó.",
+        "- Gyere ide. - mondta a róka. |Vége.",
+        "Jó! |– Szia! |Vége. |-5 fok lesz!",
+        "Kell:\n|- alma\n|- két körte\n|- mák",
+        # Marks that open nothing, company forms, larger Roman numerals
+        "Jaj :( Nagyon sajnálom. |Holnap jobb.",
+        'Ez 15" széles. |Jó. |Szép.',
+        "A Teszt Nyrt. Budapesti. |A Próba Kft. Győri. |Jó.",
+        "XL. Fejezet. |A XCIX. Rész.",
         # Pauses: 14 characters in the first segment, 50 later
         "Indulhat a nap,~aztán alszunk.",
         "Indul a nap, aztán alszunk.",
@@ -168,6 +180,40 @@ def test_unpunctuated_text_is_bounded_at_a_word() -> None:
     assert texts("x" * 1100) == ["x" * 500, "x" * 500, "x" * 100]
 
 
+@pytest.mark.parametrize("lead", ["Számok: ", "Ez: ", "Itt van: ", ""])
+@pytest.mark.parametrize("mark", [", ", " ", " és "])
+def test_long_number_lists_are_cut_between_numbers(lead: str, mark: str) -> None:
+    text = lead + mark.join(map(str, range(95, 400))) + "."
+    found = split(text)
+    assert " ".join(s.text for s in found).split() == text.split()
+    assert len(found) > 1 and all(len(s.text) <= MAX_CHARS for s in found)
+    if mark == ", ":  # 305 numbers take minutes to say. The provider cap is two.
+        assert all(len(s.text) < LIST_MAX + 10 for s in found)
+
+
+def test_forced_cut_keeps_grouped_numbers_whole() -> None:
+    number = "1 234 567 "
+    assert texts(number * 48 + "és " + number * 9)[0].endswith("567 és")
+    assert texts("1 234; " + number * 50)[0] == "1 234;"
+
+
+def test_first_segment_limits_are_parameters() -> None:
+    def first(text: str, **limits: int) -> str:
+        return Segmenter(**limits).feed(text)[0].text
+
+    text = "Jó, most elindulunk a hosszú úton hazafelé, mert már este van. A"
+    assert first(text) == "Jó, most elindulunk a hosszú úton hazafelé,"
+    assert first(text, first_min=2) == "Jó,"
+    assert first(text, first_force=30) == "Jó, most elindulunk a hosszú"
+    assert first(text, first_min=60, first_force=500) == text[:-2]
+
+
+@pytest.mark.parametrize(("low", "force"), [(0, 48), (-1, 48), (48, 48), (14, 501)])
+def test_first_segment_limits_are_checked(low: int, force: int) -> None:
+    with pytest.raises(ValueError, match="^invalid first segment limits$"):
+        Segmenter(first_min=low, first_force=force)
+
+
 def test_emoji_is_a_cue_and_never_spoken() -> None:
     found = split("🎉 Hurrá! 👨‍👩‍👧 Itt a 🇭🇺 csapat! 😀! Vége. 🌧️")
     assert [(s.text, s.emoji) for s in found] == [
@@ -225,6 +271,8 @@ def test_ssml_prosody_pause_and_language() -> None:
         + "<break time='1500ms'/></lang>"
         + end
     )
+    slow = Voice(VOICE.name, rate=-50)
+    assert "rate='-50%'" in ssml(said, slow, Style(rate=-50))
     comma = Segment(0, "Szia,", False)
     assert "break" not in ssml(comma, VOICE, Style(pause_ms=1500))
 
