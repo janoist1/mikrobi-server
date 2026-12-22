@@ -1,6 +1,8 @@
 """Static MED-1 through MED-3 checks. PR-005 owns stream lifetime and continuity."""
 
-from tools.schema.validator import Object, canonical, require
+from binascii import unhexlify
+
+from tools.schema.validator import ContractError, Object, canonical, require
 
 
 def validate_layout(layout: Object) -> None:
@@ -134,3 +136,31 @@ def check_packet(
             end=end,
         )
         require(canonical(expected["media"]) == canonical(media), "binary declaration")
+
+
+def check_committed_media(layout: Object, message: Object, sender: str, profile: Object) -> None:
+    """Rebuild the decoded unblock entry so normal sent-packet checks apply."""
+    require(
+        message.keys() == {"type", "stream", "seq", "sample", "final", "payload"},
+        "committed media members",
+    )
+    require(message["type"] == "media" and type(message["final"]) is bool, "committed media flags")
+    require(isinstance(message["payload"], str), "committed media payload")
+    try:
+        payload = unhexlify(message["payload"])
+    except ValueError:
+        raise ContractError("committed media hex") from None
+
+    fields = dict(
+        message, kind=1, flags=layout["final_mask"] if message["final"] else 0, reserved=0
+    )
+    raw = bytearray()
+    for entry in layout["fields"]:
+        value = fields[entry["field"]]
+        require(
+            type(value) is int and entry["minimum"] <= value <= entry["maximum"],
+            "committed media field",
+        )
+        raw.extend(value.to_bytes(entry["width"], layout["byte_order"]))
+    way = "up" if sender == "D" else "down"
+    check_packet(layout, bytes(raw) + payload, way, profile, {"result": "sent"}, None)

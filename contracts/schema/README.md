@@ -1,4 +1,4 @@
-# PR-028 · v1.0-rc3
+# PR-028 · v1.0-rc4
 
 Use the control schema root for either sender or select `#/$defs/D` (device)
 or `#/$defs/S` (server). The direction comes from the transport. Objects are
@@ -22,6 +22,10 @@ is shape checked in its own direction. State, order and negotiation denials
 must have valid shapes. The checker counts those decisions separately and
 leaves their execution to PR-005 and PR-017. Retired media bypasses payload
 inspection per MED-2. Admission and transport events have no wire shape.
+On writer unblock, a committed `messages` entry of type `media` represents
+a binary packet. The checker rebuilds it and applies the sending endpoint's
+stream parity, payload cap and negotiated duration. Control messages still
+use the directional JSON Schema.
 
 ### Checks outside the control schema
 

@@ -2,7 +2,7 @@
 
 from collections import Counter
 
-from tools.schema.media import check_packet
+from tools.schema.media import check_committed_media, check_packet
 from tools.schema.validator import ContractError, Object, Schema, parse, require
 
 # Some lifecycle rules cover both malformed fields and legal shapes in the wrong
@@ -70,9 +70,21 @@ def _profile(schema: Schema, profile: Object) -> None:
     require(schema.matches(ack, "S"), "selected profile")
 
 
-def _outputs(schema: Schema, receiver: str, expected: Object) -> None:
+def _outputs(
+    schema: Schema, layout: Object, vector: Object, step: Object, expected: Object
+) -> None:
+    receiver = vector["direction"][-1]
     for key in ("replies", "messages"):
         for partial in expected.get(key, []):
+            require(isinstance(partial, dict), "reply shape")
+            if key == "messages" and partial.get("type") == "media":
+                require(
+                    step.get("event") == "unblock" and expected["result"] == "committed",
+                    "committed media event",
+                )
+                profile = vector["preconditions"].get("negotiated", {})
+                check_committed_media(layout, partial, receiver, profile)
+                continue
             require(schema.matches({"v": 1, "sid": "s1", **partial}, receiver), "reply shape")
     if "selected" in expected:
         _profile(schema, expected["selected"])
@@ -128,5 +140,5 @@ def check_vector(vector: Object, schema: Schema, layout: Object) -> Counter[str]
             )
             require(result in outcomes, "outcome direction")
             counts[_wire(schema, layout, vector, step, expected)] += 1
-        _outputs(schema, receiver, expected)
+        _outputs(schema, layout, vector, step, expected)
     return counts

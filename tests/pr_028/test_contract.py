@@ -318,3 +318,81 @@ def test_distinct_resume_jobs() -> None:
     schema = Schema(read("control.schema.json"))
     assert schema.matches(hello, "D")  # JSON uniqueItems compares whole objects.
     assert check_vector(vector, schema, read("binary.json"))["shape"] == 1
+
+
+def _unblock(message: dict[str, Any], direction: str = "D->S") -> dict[str, Any]:
+    # The receiver under test becomes the sender when its writer unblocks.
+    profile = dict(up=40, down=20, max_payload=512, caps=["half_duplex", "cancel", "playout"])
+    return dict(
+        id="fixture",
+        direction=direction,
+        rules=["MED-3"],
+        preconditions={"session": "open", "negotiated": profile},
+        input=[{"event": "unblock"}],
+        expected=[dict(result="committed", messages=[message])],
+    )
+
+
+def test_unblocked_media() -> None:
+    schema = Schema(read("control.schema.json"))
+    layout = read("binary.json")
+    down = dict(type="media", stream=2, seq=0, sample=0, final=False, payload="d8" + "00" * 511)
+    up = dict(type="media", stream=1, seq=0, sample=0, final=True, payload="50")
+    for direction, message in (("D->S", down), ("S->D", up)):
+        assert check_vector(_unblock(message, direction), schema, layout)["event"] == 1
+        assert not schema.matches(dict(message, v=1, sid="x"))
+    blocked = _unblock(down)
+    blocked["input"] = [{"event": "block"}]
+    with pytest.raises(ValueError, match="committed media event"):
+        check_vector(blocked, schema, layout)
+    reply = _unblock(down)
+    reply["expected"] = [dict(result="committed", replies=[down])]
+    with pytest.raises(ValueError, match="reply shape"):
+        check_vector(reply, schema, layout)
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("extra", 1),
+        ("sample", None),
+        ("stream", 1),
+        ("stream", 2.0),
+        ("seq", False),
+        ("seq", 2**32 - 1),
+        ("sample", -1),
+        ("sample", 2**32 - 1),
+        ("final", 0),
+        ("payload", 48),
+        ("payload", ""),
+        ("payload", "50"),
+        ("payload", "d8" + "00" * 512),
+        ("payload", "zz"),
+    ],
+    ids=[
+        "extra",
+        "missing",
+        "parity",
+        "float",
+        "boolean",
+        "sequence",
+        "negative",
+        "end",
+        "final",
+        "payload-type",
+        "empty",
+        "duration",
+        "cap",
+        "hex",
+    ],
+)
+def test_invalid_unblocked_media(field: str, value: object) -> None:
+    message: dict[str, Any] = dict(
+        type="media", stream=2, seq=0, sample=0, final=False, payload="d8"
+    )
+    if value is None:
+        del message[field]
+    else:
+        message[field] = value
+    with pytest.raises(ValueError, match="committed media|binary outcome|binary overflow"):
+        check_vector(_unblock(message), Schema(read("control.schema.json")), read("binary.json"))
