@@ -15,7 +15,7 @@ from mikrobi.adapters.v1.media.streams import Streams
 from mikrobi.adapters.v1.media.wire import HEADER_BYTES, UINT32, Header, MediaError, MediaGap
 from mikrobi.media.codec.opus import Decoder, Encoder, Format
 from mikrobi.media.input.stream import InputStream
-from mikrobi.media.input.vad import ScriptedVad
+from mikrobi.media.input.vad import EnergyVad, ScriptedVad
 from tools.schema.check import check
 
 # The approved schema-v1.0. A new pin needs a review of this binding.
@@ -297,8 +297,6 @@ def test_late_local_decisions_have_no_effect() -> None:
     assert streams.listen_close(1, "stop", 1, 320)
     assert streams.stop_upload(1, "timeout") is None
     streams.fence()
-    # D wrote its close before it saw the cancel.
-    assert streams.listen_close(1, "stop", 1, 320) is None
     streams.open_upload(3)
     assert streams.stop_upload(1, "timeout") is None
     assert streams.receive(packet(stream=3))
@@ -418,14 +416,75 @@ def test_controls_outside_the_turn_or_profile_are_fatal() -> None:
         zero.commit(packet(stream=0))
 
 
-def test_undecodable_audio_is_invalid_media() -> None:
+@pytest.mark.parametrize("last", [False, True])
+@pytest.mark.parametrize("part", [Decoder, EnergyVad])
+def test_a_local_fault_is_not_blamed_on_the_peer(part: type, last: bool) -> None:
+    """MED-3 passed. The device must not be told that its media was invalid."""
+    streams = Streams(40, 20)
+    streams.open_upload(1)
+    name = "decode" if part is Decoder else "voiced"
+    with (
+        patch.object(part, name, side_effect=ValueError("local fault")),
+        pytest.raises(ValueError, match="^local fault$") as caught,
+    ):
+        streams.receive(packet(final=last, payload=b"P"))
+        streams.listen_close(1, "stop", 1, 600)
+    assert not isinstance(caught.value, MediaError)
+    assert not streams.busy and streams.receive(packet(payload=b"P")) is None
+
+
+@pytest.mark.parametrize("opening", ["nothing", "playback"])
+@pytest.mark.parametrize("stream", [1, 2, 3])
+def test_a_turn_without_an_upload_has_none_to_close(opening: str, stream: int) -> None:
+    """CLO-4, IDS-3. The verdict must not depend on S having begun to speak."""
     streams = Streams(20, 20)
     streams.open_upload(1)
-    with (
-        patch.object(Decoder, "decode", side_effect=ValueError("private detail")),
-        pytest.raises(MediaError, match="^invalid_media$"),
-    ):
-        streams.receive(packet())
+    streams.listen_close(1, "stop", 0, 0)
+    streams.fence()
+    if opening == "playback":
+        streams.open_playback(2)
+    with pytest.raises(MediaError, match="^invalid_control$"):
+        streams.listen_close(stream, "stop", 0, 0)
+    assert streams.open_upload(3) is None
+
+
+@pytest.mark.parametrize("stream", [0, 1, 3, 4])
+def test_unknown_streams_are_fatal_in_every_control(stream: int) -> None:
+    for call in ("end", "playout", "silence"):
+        streams = Streams(20, 20, silence=True)
+        streams.open_playback(2)
+        with pytest.raises(MediaError, match="^invalid_control$"):
+            if call == "end":
+                streams.end_playback(stream, 0, 0)
+            elif call == "playout":
+                streams.playout(stream, 0, 0, 0, 0, False)
+            else:
+                streams.silence(stream, 0, 320)
+
+
+def test_no_audio_outlives_its_stream() -> None:
+    streams = Streams(20, 20)
+    for ended in (False, True):
+        playback = streams.open_playback(streams.next_playback)
+        assert playback and streams.commit(packet(stream=playback.stream))
+        if ended:
+            streams.end_playback(playback.stream, 1, 480)
+        else:
+            streams.fence()
+        assert playback._last == b"" and playback.may_stop_at(480)
+    streams.fence()
+    for finish in ("stop", "close", "fence"):
+        stream = streams._up_id + 2
+        upload = streams.open_upload(stream)
+        assert upload and streams.receive(packet(stream=stream))
+        if finish == "stop":
+            streams.stop_upload(stream, "timeout")
+        elif finish == "close":
+            streams.listen_close(stream, "stop", 1, 320)
+        else:
+            streams.fence()
+        assert upload._last == b""
+        streams.fence()
 
 
 def test_native_state_is_freed_on_every_path() -> None:

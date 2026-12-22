@@ -28,6 +28,9 @@ def packet(stream: int, seq: int, sample: int, final: bool, payload: bytes) -> b
     return bytes((1, final, 0, 0)) + fields + payload
 
 
+STRAY = mostly(0, 1, 2, -1, -2)  # Offset from the live stream ID.
+
+
 class Walk(RuleBasedStateMachine):
     @initialize(up=FRAMES, down=FRAMES, silence=st.booleans())
     def connect(self, up: int, down: int, silence: bool) -> None:
@@ -165,38 +168,48 @@ class Walk(RuleBasedStateMachine):
         assert (verdict, got.get("code", got.get("reason", ""))) == (step.verdict, step.code)
 
     @precondition(lambda self: self.capturing() and self.silent)
-    @rule(off=mostly(0, 1, 320), frames=st.integers(1, 5), partial=mostly(0, 1))
-    def silence(self, off: int, frames: int, partial: int) -> None:
+    @rule(
+        off=mostly(0, 1, 320),
+        frames=st.integers(1, 5),
+        partial=mostly(0, 1),
+        other=STRAY,
+    )
+    def silence(self, off: int, frames: int, partial: int, other: int) -> None:
         live = self.owner.streams["up"]
         assert live
         self.receive(
             "silence",
             turn=self.owner.turn.id,
-            stream=live.id,
+            stream=max(0, live.id + other),
             sample=live.position + off,
             samples=frames * 16 * self.up + partial,
         )
 
-    @precondition(uploaded)
+    @precondition(lambda self: self.owner.turn.id > 0)
     @rule(
         more=mostly((0, 0), (1, 1), (0, 1), (2, 1), (1, 3), (-1, -1)),
         short=st.sampled_from([0, 1, 319]),
         reason=mostly("stop", "limit"),
+        other=STRAY,
+        now=mostly(False, True),
     )
-    def close(self, more: tuple[int, int], short: int, reason: str) -> None:
+    def close(self, more: tuple[int, int], short: int, reason: str, other: int, now: bool) -> None:
+        """Without an upload in the turn, name the newest one of the session."""
         capture = self.owner.turn.capture
-        assert capture
-        packets, frames = more
-        if not capture.held and more == (0, 0):
-            short = 0
-        samples = capture.position + frames * capture.frame + short
+        if capture is None and not now:
+            return  # Always fatal in an active turn, so keep it rare.
+        packets, position, frame = 0, 0, 320
+        if capture:
+            packets, position, frame = capture.packets, capture.position, capture.frame
+            if not capture.held and more == (0, 0):
+                short = 0
         self.receive(
             "listen_close",
             turn=self.owner.turn.id,
-            stream=capture.id,
+            stream=max(1, self.owner.opened["up"] + other),
             reason=reason,
-            packets=max(0, capture.packets + packets),
-            samples=max(0, samples),
+            packets=max(0, packets + more[0]),
+            samples=max(0, position + more[1] * frame + short),
         )
 
     @precondition(uploaded)
@@ -236,14 +249,15 @@ class Walk(RuleBasedStateMachine):
         played=mostly(0, 1, -1, -480),
         queued=mostly(0, 1, 20),
         drained=st.booleans(),
+        other=STRAY,
     )
-    def playout(self, accepted: int, played: int, queued: int, drained: bool) -> None:
+    def playout(self, accepted: int, played: int, queued: int, drained: bool, other: int) -> None:
         live = self.owner.streams["down"]
         assert live
         self.receive(
             "playout",
             turn=self.owner.turn.id,
-            stream=live.id,
+            stream=max(0, live.id + other),
             accepted=max(0, live.sent.packets + accepted),
             played=max(0, live.sent.position + played),
             queued_ms=queued,

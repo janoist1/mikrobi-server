@@ -45,8 +45,9 @@ class Streams:
 
     def fence(self) -> None:
         """Retire both streams at once. Their IDs stay retired."""
-        if self._upload is not None:
-            self._upload.release()
+        for track in (self._upload, self._playback):
+            if track is not None:
+                track.release()
         self._upload = self._playback = None
 
     def close(self) -> None:
@@ -122,11 +123,8 @@ class Streams:
         """D's close. A crossed one is checked against S's counts, which stand."""
 
         def step() -> End | None:
-            self._known(stream, up=True)
-            if self._upload is None and self._playback is None:
-                return None  # Fenced since D sent it.
             if self._upload is None or self._upload.stream != stream:
-                raise MediaError
+                raise MediaError  # IDS-3. A turn may close its own upload only.
             return self._upload.close(reason, packets, samples)
 
         return self._apply(step)

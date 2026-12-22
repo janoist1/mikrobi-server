@@ -75,7 +75,12 @@ class Track:
         trimmed = self.fmt.samples - extra if self._held else 0
         self.samples = samples
         self.ended = True
+        self._last = b""
         return End(packets, samples, trimmed)
+
+    def release(self) -> None:
+        """Drop audio. The counts stay readable for D's reports."""
+        self._last = b""
 
 
 class Upload(Track):
@@ -95,13 +100,8 @@ class Upload(Track):
         frame = super().take(header, raw)
         if frame is None or header.final:
             return frame
-        return Frame(header, frame.end, self._decode(raw))
-
-    def _decode(self, raw: bytes, valid: int | None = None) -> Audio:
-        try:
-            return self._input.packet(raw[HEADER_BYTES:], valid_samples=valid)
-        except ValueError:
-            raise MediaError("invalid_media") from None
+        # MED-3 has passed, so a failure from here on is a local fault and no MediaError.
+        return Frame(header, frame.end, self._input.packet(raw[HEADER_BYTES:]))
 
     def skip(self, sample: int, samples: int) -> Silence:
         """MED-7. Declared silence moves the position and no sequence number."""
@@ -128,10 +128,11 @@ class Upload(Track):
                 raise MediaError
             self._device_close = close
             return None
+        payload = self._last[HEADER_BYTES:]
         end = self.finish(packets, samples)
         self._device_close = close
         valid = self.fmt.samples - end.trimmed
-        tail = self._decode(self._last, valid) if end.trimmed else None
+        tail = self._input.packet(payload, valid_samples=valid) if end.trimmed else None
         return End(packets, samples, end.trimmed, tail, self._input.finish())
 
     def _extends(self, packets: int, samples: int) -> bool:
@@ -153,9 +154,11 @@ class Upload(Track):
     def stop(self) -> End:
         """S's close (CLO-2). A held frame counts in neither number."""
         self.ended = True
+        self._last = b""
         return End(self.packets - self._held, self.samples, windows=self._input.finish())
 
     def release(self) -> None:
+        super().release()
         self._input.close()
 
 

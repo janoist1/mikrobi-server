@@ -29,5 +29,6 @@ Postconditions
     Frame.audio and End.audio together carry each usable sample exactly once.
     MediaGap means the turn is fenced here. Cancel it with its reason.
     MediaError means the session is closed here. Close the socket with its
-    code and number. Any other exception closes it too and is a local fault.
+    code and number. Any other exception closes it too and is a local fault,
+    including a decoder or detector that fails on an inspected packet.
 """

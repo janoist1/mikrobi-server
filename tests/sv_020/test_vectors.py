@@ -78,5 +78,7 @@ def test_device_vector(case: Message) -> None:
 
 def test_vector_counts() -> None:
     """A filter that drops cases would otherwise pass unnoticed."""
-    assert len(vectors("media_up", "D->S")) == 48
     assert len(TO_DEVICE) == 23
+    ids = {case["id"] for case in TO_SERVER}
+    assert {case["id"] for case in vectors("media_up", "D->S")} <= ids
+    assert (len(vectors("media_up", "D->S")), len(TO_SERVER), len(ids)) == (48, 110, 110)
