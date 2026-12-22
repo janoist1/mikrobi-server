@@ -259,6 +259,7 @@ critical_patterns = [
     "aiohttp.ClientRequest",
     "aiohttp.abc.AbstractStreamWriter",
     "aiohttp.connector.Connection",
+    "asyncio.CancelledError",
     "asyncio.Event",
     "aiohttp.ClientResponse",
     "aiohttp.ClientSession",

@@ -457,7 +457,7 @@ async def test_no_recursive_request(rig: Rig, fail: bool) -> None:
         rig.response.chunks.put_nowait(b"")
         run.fence = run.session.start(1, work, "failed")
         await settle()
-        assert run.peer.sent == ["end"] and len(rig.requests) == 1
+        assert run.peer.sent == ["failed" if fail else "end"] and len(rig.requests) == 1
 
 
 async def test_busy_household_is_refused(rig: Rig) -> None:

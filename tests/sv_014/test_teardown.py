@@ -15,6 +15,7 @@ from tests.sv_005.service import Service
 from tests.sv_014.test_gateway import CONFIG, DONE, GOOD, TEXT, TOOLS, Rig, Run, delta, start
 
 pytestmark = pytest.mark.asyncio
+HEAD = b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n"
 
 
 @pytest.mark.parametrize("raises", [False, True])
@@ -77,9 +78,7 @@ class SilentPeer(asyncio.Transport):
         self.aborts += 1
 
     def headers(self) -> None:
-        self.protocol.data_received(
-            b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n"
-        )
+        self.protocol.data_received(HEAD)
 
     def body(self, data: bytes, *, end: bool = False) -> None:
         frame = f"{len(data):x}\r\n".encode() + data + b"\r\n"
@@ -111,11 +110,15 @@ async def test_tls_abort_holds_capacity_until_connection_lost(
             assert peer.aborts == 1
             assert gateway._active
             assert run.session.trace.markers["server_model_cancel_dispatched"] == 1
+            assert run.session.trace.markers["server_abort_local_work_stopped"] == 1
+            # The turn is over, but the household still owns its slot.
+            run.begin(gateway, 2)
+            await settle()
+            assert run.error and peer.posts == 1
         finally:
             peer.protocol.connection_lost(None)
             await settle()
-        assert not gateway._active and await run.session.settled()
-        assert run.session.trace.markers["server_abort_local_work_stopped"] == 10_001
+        assert not gateway._active
 
 
 async def test_stalled_dns_does_not_dispatch_or_multiply(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -176,7 +179,7 @@ async def test_abort_dispatch_and_reuse(monkeypatch: pytest.MonkeyPatch, headers
         assert first.aborts == 1
         first.protocol.connection_lost(None)
         await settle()
-        assert run.peer.sent == ["cancel", "ack"] and run.calls is None
+        assert run.peer.sent == ["cancel", "ack"] and run.calls is None and run.error is None
         assert run.session.acknowledge(run.fence)
         assert await run.session.settled()
         marks = run.session.trace.markers
@@ -262,7 +265,8 @@ async def test_late_connection_lost_keeps_capacity(monkeypatch: pytest.MonkeyPat
         await settle()
         assert run.session.peer_cancel(run.fence, "ack")
         await clock.advance(110_000)
-        assert peer.aborts == 1 and gateway._active and run.peer.closed == [1011]
+        assert peer.aborts == 1 and gateway._active and not run.peer.closed
+        assert await run.session.settled()
         peer.protocol.connection_lost(ConnectionResetError())
         await settle()
         assert not gateway._active
@@ -272,17 +276,19 @@ async def test_conflict_after_connect_aborts_before_send(monkeypatch: pytest.Mon
     clock, service = Clock(), Service(device=100_000, household=100_000)
     run = Run(service, clock, service.admitted("sim"))
     peer = SilentPeer()
+    live: list[bool] = []
 
     async def connect(*args: object, **kwargs: object) -> ResponseHandler:
         assert run.session.on_cancel(run.fence, "model", lambda _: None)
         return peer.protocol
 
+    monkeypatch.setattr(peer, "abort", lambda: live.append(run.session.live(run.fence)))
     monkeypatch.setattr(TCPConnector, "_create_connection", connect)
     async with open_gateway(CONFIG, service.access, clock) as gateway, run.session.open():
         run.begin(gateway)
         await settle()
         try:
-            assert peer.aborts == 1 and not peer.posts
+            assert live == [False] and not peer.posts
             assert run.session.trace.markers["server_reply_dispatched"] is None
         finally:
             peer.protocol.connection_lost(None)
@@ -290,7 +296,7 @@ async def test_conflict_after_connect_aborts_before_send(monkeypatch: pytest.Mon
         assert run.error and service.directory.inspect_device_usage("sim").used == 1
 
 
-@pytest.mark.parametrize("source", ["timer", "ready", "read"])
+@pytest.mark.parametrize("source", ["timer", "ready", "read", "headers"])
 async def test_timeout_fences_before_transport_join(
     monkeypatch: pytest.MonkeyPatch, source: str
 ) -> None:
@@ -310,7 +316,9 @@ async def test_timeout_fences_before_transport_join(
     async with open_gateway(CONFIG, service.access, clock) as gateway, run.session.open():
         run.begin(gateway)
         await settle()
-        peer.headers()
+        assert run.session.on_cancel(run.fence, "asr", lambda _: None)
+        if source != "headers":
+            peer.headers()
         assert run.session.spawn(run.fence, sibling)
         await settle()
         try:
@@ -323,12 +331,13 @@ async def test_timeout_fences_before_transport_join(
             assert marks["server_abort_received"] == clock.now - 10_000 + 1
             assert marks["server_abort_turn_fenced"] == marks["server_abort_received"]
             assert marks["server_model_cancel_dispatched"] == marks["server_abort_received"]
+            assert marks["server_cancel_dispatch_complete"] == marks["server_abort_received"]
+            assert marks["server_abort_local_work_stopped"] == marks["server_abort_received"]
             assert run.session.trace.counters["timeouts"] == 1
         finally:
             peer.protocol.connection_lost(None)
             await settle()
         assert not gateway._active and not run.text
-        assert run.session.trace.markers["server_abort_local_work_stopped"] == clock.now + 1
         assert service.directory.inspect_device_usage("sim").used == ATTEMPT_UNITS + 1
 
 
@@ -365,10 +374,14 @@ async def test_zero_post_bytes_leave_usage_and_dispatch_unset(
     monkeypatch.setattr(TCPConnector, "_create_connection", connect)
     async with open_gateway(CONFIG, service.access, clock) as gateway, run.session.open():
         run.begin(gateway)
+        assert run.session.on_cancel(run.fence, "asr", lambda _: None)
         await settle()
         peer.protocol.connection_lost(None)
         await settle()
         assert run.error and peer.posts == 0 and not gateway._active
+        # An unsent request needs no cancellation and must not block the aggregate.
+        assert "server_model_cancel_dispatched" not in run.session.trace.markers
+        assert run.session.trace.markers["server_cancel_dispatch_complete"] == 1
         usage = service.directory.inspect_device_usage("sim")
         assert (
             run.session.trace.markers["server_reply_dispatched"],

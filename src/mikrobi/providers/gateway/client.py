@@ -1,6 +1,6 @@
 """One service-owned pool. See the package contract."""
 
-from asyncio import Event, TaskGroup, sleep
+from asyncio import CancelledError, Event, TaskGroup, sleep
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -24,7 +24,7 @@ from mikrobi.identity.principals import DemoPrincipal
 from mikrobi.providers.gateway.resolver import Resolver
 from mikrobi.providers.gateway.stream import ATTEMPT_UNITS, MAX_TOKENS, Events, Reply, ToolCall
 from mikrobi.sessions.core.ports import Clock, Fence, wait_until
-from mikrobi.sessions.core.session import Session
+from mikrobi.sessions.core.session import CancelHook, Session
 
 TOTAL_US = 20_000_000
 POOL_SIZE = 2
@@ -74,8 +74,15 @@ async def open_gateway(
     async with (
         TaskGroup() as jobs,
         ClientSession(
-            connector=TCPConnector(limit=POOL_SIZE, resolver=Resolver(jobs), use_dns_cache=False),
+            connector=TCPConnector(
+                limit=POOL_SIZE,
+                resolver=Resolver(jobs),
+                use_dns_cache=False,
+                # Racing addresses would make a cancelled turn join the losers.
+                happy_eyeballs_delay=None,
+            ),
             request_class=_Request,
+            response_class=_Response,
             timeout=ClientTimeout(total=TOTAL_US / 1e6, connect=5, sock_read=10),
             cookie_jar=DummyCookieJar(),
             json_serialize=_serialize,
@@ -83,7 +90,7 @@ async def open_gateway(
             trust_env=False,
         ) as pool,
     ):
-        yield Gateway(config, access, clock, pool)
+        yield Gateway(config, access, clock, pool, jobs)
 
 
 def _request(
@@ -122,12 +129,18 @@ def _request(
 
 class Gateway:
     def __init__(
-        self, config: Config, access: AccessControl, clock: Clock, pool: ClientSession
+        self,
+        config: Config,
+        access: AccessControl,
+        clock: Clock,
+        pool: ClientSession,
+        jobs: TaskGroup,
     ) -> None:
         self._config = config
         self._access = access
         self._clock = clock
         self._pool = pool
+        self._jobs = jobs
         self._active: set[str] = set()
         self._last: dict[Admission, int] = {}
 
@@ -181,14 +194,37 @@ class Gateway:
         self._last = {a: n for a, n in self._last.items() if self._access.is_current(a)}
         self._last[admission] = fence.turn
         try:
-            calls = await attempt.run(self._pool, self._config, body, Reply(names), emit)
+            calls = await attempt.run(
+                self._jobs, self._pool, self._config, body, Reply(names), emit
+            )
         finally:
             self._access.settle_usage(reservation, attempt.charge)
-            await attempt.release(lambda: self._active.remove(home))
-        # The provider answered in time, but the fence may have fallen during timer join.
+            if attempt.lost is None:
+                self._active.remove(home)
+            else:
+                self._jobs.create_task(self._reclaim(attempt.lost, home))
+        # The provider answered in time, but closing the response may drop the fence.
         if not session.live(fence):
             raise GatewayError("gateway expired")
         return calls
+
+    async def _reclaim(self, lost: Event, home: str) -> None:
+        """Service-owned. The turn that aborted the transport is already gone."""
+        await lost.wait()
+        self._active.remove(home)
+
+
+class _Response(ClientResponse):
+    """aiohttp closes the connection when start fails, before POST returns."""
+
+    attempt: "_Attempt"
+
+    async def start(self, connection: Connection) -> ClientResponse:
+        try:
+            return await super().start(connection)
+        except BaseException as error:
+            self.attempt.fail(error)
+            raise
 
 
 class _Request(ClientRequest):
@@ -205,8 +241,14 @@ class _Request(ClientRequest):
         await super().write_bytes(writer, conn, content_length)
 
     async def send(self, conn: Connection) -> ClientResponse:
-        self.attempt.connected(conn)
-        response = await super().send(conn)
+        try:
+            self.attempt.connected(conn)
+            response = await super().send(conn)
+        except BaseException as error:
+            self.attempt.fail(error)
+            raise
+        assert isinstance(response, _Response)
+        response.attempt = self.attempt
         self.attempt.response = response
         return response
 
@@ -214,6 +256,8 @@ class _Request(ClientRequest):
 class _Attempt:
     """One HTTP request, one cancellation hook, one deadline through validated [DONE].
 
+    Inv: every failure reaches fail() in the step that detects it, before
+    aiohttp or run() closes the connection. The turn never awaits cleanup.
     A Connection wrapper belongs to this request only until its release callback.
     Never abort a pooled connection already handed back by response EOF.
     """
@@ -225,8 +269,10 @@ class _Attempt:
         self._deadline = clock.now + TOTAL_US
         self.response: ClientResponse | None = None
         self._connection: Connection | None = None
-        self._closing: Event | None = None
-        self._release: Callable[[], None] | None = None
+        self._hook: CancelHook | None = None
+        self._timed_out = False
+        # Created on abort. Set at connection_lost.
+        self.lost: Event | None = None
         self.charge = 0
 
     def preflight(self) -> None:
@@ -241,30 +287,30 @@ class _Attempt:
         return await handler(request)
 
     def connected(self, conn: Connection) -> None:
-        self._connection = conn
-
-        def detached() -> None:
-            if hook is not None:
-                hook.release()
-            # aiohttp can close before POST returns (timeout or failed headers).
-            # In aiohttp 3.14 close sets _released. Clean EOF can return the
-            # connection before ClientResponse.start even assigns content.
-            if (
-                self.response is None
-                or self.response._released
-                or (conn.protocol is not None and conn.protocol.should_close)
-            ):
-                self._abort()
-            self._connection = None
-
         # Register teardown before the final admission check. Even a denied
         # send must abort the freshly acquired TLS transport.
-        hook = None
-        conn.add_callback(detached)
+        self._connection = conn
+        conn.add_callback(self._detached)
         self.check()
-        hook = self._session.on_cancel(self._fence, "model", self._cancel)
-        if hook is None:
+        self._hook = self._session.on_cancel(self._fence, "model", self._cancel)
+        if self._hook is None:
             raise GatewayError("gateway unavailable")
+
+    def _detached(self) -> None:
+        """The response ended or the attempt already failed. No cancel remains to dispatch."""
+        if self._hook is not None:
+            self._hook.release()
+        conn = self._connection
+        # aiohttp can close before POST returns (timeout or failed headers).
+        # In aiohttp 3.14 close sets _released. Clean EOF can return the
+        # connection before ClientResponse.start even assigns content.
+        if (
+            self.response is None
+            or self.response._released
+            or (conn is not None and conn.protocol is not None and conn.protocol.should_close)
+        ):
+            self._abort()
+        self._connection = None
 
     def written(self, size: int, output_size: int) -> None:
         if size and not self.charge:
@@ -279,85 +325,80 @@ class _Attempt:
         conn = self._connection
         if conn is None or conn.protocol is None or conn.transport is None:
             return False
-        protocol = conn.protocol
-        closed = protocol.closed
-        if closed is not None:
-            self._closing = Event()
-            closed.add_done_callback(lambda future: self._lost(future.exception()))
-        protocol.abort()
+        closed = conn.protocol.closed
+        assert closed is not None
+        self.lost = lost = Event()
+        closed.add_done_callback(lambda future: self._gone(lost, future.exception()))
+        conn.protocol.abort()
         return True
 
-    def _lost(self, error: BaseException | None) -> None:
-        # Even an error proves local connection_lost. Never report peer completion.
-        assert self._closing is not None
-        self._closing.set()
-        if self._release is not None:
-            self._release()
-
-    async def release(self, free: Callable[[], None]) -> None:
-        if self._closing is None or self._closing.is_set():
-            free()
-            return
-        # A second cancellation may interrupt the waiter. Capacity still belongs
-        # to the connection_lost callback until the transport actually exits.
-        self._release = free
-        await self._closing.wait()
+    @staticmethod
+    def _gone(lost: Event, error: BaseException | None) -> None:
+        """Even an error proves local loss, never remote completion."""
+        lost.set()
 
     def check(self) -> None:
         if not self._session.live(self._fence):
             raise GatewayError("gateway expired")
         if self._clock.now >= self._deadline:
-            self._timeout()
             raise TimeoutError
 
-    def _timeout(self) -> None:
-        # The timer and an already-ready read can notice the same expiry.
-        if self._session.live(self._fence):
+    def fail(self, error: BaseException) -> None:
+        """Fence synchronously. The first detection wins and counts at most one timeout."""
+        if not self._session.live(self._fence):
+            return
+        if isinstance(error, TimeoutError):
+            self._timed_out = True
             self._session.trace.increment("timeouts")
-            self._session._fail(self._fence)
+        if self._hook is not None and not self.charge:
+            # Nothing reached the provider, so no cancellation applies to it.
+            self._hook.release()
+        self._session._fail(self._fence)
 
     async def _expire(self) -> None:
         await wait_until(self._clock, self._deadline)
-        self._timeout()
-        raise TimeoutError
+        self.fail(TimeoutError())
 
     async def run(
-        self, pool: ClientSession, config: Config, body: dict[str, object], reply: Reply, emit: Sink
+        self,
+        jobs: TaskGroup,
+        pool: ClientSession,
+        config: Config,
+        body: dict[str, object],
+        reply: Reply,
+        emit: Sink,
     ) -> tuple[ToolCall, ...]:
-        timed_out = False
+        # Service-owned, so that a cancelled turn has no timer to join.
+        timer = jobs.create_task(self._expire())
         try:
-            async with TaskGroup() as group:
-                timer = group.create_task(self._expire())
-                try:
-                    self.check()
-                    self.response = await pool.post(
-                        config.endpoint,
-                        json=body,
-                        middlewares=(self,),
-                        allow_redirects=False,
-                        headers={
-                            "Authorization": f"Bearer {config.key}",
-                            "Accept": "text/event-stream",
-                            "Accept-Encoding": "identity",
-                        },
-                    )
-                    if not self.charge:
-                        raise GatewayError("gateway request unwritten")
-                    calls = await self._read(self.response, reply, emit)
-                except TimeoutError:
-                    self._timeout()
-                    raise
-                finally:
-                    timer.cancel()
-                    if self.response is not None:
-                        self.response.close()
-        except ExceptionGroup as errors:
-            timed_out = errors.subgroup(TimeoutError) is not None
-        else:
-            return calls
-        if timed_out:
-            raise GatewayError("gateway timeout")
-        raise GatewayError("gateway failed")
+            self.check()
+            self.response = await pool.post(
+                config.endpoint,
+                json=body,
+                middlewares=(self,),
+                allow_redirects=False,
+                headers={
+                    "Authorization": f"Bearer {config.key}",
+                    "Accept": "text/event-stream",
+                    "Accept-Encoding": "identity",
+                },
+            )
+            if not self.charge:
+                raise GatewayError("gateway request unwritten")
+            return await self._read(self.response, reply, emit)
+        except CancelledError as error:
+            self.fail(error)
+            # Our own timer cancelled the turn. Report why.
+            if not self._timed_out:
+                raise
+        except Exception as error:
+            self.fail(error)
+        finally:
+            timer.cancel()
+            if self.response is not None:
+                self.response.close()
+        # Raised outside the handlers, so no transport error is chained.
+        raise GatewayError("gateway timeout" if self._timed_out else "gateway failed")
 
     async def _read(
         self, response: ClientResponse, reply: Reply, emit: Sink
@@ -380,7 +421,8 @@ class _Attempt:
                     self.check()
                     if not self._session.mark(self._fence, "server_first_model_text"):
                         raise ValueError
-                    self._deliver(emit, text)
+                    if not emit(self._fence, text):
+                        raise GatewayError("gateway backpressure")
             if not chunk:
                 raise ValueError
             # A fully buffered response must not monopolize the turn loop.
@@ -388,15 +430,3 @@ class _Attempt:
             if processed >= 4096:
                 await sleep(0)
                 processed = 0
-
-    def _deliver(self, emit: Sink, text: str) -> None:
-        accepted = False
-        try:
-            accepted = emit(self._fence, text)
-        finally:
-            # The session owns the negotiated failure control. Purge now,
-            # before timer join can let a sibling post another cue.
-            if not accepted:
-                self._session._fail(self._fence)
-        if not accepted:
-            raise GatewayError("gateway backpressure")
