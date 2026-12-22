@@ -25,12 +25,15 @@ RECONNECTS = [
 
 
 class Lifecycle(RuleBasedStateMachine):
-    world: World
+    """One class per pair of packet durations, so that no single test needs a long budget."""
 
-    @initialize(durations=st.sampled_from(DURATIONS))
-    def connect(self, durations: tuple[int, int]) -> None:
-        up, down = durations
-        self.world = World(Device((up,), (down,)), Server())
+    world: World
+    up = 20
+    down = 20
+
+    @initialize()
+    def connect(self) -> None:
+        self.world = World(Device((self.up,), (self.down,)), Server())
 
     @precondition(lambda self: self.world.allowed("D"))
     @rule(data=st.data())
@@ -113,10 +116,29 @@ class Lifecycle(RuleBasedStateMachine):
                 event(situation)
 
 
+class LongUp(Lifecycle):
+    up = 60
+
+
+class LongDown(Lifecycle):
+    down = 60
+
+
+class LongBoth(Lifecycle):
+    up = 60
+    down = 60
+
+
+# Up to 40,000 steps in all. Hypothesis seeds each class from its own digest.
+SHARD = settings(settings.get_profile("mikrobi"), max_examples=200, stateful_step_count=50)
 TestLifecycle = Lifecycle.TestCase
-TestLifecycle.settings = settings(
-    settings.get_profile("mikrobi"), max_examples=300, stateful_step_count=80
-)
+TestLifecycleLongUp = LongUp.TestCase
+TestLifecycleLongDown = LongDown.TestCase
+TestLifecycleLongBoth = LongBoth.TestCase
+TestLifecycle.settings = SHARD
+TestLifecycleLongUp.settings = SHARD
+TestLifecycleLongDown.settings = SHARD
+TestLifecycleLongBoth.settings = SHARD
 
 
 def walk(seed: int, make_device: Callable[..., Device], make_server: Callable[[], Server]) -> World:
