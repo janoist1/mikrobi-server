@@ -11,6 +11,7 @@ from mikrobi.media.endpoint.decide import Policy
 from mikrobi.providers.gateway.stream import ATTEMPT_UNITS
 from tests.perf.reply.bench import EXACT, candidate, medians, pooled, run, summary
 from tools.bench.reply import __main__ as cli
+from tools.bench.reply import report as reporting
 from tools.bench.reply.config import (
     HERE,
     Answer,
@@ -20,9 +21,9 @@ from tools.bench.reply.config import (
     load_candidates,
     load_requests,
 )
-from tools.bench.reply.report import records
+from tools.bench.reply.report import markdown, records
 from tools.bench.reply.turn import Budget, run_candidate
-from tools.compare.join import CORPUS, join
+from tools.compare.join import CORPUS, RecordError, join
 from tools.compare.report import report
 
 LIGHT_ON = Answer("Felkapcsoltam.", Call("set_light", {"on": True}))
@@ -197,6 +198,9 @@ def test_labels_must_agree_with_the_corpus(tmp_path: Path, old: str, new: str) -
         ('"pooled": false', '"pooled": 0'),
         ('"fast_phrases": ["állj meg", "most pihenj"]', '"fast_phrases": "állj meg"'),
         ('"fast_phrases": ["állj meg", "most pihenj"]', '"fast_phrases": ["állj meg", 1]'),
+        ('"first_min": 14', '"first_min": true'),
+        ('"first_min": 14', '"first_min": 14.5'),
+        ('"first_force": 48', '"first_force": 48.5'),
         ('"first_min": 14', '"first_min": 48'),
         ('"first_min": 14', '"first_min": 49'),
         ('"model": "reference-sonnet"', '"model": "unknown"'),
@@ -231,9 +235,45 @@ def test_cli_is_reproducible_and_labels_its_inputs(capsys: pytest.CaptureFixture
     labels = {k: v for k, v in result.items() if k != "candidates"}
     assert header == ["run|value", "---|---", *(f"{k}|{v}" for k, v in labels.items())]
     assert {"live_model|0", "delays|all injected", "model_units|estimated"} < set(header)
-    assert "combined|ordinary|vad_end_to_partial (bench)|injected|" in outputs[3]
+    assert "combined|ordinary|bench|vad_end_to_partial|injected|" in outputs[3]
+    assert "combined|tool|tool/voice|synthesis_to_pcm|injected|" in outputs[3]
     assert "|measured|" not in outputs[3] and "|mixed|" not in outputs[3]
     assert "reference|fast_path|coverage_percent|" in outputs[3]
+
+
+def test_model_text_on_a_tool_turn_keeps_the_report() -> None:
+    """The gateway marks the text of any turn, so every model turn has to declare it."""
+    chosen = replace(candidate(), answers={20: Answer("Kikapcsoltam a kék lámpát.")})
+    result = summary(chosen, run(chosen, 19, 20))
+    row = pooled(result, "tool")["dispatch_to_model_text"]
+    assert (row["attempts"], row["valid_not_failed"], row["missing"]) == (2, 1, 1)
+    assert result["quality"]["wrong"] == 1 and not result["rejected"]
+
+
+@pytest.mark.parametrize("extra", [[], ["--markdown"]])
+def test_a_refused_report_still_prints_every_turn(
+    extra: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def refuse(*args: object) -> None:
+        raise RecordError(4, "server", 1, "applicable marker is absent")
+
+    monkeypatch.setattr(reporting, "report", refuse)
+    assert cli.main(["--repeats", "1", "--only", "reference", *extra], {}, lambda: None) == 5
+    output = capsys.readouterr().out
+    if extra:
+        assert "reference|tool|bench|dispatch_to_tool_proposal|injected|" in output
+        rejected = json.loads(output.partition("rejected reference: ")[2])
+    else:
+        rejected = json.loads(output)["candidates"]["reference"]["rejected"]
+    assert sum(len(path["server"]) for path in rejected.values()) == 32
+    assert {path["error"] for path in rejected.values()} == {"applicable marker is absent"}
+
+
+def test_markdown_names_the_group_of_every_row() -> None:
+    chosen = replace(candidate(), fast_phrases=("hol van holdvirág tér", "oltsd le a lámpát"))
+    result = {"candidates": {"reference": summary(chosen, run(chosen, 2, 16))}}
+    stages = [line for line in markdown(result).splitlines() if "|synthesis_to_pcm|" in line]
+    assert [line.split("|")[2] for line in stages] == ["tool/voice", "warm/voice"]
 
 
 def test_candidates_take_turns_in_rotating_order(

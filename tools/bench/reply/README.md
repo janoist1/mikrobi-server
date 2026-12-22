@@ -11,7 +11,7 @@ python -m tools.bench.reply --seed 2 --repeats 20 --only pooled-tts > result.jso
 
 ## What runs
 
-Real: `Endpointer` and its Hungarian rules, `Session`, its writer, `Trace`, and `Gateway` with its request builder, stream decoder, quota and deadline. Doubles: speech and VAD windows, recognizer, HTTP pool, segmenter, synthesizer, first packet and socket. [parts.py](parts.py) holds the doubles and all glue to SV-015 and SV-016, [speech.py](speech.py) the upload.
+Real: `Endpointer` and its Hungarian rules, `Segmenter`, `Session`, its writer, `Trace`, and `Gateway` with its request builder, stream decoder, quota and deadline. Doubles: speech and VAD windows, recognizer, HTTP pool, synthesizer, first packet and socket. [parts.py](parts.py) holds the doubles, [speech.py](speech.py) the upload.
 
 ## Switches
 
@@ -21,7 +21,7 @@ The first candidate is `reference` and the baseline. Change one switch per candi
 |---|---|
 | `model` | `Config.model` of the gateway. Offline the name also selects the injected delays. |
 | `quick_ms`, 350–750 | `Policy` of SV-013. It moves only the commands listed there. The corpus has none, so `quick_commands` is 0 and `quick-350` and `quick-750` equal the reference. Leave them out of a live run with `--only`. Other holds protect hesitations and are refused. |
-| `first_min`, `first_force` | Length of the first segment. They act on a stand-in, within the limits of SV-015's `Segmenter`: `first_min` is below `first_force`. |
+| `first_min`, `first_force` | Length of the first segment in SV-015's `Segmenter`. `first_min` is below `first_force`. |
 | `pooled` | Without pooling each synthesis request pays `connect`. |
 | `fast_phrases` | Requests answered without a model. |
 
@@ -31,7 +31,7 @@ A delay is `[base, jitter]` in microseconds, uniform. Every candidate meets the 
 
 The result starts with the inputs of the run and says which delays were injected and whether `model_units` is an estimate. `sources` labels every row of a report `injected`, `measured` or `mixed`. `--markdown` prints both.
 
-`reports` has one PR-002 report per path: `ordinary`, `tool`, `fast_path` and, live only, `cold`. A request that the fast path missed counts as `ordinary`. [tools/compare](../../compare/README.md) defines the rows, denominators and deltas. Deltas need 20 repeats and exist per fixture. Pooled rows of two candidates with different `fast_phrases` cover different requests.
+`reports` has one PR-002 report per path: `ordinary`, `tool`, `fast_path` and, live only, `cold`. A request that the fast path missed counts as `ordinary`. Tool turns declare model text too, because a model may add some. A plain proposal has none and counts as missing in `dispatch_to_model_text`. If PR-002 refuses a report, `rejected` holds the reason and the records of all its turns. [tools/compare](../../compare/README.md) defines the rows, denominators and deltas. Deltas need 20 repeats and exist per fixture. Pooled rows of two candidates with different `fast_phrases` cover different requests.
 
 `bench_spans` holds what `metrics-v1.0` has no name for:
 
@@ -42,11 +42,11 @@ The result starts with the inputs of the run and says which delays were injected
 | `dispatch_to_tool_proposal` | Model stage of a tool turn. |
 | `last_voice_to_socket_write` | The whole server-side turn. Not audible latency. |
 
-`quality` counts failures, split turns, wrong answers and hesitations. Split turns are failures. `qualified` is 1 if all planned attempts ran without any of them. A wrong answer has the wrong action or lacks a stem that the label in [requests.json](requests.json) requires. Style and facts need a listener. `usage` gives gateway units (offline an estimate at four bytes per token) and synthesis characters.
+`quality` counts failures, split turns, wrong answers and hesitations. Split turns are failures. `without_usage` marks the candidate whose attempt ended a live run. `qualified` is 1 if all planned attempts ran without any of these. A wrong answer has the wrong action or lacks a stem that the label in [requests.json](requests.json) requires. Style and facts need a listener. `usage` gives gateway units (offline an estimate at four bytes per token) and synthesis characters.
 
 Candidates take turns after every repeat, in rotating order. An interrupted run prints what it has.
 
-Exit codes: 0 complete, 2 refused input, 3 incomplete because the spend cap was reached, 4 ended at an attempt without accepted usage (live only).
+Exit codes: 0 complete, 2 refused input, 3 incomplete because the spend cap was reached, 4 ended at an attempt without accepted usage (live only), 5 a report was refused and its records are under `rejected`.
 
 ## Live model, owner only
 

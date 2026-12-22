@@ -83,6 +83,8 @@ class Candidate:
         if self.delays.keys() != {*STAGES, *MODEL_STAGES}:
             raise ValueError("a candidate needs every delay")
         # The limits of SV-015's Segmenter, which refuses equal ones.
+        if any(type(limit) is not int for limit in (self.first_min, self.first_force)):
+            raise ValueError("invalid candidate")
         if not 1 <= self.first_min < self.first_force <= MAX_CHARS or type(self.pooled) is not bool:
             raise ValueError("invalid candidate")
 

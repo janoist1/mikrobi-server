@@ -16,6 +16,7 @@ from mikrobi.dialogue.prompt import Prompt
 from mikrobi.identity.principals import Scope, SimPrincipal
 from mikrobi.providers.gateway.client import Config, Gateway
 from mikrobi.providers.gateway.stream import ATTEMPT_UNITS, ToolCall
+from mikrobi.providers.tts.text import Segment, Segmenter
 from mikrobi.sessions.core.ports import Clock, Fence, wait_until
 from mikrobi.sessions.core.session import Session
 from tests.harness.clock import Clock as VirtualClock
@@ -115,13 +116,9 @@ class Turn:
         self._gateway = gateway
         self._clock = clock
         self._delays = delays
-        self._segments: parts.Segments[parts.Segment] = parts.SplitText(
-            candidate.first_min, candidate.first_force
-        )
-        self._speaker: parts.Speaker[parts.Segment] = parts.DelayedSpeaker(
-            clock, delays, candidate.pooled
-        )
-        self._first: parts.Segment | None = None
+        self._segments = Segmenter(first_min=candidate.first_min, first_force=candidate.first_force)
+        self._pooled = candidate.pooled
+        self._first: Segment | None = None
         self._last_text: int | None = None
         self.stream_end_us: int | None = None
         self.proposed_at: int | None = None
@@ -131,10 +128,9 @@ class Turn:
 
     @property
     def applicable(self) -> tuple[str, ...]:
-        if self.direct:
-            return HEARD + SPOKEN
-        # A tool proposal carries no text. The gateway adds the marker if text comes anyway.
-        return HEARD + (MODEL[:1] if self.request.tool else MODEL) + SPOKEN
+        # Any model reply may carry text, that to a tool request too. PR-002 refuses a report in
+        # which only some of the turns declare the marker.
+        return HEARD + (() if self.direct else MODEL) + SPOKEN
 
     @property
     def first_characters(self) -> int | None:
@@ -181,7 +177,7 @@ class Turn:
         self._say(fence, self._segments.feed(text))
         return True
 
-    def _say(self, fence: Fence, found: Sequence[parts.Segment]) -> None:
+    def _say(self, fence: Fence, found: Sequence[Segment]) -> None:
         for segment in found:
             self.characters += len(segment.text)
             if self._first is None:
@@ -190,9 +186,7 @@ class Turn:
                 self._session.spawn(fence, self._speak)
 
     async def _speak(self, fence: Fence) -> None:
-        assert self._first is not None
-        async with self._speaker.speak(self._session, fence, self._first) as audio:
-            await parts.first_packet(self._session, fence, audio, self._clock, self._delays["opus"])
+        await parts.speak(self._session, fence, self._clock, self._delays, self._pooled)
 
     @property
     def reply_class(self) -> str:

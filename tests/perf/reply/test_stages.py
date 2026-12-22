@@ -6,10 +6,11 @@ import pytest
 
 from mikrobi.media.endpoint.decide import Policy
 from mikrobi.media.endpoint.hungarian import Kind
+from mikrobi.providers.tts.text import Segmenter
 from tests.harness.clock import Clock
 from tests.perf.reply.bench import EXACT, candidate, medians, requests, run, summary
 from tools.bench.reply.config import Answer, load_requests
-from tools.bench.reply.parts import ScriptedPool, SplitText
+from tools.bench.reply.parts import ScriptedPool
 from tools.bench.reply.speech import Upload, listen
 
 # Fixture 18 answers in two sentences, the first of five words. Fixture 39 answers in one word.
@@ -62,7 +63,7 @@ def test_a_slower_stage_moves_only_its_own_rows(stage: str, moved: set[str]) -> 
 def test_tool_proposal_waits_for_the_complete_stream() -> None:
     stages = medians(candidate(), 19, path="tool")
     assert stages["dispatch_to_tool_proposal"] == EXACT["first_text"] + EXACT["done"]
-    assert "dispatch_to_model_text" not in stages
+    assert stages["dispatch_to_model_text"] is None  # Missing, since the proposal has no text.
 
 
 def test_split_done_delays_a_reply_without_a_next_word() -> None:
@@ -143,13 +144,20 @@ def test_pooling_and_segmentation_switches() -> None:
     assert early["model_text_to_segment"] < reference["model_text_to_segment"]
 
 
-def test_stand_in_segmenter_loses_no_word() -> None:
-    text = "Jó, kezdjük a mesét, figyelj! Volt egyszer egy apró csiga."
-    splitter = SplitText(14, 48)
-    found = [s.text for char in text for s in splitter.feed(char)]
-    found += [s.text for s in splitter.finish()]
-    assert found == ["Jó, kezdjük a mesét,", "figyelj!", "Volt egyszer egy apró csiga."]
-    assert splitter.finish() == []
+@pytest.mark.parametrize("name", ["reference", "short-first-segment"])
+def test_the_first_segment_comes_from_the_real_segmenter(name: str) -> None:
+    """Its Hungarian rules decide, such as no end after an article."""
+    chosen = candidate(name)
+    for seen in run(chosen, *(r.fixture for r in load_requests().requests)):
+        segmenter = Segmenter(first_min=chosen.first_min, first_force=chosen.first_force)
+        first = [*segmenter.feed(seen.attempt.request.answer.reply), *segmenter.finish()][0]
+        assert seen.first_characters == len(first.text)
+
+
+def test_a_reply_without_a_word_is_not_spoken() -> None:
+    chosen = replace(candidate(), answers={TWO_SENTENCES: Answer("...")})
+    (seen,) = run(chosen, TWO_SENTENCES)
+    assert seen.outcome == "failed" and seen.characters == 0
 
 
 def test_split_request_keeps_only_the_spoken_words() -> None:

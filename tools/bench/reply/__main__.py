@@ -60,6 +60,7 @@ class Run:
 
     observed: list[Observed] = field(default_factory=list)
     units: int = 0
+    stopped: bool = False  # Its last attempt had no accepted usage.
 
 
 async def compare(
@@ -91,6 +92,9 @@ async def compare(
                     )
             finally:
                 run.units += before - budget.left
+            if budget.stopped:
+                run.stopped = True
+                return
 
 
 def summaries(
@@ -108,6 +112,7 @@ def summaries(
             reference=candidates[0],
             baseline=result.get(candidates[0].name),
             live=live,
+            without_usage=run.stopped,
         )
     return result
 
@@ -140,6 +145,8 @@ def main(
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         print("Invalid candidates file.", file=sys.stderr)
         return 2
+    # Before the run, which may take long enough for somebody to edit the file.
+    inputs = digest(HERE / "requests.json", args.candidates)
     attempts = plan(requests, args.repeats, args.seed)
     live = permit is not None
     # Offline every attempt can spend its worst case, with a session of its own.
@@ -154,7 +161,7 @@ def main(
         result = {
             "registry": REGISTRY["revision"],
             "corpus": CORPUS["revision"],
-            "inputs": digest(HERE / "requests.json", args.candidates),
+            "inputs": inputs,
             "seed": args.seed,
             "repeats": args.repeats,
             "live_model": int(live),
@@ -163,9 +170,12 @@ def main(
             "stopped_without_usage": int(budget.stopped),
             "candidates": summaries(candidates, runs, len(attempts), live),
         }
+        rejected = any(summary["rejected"] for summary in result["candidates"].values())
         print(markdown(result) if args.markdown else json.dumps(result, allow_nan=False))
     if budget.stopped:
         return 4
+    if rejected:
+        return 5
     complete = all(len(run.observed) == len(attempts) for run in runs.values())
     return 0 if complete else 3
 

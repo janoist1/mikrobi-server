@@ -192,7 +192,37 @@ def test_the_last_attempt_without_usage_is_reported_too(
 ) -> None:
     assert _run(1 << 30, "--repeats", "1", "--only", "reference") == 0
     provider.good, provider.fault = 2 * len(provider.sent) - 1, "missing"
+    capsys.readouterr()
     assert _run(1 << 30, "--repeats", "1", "--only", "reference") == 4
+    quality = json.loads(capsys.readouterr().out)["candidates"]["reference"]["quality"]
+    assert quality["attempts"] == quality["planned"] and quality["failed"] == 0
+    assert (quality["without_usage"], quality["qualified"]) == (1, 0)
+
+
+def test_only_the_candidate_that_stopped_the_run_is_blamed(
+    provider: Provider, capsys: pytest.CaptureFixture[str]
+) -> None:
+    provider.fault, provider.good = "missing", 40
+    assert _run(1 << 30, "--repeats", "1", "--only", "combined") == 4
+    candidates = json.loads(capsys.readouterr().out)["candidates"]
+    blamed = {name: c["quality"]["without_usage"] for name, c in candidates.items()}
+    assert blamed == {"reference": 0, "combined": 1}
+    assert candidates["reference"]["quality"]["qualified"] == 1
+
+
+def test_connecting_turns_of_both_kinds_share_one_report(
+    provider: Provider, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Every send fails after a paid reply, so every turn connects, with an action or without."""
+    monkeypatch.setattr(cli, "load_candidates", lambda path: [candidate(send=251_000)])
+    monkeypatch.setattr(cli, "load_requests", lambda: requests(1, 2, 16))
+    assert _run(1 << 30, "--repeats", "1") == 0
+    summary = json.loads(capsys.readouterr().out)["candidates"]["reference"]
+    assert len(provider.sent) == 3 and list(summary["reports"]) == ["cold"]
+    assert not summary["rejected"]
+    spans = summary["bench_spans"]["cold"]
+    assert spans["dispatch_to_tool_proposal"]["attempts"] == 2
+    assert spans["last_text_to_stream_end"]["attempts"] == 1
 
 
 def test_the_cap_holds_over_all_candidates(
@@ -240,7 +270,11 @@ def test_connecting_turns_and_injected_stages_stay_apart(
     assert {path: row["attempts"] for path, row in attempts.items()} == {
         "ordinary": 51, "tool": 36, "fast_path": 6, "cold": 3,
     }  # fmt: skip
+    # The first request of the corpus asks for an action, so its model stage is the proposal.
+    proposals = summary["bench_spans"]["cold"]["dispatch_to_tool_proposal"]
+    assert proposals["valid_not_failed"] == 3 and proposals["median_us"] > 0
     sources = summary["sources"]
+    assert sources["cold"]["dispatch_to_tool_proposal"] == "measured"
     assert sources["ordinary"]["dispatch_to_model_text"] == "measured"
     assert sources["ordinary"]["synthesis_to_pcm"] == "injected"
     assert sources["ordinary"]["last_voice_to_socket_write"] == "mixed"
