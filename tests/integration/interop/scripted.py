@@ -9,6 +9,7 @@ answers with the text that belongs to the upload, whatever arrives.
 
 import json
 import re
+import socket
 import struct
 import sys
 import wave
@@ -19,6 +20,7 @@ from pathlib import Path
 
 from addon.speech.doubles import ScriptedGateway, Step
 from addon.speech.path import Providers
+from addon.v1 import providers
 from addon.v1.providers import Chosen, Open
 from mikrobi.dialogue.prompt import Prompt
 from mikrobi.identity.principals import DevicePrincipal
@@ -27,7 +29,7 @@ from mikrobi.providers.asr.ports import Event, Kind
 from mikrobi.providers.tts.tone import CHAR_SAMPLES, ToneSynthesizer
 from mikrobi.sessions.core.ports import Clock, Fence
 from mikrobi.sessions.core.session import Session
-from tools.gates.network import require_address, require_loopback
+from tools.gates.network import NetworkBlocked, require_address, require_loopback
 
 CORPUS = Path(__file__).resolve().parents[3] / "contracts/metrics/corpus.v1.json"
 FIXTURES = {entry["id"]: entry for entry in json.loads(CORPUS.read_text())["fixtures"]}
@@ -68,12 +70,49 @@ def loopback_only(event: str, args: tuple[object, ...]) -> None:
         require_loopback(args[0])
 
 
-def script(*exchanges: tuple[str, tuple[Step, ...]]) -> Open:
-    """Every robot goes through these questions and answers on its own. The last one repeats."""
+def on_loopback(chosen: Open) -> Open:
+    """The set, in a server that has the audit hook from its first moment."""
 
     @asynccontextmanager
     async def opened(clock: Clock) -> AsyncIterator[Chosen]:
         sys.addaudithook(loopback_only)
+        async with chosen(clock) as found:
+            yield found
+
+    return opened
+
+
+def probed(chosen: Open) -> Open:
+    """The set, in a server that starts only if it cannot reach another address."""
+
+    @asynccontextmanager
+    async def opened(clock: Clock) -> AsyncIterator[Chosen]:
+        async with chosen(clock) as found:
+            with socket.socket(type=socket.SOCK_DGRAM) as probe:  # Its connect sends nothing.
+                try:
+                    probe.connect(("192.0.2.1", 9))
+                except NetworkBlocked:
+                    yield found
+                else:
+                    raise RuntimeError("the server can leave loopback")
+
+    return opened
+
+
+# The last sentence of each household, in its questions and answers. All have another length, so
+# the robot's sample count tells whose answer it played.
+OWN = ("Ló!", "Cica!", "Kutya!", "Elefánt!")
+
+
+def script(*exchanges: tuple[str, tuple[Step, ...]]) -> Open:
+    """Every robot goes through these questions and answers on its own. The last one repeats.
+
+    The text of its household comes behind each. An answer belongs to the question it was asked.
+    """
+    answers = {f"{text} {own}": (*steps, f" {own}") for text, steps in exchanges for own in OWN}
+
+    @asynccontextmanager
+    async def opened(clock: Clock) -> AsyncIterator[Chosen]:
         asked: Counter[str] = Counter()
 
         def recognizer(session: Session, clock: Clock, fence: Fence) -> ScriptedRecognizer:
@@ -81,22 +120,24 @@ def script(*exchanges: tuple[str, tuple[Step, ...]]) -> Open:
             assert isinstance(principal, DevicePrincipal)
             turn = min(asked[principal.scope.household], len(exchanges) - 1)
             asked[principal.scope.household] += 1
-            text = exchanges[turn][0]
-            heard = Script((Event(Kind.FINAL, text, 1),) if text else ())
+            text, own = exchanges[turn][0], OWN[int(principal.scope.household[1:]) - 1]
+            heard = Script((Event(Kind.FINAL, f"{text} {own}", 1),) if text else ())
             return ScriptedRecognizer(heard, heard)
 
         def answer(prompt: Prompt) -> tuple[Step, ...]:
-            return next(steps for text, steps in exchanges if text == prompt.text)
+            return answers[prompt.text]
 
         gateway = ScriptedGateway(clock, answer)
         yield Chosen(Providers(recognizer, gateway, ToneSynthesizer()), None)
 
-    return opened
+    return on_loopback(opened)
 
 
+doubles = on_loopback(providers.doubles)
 # No comma, where the first sentence could be split for a faster start.
 SHORT = "Dél van."
 LONG = "A levegő a kék fényt szórja szét jobban. Este pirosabb az ég!"
 varied = script((question(3), (SHORT,)), (question(31), (LONG,)), ("", ()))
 SLOW_S = 6
 slow = script((question(31), (SLOW_S * 1_000_000, LONG)), (question(3), (SHORT,)))
+probed_doubles, probed_script = probed(doubles), probed(varied)

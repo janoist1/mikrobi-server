@@ -9,7 +9,8 @@ code with either implementation, and held against what its sender may send:
 
 - SenderRules look at one direction only. Its order is exact, so they hold with crossings and
   disturbances: no output of a turn after the sender ended it, no reused ID, no foreign session,
-  no gap, whole Opus frames of the agreed length.
+  no gap, whole Opus frames of the agreed length. What the other side has retired is a crossing
+  until the sender shows that it knows: by a message of a later turn, or by playing the answer.
 - The PR-005 View looks at both directions in the order of this observer, until a Plan changes
   something, because from then on the two sides have seen different conversations.
 
@@ -23,7 +24,8 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from fcntl import ioctl
-from socket import AF_INET, SO_RCVBUF, SOL_SOCKET, socket
+from pathlib import Path
+from socket import AF_INET, IPPROTO_TCP, SO_RCVBUF, SOL_SOCKET, TCP_MAXSEG, socket
 from termios import FIONREAD
 from time import monotonic
 from typing import Any
@@ -35,6 +37,8 @@ from tests.pr_005.view import OPENERS, OTHER, WAY, View
 from tests.pr_005.wire import check_control, decode_media, parse_text, well_formed
 
 NARROW = 4_096  # Receive buffer of the relay, so that a side it does not read is stuck soon.
+SEGMENT = 536  # Linux sizes the send buffer of the robot by it. From 64 KiB it makes megabytes.
+CONNECTIONS = Path("/proc/net/tcp")
 FULL_S = 5
 FILL = 20
 LEAVE_S = 2
@@ -76,6 +80,7 @@ class SenderRules:
             self.ended = max(self.ended, turn)
             return
         assert turn > self.ended, f"stale {kind}"
+        self.ended = turn - 1  # Nobody goes on before the earlier turn is settled (TRN-2).
         if self.sender == "D" and kind in OPENERS and turn != self.opened:
             assert turn == self.opened + 1, "reused turn"
             self.opened = turn
@@ -86,10 +91,14 @@ class SenderRules:
             self.packets = self.position = 0
             self.final, self.live = False, True
             self.prefixes = {(0, 0)}
+        elif kind == "playout":
+            self.live = False  # A reply follows the close of the upload, so the robot has read it.
         elif kind == "silence":
+            assert self.live, "silence without its stream"
             self.position += m["samples"]
             self.prefixes.add((self.packets, self.position))
         elif kind == "media_end" or (kind == "listen_close" and self.sender == "D"):
+            assert self.live, "a second end"
             extra = m["samples"] - self.position
             assert 0 < extra < step if self.final else extra == 0, "wrong end"
             assert m["packets"] == self.packets, "wrong packet count"
@@ -237,9 +246,9 @@ class Relay:
             for writer in call.ends.values():
                 writer.transport.abort()
             await asyncio.wait(pumps)
-        for pump in pumps:
-            if not pump.cancelled() and (error := pump.exception()) is not None:
-                self.faults.append(f"{type(error).__name__}: {error}")
+            for pump in pumps:  # Also when the relay ends while the other pump still runs.
+                if not pump.cancelled() and (error := pump.exception()) is not None:
+                    self.faults.append(f"{type(error).__name__}: {error}")
 
     async def _pump(self, call: Call, sender: str, reader: asyncio.StreamReader) -> None:
         writer = call.ends[sender]
@@ -295,7 +304,9 @@ async def relaying(server: Server, plan: Plan | None = None) -> AsyncIterator[Re
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.load_cert_chain(server.facts["ca"], server.root / "server.key")
     door = socket(AF_INET)
-    door.setsockopt(SOL_SOCKET, SO_RCVBUF, NARROW)  # Its connections inherit it.
+    door.setsockopt(SOL_SOCKET, SO_RCVBUF, NARROW)  # Its connections inherit both.
+    if sys.platform == "linux":
+        door.setsockopt(IPPROTO_TCP, TCP_MAXSEG, SEGMENT)
     door.bind(("127.0.0.1", 0))
     listener = await asyncio.start_server(relay.serve, sock=door, ssl=tls, limit=NARROW)
     relay.authority = f"127.0.0.1:{door.getsockname()[1]}"
@@ -316,26 +327,47 @@ async def flood(call: Call, side: str) -> None:
         await asyncio.sleep(0.000_5)
 
 
-async def block(call: Call, side: str) -> None:
+async def block(call: Call, side: str) -> float:
     """Stop reading `side` and fill the way towards us with its answers to pings.
 
-    First our own buffer stops growing. FILL more rounds are several times SO_SNDBUF of the
-    server, so afterwards its writer is stuck as well.
+    It is full when the last FILL rounds have left nothing more in the kernel. Linux shows the
+    send buffer of `side` too, so there its writer is blocked for certain. Elsewhere we see only
+    our own buffer, and FILL rounds are more than SO_SNDBUF of the server. Returns the start of
+    the last round that added something: no write was blocked before that.
     """
     writer = call.ends[OTHER[side]]
     # The TLS layer of asyncio would still take half a megabyte, so the socket below it stops.
     writer.transport._ssl_protocol._transport.pause_reading()  # type: ignore[attr-defined]
     cable = writer.get_extra_info("socket")
-    waiting, still = -1, 0
+    route = cable.getpeername()[1], cable.getsockname()[1]
+    most, still, grew = 0, 0, monotonic()
     async with asyncio.timeout(FULL_S):
-        while still < FILL:
+        # The side may give up its blocked write while we still make sure.
+        while still < FILL and not writer.transport.is_closing():
+            start = monotonic()
             await flood(call, side)
-            before, waiting = waiting, unread(cable.fileno())
-            still = still + 1 if waiting == before > 0 else 0
+            if writer.transport.is_closing():
+                break
+            waiting = unread(cable.fileno()) + unsent(*route)
+            still = still + 1 if 0 < waiting <= most else 0
+            if waiting > most:
+                most, grew = waiting, start
+    return grew
 
 
 def unread(descriptor: int) -> int:
     return int.from_bytes(ioctl(descriptor, FIONREAD, bytes(4)), sys.byteorder)
+
+
+def unsent(source: int, target: int) -> int:
+    """Bytes in the send buffer of the other process, by its port and ours. Zero if unknown."""
+    if not CONNECTIONS.exists():
+        return 0
+    for line in CONNECTIONS.read_text().splitlines()[1:]:
+        _, local, remote, _, queues, *_ = line.split()
+        if (int(local[-4:], 16), int(remote[-4:], 16)) == (source, target):
+            return int(queues.partition(":")[0], 16)
+    return 0
 
 
 async def until_cut(call: Call, side: str, within_s: float) -> float:

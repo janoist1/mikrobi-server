@@ -2,23 +2,27 @@
 
 import asyncio
 from dataclasses import dataclass, field
+from time import monotonic
 
 import pytest
 
+from addon.v1.providers import ANSWER
 from tests.integration.interop.disturb import Once, dropped
 from tests.integration.interop.firmware import Build
 from tests.integration.interop.relay import Call, Frames, Plan, block, flood, relaying, until_cut
 from tests.integration.interop.rig import serving, talk
-from tests.integration.interop.scripted import SHORT, played
+from tests.integration.interop.scripted import OWN, SHORT, played
 from tests.pr_005.model import Message
 
 pytestmark = pytest.mark.asyncio
 
 SLOW = "tests.integration.interop.scripted:slow"
 AGAIN = ("wait idle", "wait online", "sleep 100", "talk c3", "wait idle", "quit")
-# The 100 ms of FEN-7, seen by another process. It stays below the 250 ms of an ordinary blocked
-# write, so it tells the abort from that.
+# Seen by another process. This tells the abort from the 250 ms of an ordinary blocked write.
+# That it takes 100 ms at most (FEN-7) is proven by SV-054 and not here.
 SEEN_S = 0.2
+WRITE_S = 0.25
+DEVICE_SAMPLES = 960  # Four periods of 10 ms at 24 kHz.
 
 
 async def test_five_stops_while_listening_and_while_playing(sim: Build) -> None:
@@ -35,6 +39,13 @@ async def test_five_stops_while_listening_and_while_playing(sim: Build) -> None:
         assert [m["turn"] for m in call.sent("S", "cancelled")] == [1, 2, 3, 4, 5]
         assert call.sent("S", "turn_end") == call.sent("S", "error") == []
     run.check(cancels=5, cancels_settled=5, turns_completed=0, sessions=1, transport_aborts=0)
+    # The report has one sum over all turns, of what went to the device. A mute counts what was
+    # heard, and drops the rest that the device still held.
+    muted = {e["turn"]: e["value"] for e in run.events if e["name"] == "mute"}
+    assert run.names.count("mute") == 3 and sorted(muted) == [3, 4, 5]
+    assert all(0 < count < played(ANSWER) for count in muted.values()), muted
+    dropped = run.report["played_samples"] - sum(muted.values())
+    assert 0 <= dropped <= len(muted) * DEVICE_SAMPLES, muted
 
 
 @dataclass
@@ -81,10 +92,11 @@ class Blocked(Plan):
         last = {"D": "transcript", "S": "reply_begin"}[self.side]
         if m["type"] == last and not self.full.is_set():
             await call.say("D", op, payload)
-            await block(call, self.side)
+            grew = await block(call, self.side)
             self.full.set()
             if self.side == "D":
-                self.cut_s = await until_cut(call, "D", 5)
+                await until_cut(call, "D", 5)
+                self.cut_s = monotonic() - grew
             return []
         if m["type"] == "cancel" and self.side == "S":
             await self.full.wait()
@@ -104,7 +116,7 @@ async def test_abort_against_a_blocked_side(sim: Build, side: str) -> None:
     The server gets a cancel that it cannot answer. The robot cannot even write its pongs, and
     gives up after an ordinary blocked write. FW-062 tests its cancel in that state.
     """
-    plan = Blocked(side)
+    plan, reply = Blocked(side), played(SHORT, OWN[0])
     steps = ["wait online", "talk c31", "wait thinking"]
     steps += ["sleep 1200", "cancel"] if side == "S" else ["wait offline"]
     async with serving(SLOW) as server, relaying(server, plan) as relay:
@@ -112,8 +124,10 @@ async def test_abort_against_a_blocked_side(sim: Build, side: str) -> None:
         first, second = relay.calls
         assert plan.full.is_set() and first.closes == {}, "a close passed the blocked writer"
         assert first.sent("S", "media_begin") == first.sent(side, "cancelled") == []
-        assert [m["samples"] for m in second.sent("S", "media_end")] == [played(SHORT)]
+        assert [m["samples"] for m in second.sent("S", "media_end")] == [reply]
     if side == "S":
         assert 0 < plan.cut_s <= SEEN_S
+    else:  # The whole window of the other side, and no endless wait.
+        assert WRITE_S <= plan.cut_s <= 2
     stops = {"D": {"turns_broken": 1}, "S": {"cancels": 1}}[side]
-    run.check(turns_completed=1, sessions=2, played_samples=played(SHORT), **stops)
+    run.check(turns_completed=1, sessions=2, played_samples=reply, **stops)

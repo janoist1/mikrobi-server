@@ -3,7 +3,7 @@
     build = prepare()          # build.sim, build.identity
     python -m tests.integration.interop.firmware      only this step
 
-`firmware.lock.json` names the revision and both digests of the contract. The checkout is
+`firmware.lock.json` names the revision and the digests of the voice and the service contract. The checkout is
 MIKROBI_FIRMWARE_DIR, or `mikrobi-firmware` beside the main checkout of this repository. It
 only has to contain the pinned commit. What gets built is always that commit, copied to
 build/interop, so other work in the checkout neither helps nor hurts. Nothing is written there.
@@ -14,6 +14,7 @@ Everything that does not fit raises Mismatch. Nothing here is skipped.
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tarfile
@@ -30,8 +31,9 @@ VARIABLE = "MIKROBI_FIRMWARE_DIR"
 PRESET = "host-debug"  # With the address and undefined behavior sanitizers.
 TARGETS = ("mikrobi_sim", "wire_test", "harness_test")
 PROGRAMS = ("app/mikrobi_sim", "tests/FW-018/wire_test", "harness_test")
+SERVICE_VECTORS = ("release.json",)
 RECEIPT = "receipt.json"
-VECTORS = "tests/harness/contract/v1/vectors"
+CONTRACT = "tests/harness/contract"
 KEPT_ENVIRONMENT = ("PATH", "HOME", "TMPDIR", "LC_ALL", "DEVELOPER_DIR")
 
 
@@ -76,12 +78,14 @@ def materialize(checkout: Path, revision: str, tree: Path) -> None:
 
     A file that had to be written again makes the receipt of the build void.
     """
-    if subprocess.run(
-        ["git", "cat-file", "-e", f"{revision}^{{commit}}"],
+    found = subprocess.run(
+        ["git", "rev-parse", "--verify", "--quiet", f"{revision}^{{commit}}"],
         cwd=checkout,
         env=environment(),
         capture_output=True,
-    ).returncode:
+    )
+    # A tag object also has a digest, but not that of its commit.
+    if found.returncode or found.stdout.decode().strip() != revision:
         raise Mismatch(f"the firmware checkout has no commit {revision}: fetch it")
     with tarfile.open(fileobj=io.BytesIO(git(checkout, "archive", revision))) as archive:
         for member in archive:
@@ -103,7 +107,7 @@ def materialize(checkout: Path, revision: str, tree: Path) -> None:
 def check_contract(lock: dict[str, Any], tree: Path) -> None:
     """One contract on both sides, byte for byte where both carry the same file."""
     pinned = lock["contract"]
-    theirs = json.loads((tree / "tests/harness/contract/lock.json").read_text())
+    theirs = json.loads((tree / CONTRACT / "lock.json").read_text())
     claims = {
         "server": (SCHEMA_DIGEST, VECTOR_DIGEST),
         "firmware": (theirs["schema"]["digest"], theirs["v1_manifest_digest"]),
@@ -113,12 +117,32 @@ def check_contract(lock: dict[str, Any], tree: Path) -> None:
             raise Mismatch(f"the {side} implements another contract than the lock names")
     if theirs["schema"]["contract_revision"] != pinned["revision"]:
         raise Mismatch("the firmware names another contract revision")
-    ours, others = ROOT / "contracts/v1/vectors", tree / VECTORS
+    ours, others = ROOT / "contracts/v1/vectors", tree / CONTRACT / "v1/vectors"
     names = sorted(path.name for path in ours.iterdir())
     if not names or names != sorted(path.name for path in others.iterdir()):
         raise Mismatch("the two sides have different vector files")
+    compare(ours, others, names)
+    check_services(lock["services"], theirs["services"], tree)
+
+
+def check_services(pinned: dict[str, str], theirs: dict[str, str], tree: Path) -> None:
+    """The service contract. The firmware carries only the vector files that it implements."""
+    ours = json.loads((ROOT / "contracts/services/lock.json").read_text())
+    wanted = (pinned["revision"], pinned["digest"], SCHEMA_DIGEST)
+    for side, claim in {"server": ours, "firmware": theirs}.items():
+        if (claim["service_revision"], claim["digest"], claim["voice_digest"]) != wanted:
+            raise Mismatch(f"the {side} implements another service contract than the lock names")
+    others = tree / CONTRACT / "services/vectors"
+    names = sorted(path.name for path in others.iterdir())
+    if not set(SERVICE_VECTORS) <= set(names):
+        raise Mismatch("the firmware lacks a service vector file")
+    compare(ROOT / "contracts/services/vectors", others, names)
+
+
+def compare(ours: Path, others: Path, names: list[str]) -> None:
     for name in names:
-        if (ours / name).read_bytes() != (others / name).read_bytes():
+        ours_has = (ours / name).is_file()
+        if not ours_has or (ours / name).read_bytes() != (others / name).read_bytes():
             raise Mismatch(f"{name} differs between the two sides")
 
 
@@ -171,7 +195,7 @@ def compile_tree(checkout: Path, tree: Path) -> None:
 def prepare(lock_file: Path = LOCK) -> Build:
     lock = json.loads(lock_file.read_text())
     revision = lock["firmware"]["revision"]
-    if len(revision) != 40:
+    if not re.fullmatch("[0-9a-f]{40}", revision):  # Git would resolve any expression.
         raise Mismatch("the lock needs a full firmware revision")
     checkout = find_checkout()
     tree = ROOT / "build/interop" / revision
@@ -184,10 +208,11 @@ def prepare(lock_file: Path = LOCK) -> Build:
         sim,
         (
             (wire, "*", 12),
-            (harness, "*vector*", 4),
+            (harness, "*vector*,*release*,*job*", 8),  # The voice contract and PR-016.
         ),
         {
             "contract": lock["contract"],
+            "services": lock["services"],
             "firmware": {
                 "revision": revision,
                 "preset": PRESET,

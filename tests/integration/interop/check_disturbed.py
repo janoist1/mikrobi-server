@@ -6,7 +6,7 @@ or on a new one, and only its reply is heard to the end.
 
 import asyncio
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import pytest
 
@@ -97,9 +97,12 @@ def closed(call: Call, receiver: str, close: int, *, quiet: bool) -> bool:
 
 
 async def check_fatal(build: Build, server: Server, case: Case, robot: int) -> None:
-    receiver = OTHER[case.plan.sender]
-    run, calls = await disturb(build, server, case.plan, robot)
-    assert closed(calls[0], receiver, case.close, quiet=case.plan.kind != "media"), case.name
+    receiver, quiet = OTHER[case.plan.sender], case.plan.kind != "media"
+    run, calls = await disturb(build, server, replace(case.plan), robot)
+    if quiet and receiver not in calls[0].closes:
+        # Even then the reset is faster in a few of a hundred runs. Never sent, it is missing twice.
+        run, calls = await disturb(build, server, replace(case.plan), robot)
+    assert closed(calls[0], receiver, case.close, quiet=quiet), case.name
     if receiver == "S":  # ERR-1: the number is normative. This robot sends no message with it.
         assert [m["code"] for m in calls[0].sent("S", "error")] == [case.code], case.name
     assert calls[0].sent("S", "turn_end") == [], case.name

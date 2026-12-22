@@ -2,15 +2,17 @@
 
 import asyncio
 import json
+import os
 import shutil
 import socket
 from pathlib import Path
 
 import pytest
 
+from tests.integration.interop import __main__ as stage
 from tests.integration.interop import firmware
 from tests.integration.interop.firmware import LOCK, PROGRAMS, RECEIPT, Build, Mismatch
-from tests.integration.interop.relay import Call
+from tests.integration.interop.relay import Call, Plan, Relay
 from tests.integration.interop.rig import Broken, serving, talk
 from tests.integration.v1.robot import BINARY, TEXT
 from tests.pr_005.model import Message
@@ -33,11 +35,25 @@ def changed_lock(folder: Path, section: str, **values: str) -> Path:
         ("contract", {"revision": "v1.1"}, "another contract revision"),
         ("firmware", {"revision": "0" * 40}, "has no commit"),
         ("firmware", {"revision": "main"}, "full firmware revision"),
+        ("firmware", {"revision": "HEAD" + "^0" * 18}, "full firmware revision"),
+        ("services", {"digest": "0" * 64}, "server implements another service contract"),
     ],
 )
 def test_wrong_lock(tmp_path: Path, section: str, values: dict[str, str], reason: str) -> None:
     with pytest.raises(Mismatch, match=reason):
         firmware.prepare(changed_lock(tmp_path, section, **values))
+
+
+def test_the_digest_of_a_tag_is_no_revision(tmp_path: Path) -> None:
+    def git(*args: str) -> str:
+        who = ("-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "tag.gpgSign=false")
+        return firmware.git(tmp_path, *who, "-c", "commit.gpgSign=false", *args).decode().strip()
+
+    git("init", "-q")
+    git("commit", "-q", "--allow-empty", "-m", "one")
+    git("tag", "-a", "-m", "one", "one")
+    with pytest.raises(Mismatch, match="has no commit"):
+        firmware.materialize(tmp_path, git("rev-parse", "one"), tmp_path / "tree")
 
 
 def test_missing_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -52,6 +68,15 @@ def test_firmware_of_another_contract(sim: Build, tmp_path: Path) -> None:
     source, contract = sim.tree / "tests/harness/contract", tmp_path / "tests/harness/contract"
     shutil.copytree(source, contract)
     firmware.check_contract(lock, tmp_path)
+    release = contract / "services/vectors/release.json"
+    carried = release.read_bytes()
+    release.write_bytes(carried + b"\n")
+    with pytest.raises(Mismatch, match=r"release\.json differs"):
+        firmware.check_contract(lock, tmp_path)
+    release.unlink()
+    with pytest.raises(Mismatch, match="lacks a service vector"):
+        firmware.check_contract(lock, tmp_path)
+    release.write_bytes(carried)
     vector = contract / "v1/vectors/fencing.json"
     vector.write_bytes(vector.read_bytes() + b"\n")
     with pytest.raises(Mismatch, match=r"fencing\.json differs"):
@@ -59,11 +84,28 @@ def test_firmware_of_another_contract(sim: Build, tmp_path: Path) -> None:
     vector.unlink()
     with pytest.raises(Mismatch, match="different vector files"):
         firmware.check_contract(lock, tmp_path)
+    shutil.copytree(source / "v1/vectors", contract / "v1/vectors", dirs_exist_ok=True)
     theirs = json.loads((contract / "lock.json").read_text())
+    services = theirs["services"]
+    theirs["services"] = services | {"digest": "0" * 64}
+    (contract / "lock.json").write_text(json.dumps(theirs))
+    with pytest.raises(Mismatch, match="firmware implements another service contract"):
+        firmware.check_contract(lock, tmp_path)
+    theirs["services"] = services
     theirs["schema"]["digest"] = "0" * 64
     (contract / "lock.json").write_text(json.dumps(theirs))
     with pytest.raises(Mismatch, match="firmware implements another contract"):
         firmware.check_contract(lock, tmp_path)
+
+
+def test_a_shrunken_stage_is_noticed(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(os, "environ", {"PYTEST_ADDOPTS": "--ignore-glob=*", "PYTEST_PLUGINS": "x"})
+    stage.isolate()
+    assert os.environ == {"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
+    everything = [f"{name}::test" for name in stage.absent([])]
+    assert "tests/integration/interop/check_gate.py::test" in everything
+    assert set(stage.PYTHON_VECTORS) < set(stage.absent([])) and stage.absent(everything) == []
+    assert stage.absent(everything[1:]) == [everything[0].partition("::")[0]]
 
 
 def test_replaced_program(tmp_path: Path) -> None:
@@ -176,6 +218,71 @@ def test_the_observer_sees_a_violation(sent: list[object], reason: str | None) -
         return
     with pytest.raises(Exception, match=reason):
         tell(sender, sent[-1])
+
+
+TURN: Message = {"turn": 1}
+PLAYOUT: Message = {"type": "playout", "stream": 2, "accepted": 1, "played": 0, "queued_ms": 20}
+PLAYOUT |= {"underruns": 0, "drained": False}
+ANSWERED: list[tuple[str, Message | bytes]] = [
+    ("S", {"type": "transcript", "text": "?", "final": True} | TURN),
+    ("S", {"type": "reply_begin", "kind": "answer"} | TURN),
+    ("S", {"type": "media_begin", "stream": 2, "role": "answer"} | TURN),
+    ("S", packet(0, 0, 2)),
+    ("D", PLAYOUT | TURN),
+]
+EMPTY: list[tuple[str, Message | bytes]] = [
+    ("S", {"type": "turn_end", "outcome": "empty", "next": "idle"} | TURN),
+    ("D", {"type": "wake_event", "turn": 2, "source": "button", "greeting": True}),
+]
+
+
+@pytest.mark.parametrize("known", [ANSWERED, EMPTY], ids=["answered", "next turn"])
+def test_a_crossing_ends_when_the_sender_knows(known: list[tuple[str, Message | bytes]]) -> None:
+    call = Call()
+
+    def tell(who: str, m: Message | bytes) -> None:
+        raw = m if isinstance(m, bytes) else json.dumps({"v": 1, "sid": "s"} | m).encode()
+        call.read(who, BINARY if isinstance(m, bytes) else TEXT, raw)
+
+    for who, m in (("S", ACK), ("D", OPEN), ("D", UPLOAD[0])):
+        tell(who, m)
+    tell("S", CLOSE | {"packets": 1, "samples": 320})
+    tell("D", packet(1, 320))  # Crosses the close.
+    for who, m in known[:-1]:
+        tell(who, m)
+    tell("D", packet(2, 640))  # Still does.
+    tell(*known[-1])
+    with pytest.raises(AssertionError, match="stale media|without its stream"):
+        tell("D", packet(3, 960))
+
+
+@pytest.mark.asyncio
+async def test_a_fault_survives_the_end_of_the_relay(monkeypatch: pytest.MonkeyPatch) -> None:
+    """One pump has found it, and the relay ends while the other one still runs."""
+    found = asyncio.Event()
+
+    async def pump(self: Relay, call: Call, sender: str, reader: asyncio.StreamReader) -> None:
+        if sender == "S":
+            await asyncio.Event().wait()
+        found.set()
+        raise AssertionError("the robot broke the protocol")
+
+    monkeypatch.setattr(Relay, "_pump", pump)
+    async with serving() as server:
+        relay, silent = Relay(server, Plan()), asyncio.StreamReader()
+        task = asyncio.create_task(relay._join(Call(), silent, silent))
+        relay._tasks.add(task)
+        await found.wait()
+        await relay.end()
+    assert task.cancelled() and relay.faults == ["AssertionError: the robot broke the protocol"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("providers", ["probed_doubles", "probed_script"])
+async def test_the_server_stays_on_loopback(providers: str) -> None:
+    """These sets try another address and start only if the hook of the server refuses it."""
+    async with serving(f"tests.integration.interop.scripted:{providers}"):
+        pass
 
 
 def test_this_stage_stays_on_loopback() -> None:

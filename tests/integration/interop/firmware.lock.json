@@ -7,5 +7,9 @@
     "revision": "v1.0",
     "schema": "5da8255984d1b8958cba6cad7c2756659f00225efa37668fb795c3a41858f7f0",
     "vectors": "0dece249a408a9c69dda073cdedbc7f13d728fbb31d221aa88bdc3f816c6b983"
+  },
+  "services": {
+    "revision": "services-v1.0",
+    "digest": "9e31d51a27a6d7c547c807f6cfcab8932a9ac462523df5397826f4cd0d232adc"
   }
 }

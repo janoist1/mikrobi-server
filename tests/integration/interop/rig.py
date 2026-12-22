@@ -23,6 +23,7 @@ from typing import Any, Protocol
 from tests.integration.interop.firmware import LOCK, ROOT, environment
 from tests.integration.interop.scripted import write_clip
 
+DOUBLES = "tests.integration.interop.scripted:doubles"
 READY_S = 30
 STOP_S = 10
 TALK_S = 40
@@ -117,7 +118,7 @@ async def _stop(process: Process) -> None:
 
 
 @asynccontextmanager
-async def serving(providers: str = "doubles", households: int = 4) -> AsyncIterator[Server]:
+async def serving(providers: str = DOUBLES, households: int = 4) -> AsyncIterator[Server]:
     """`python -m addon.v1` with its own ready line. It has to end in order, without a failure."""
     process = await asyncio.create_subprocess_exec(
         *(sys.executable, "-m", "addon.v1", "--providers", providers),

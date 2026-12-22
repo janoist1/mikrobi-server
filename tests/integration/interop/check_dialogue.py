@@ -7,7 +7,7 @@ import pytest
 from tests.integration.interop.firmware import Build
 from tests.integration.interop.relay import Call, relaying
 from tests.integration.interop.rig import Run, serving, talk
-from tests.integration.interop.scripted import LONG, SHORT, played
+from tests.integration.interop.scripted import LONG, OWN, SHORT, played, question
 
 pytestmark = pytest.mark.asyncio
 
@@ -39,7 +39,8 @@ def check_counts(run: Run, call: Call) -> None:
 
 
 async def test_dialogue_in_every_profile(sim: Build) -> None:
-    """A greeting, a short, a long and an empty turn. Four households at the same time."""
+    """A greeting, a short, a long and an empty turn. Four households at the same time, and each
+    robot shows and plays the texts of its own."""
     steps = ["wait online", "greet", "wait playing", "wait idle"]
     for clip in ("c3", "c31", "c3"):
         steps += [f"talk {clip}", "wait idle"]
@@ -53,7 +54,7 @@ async def test_dialogue_in_every_profile(sim: Build) -> None:
         calls = {(call.ack["up"], call.ack["down"]): call for call in relay.calls}
         assert len(relay.calls) == len(calls) == len(PROFILES), "a connection too many"
         assert len({call.ack["sid"] for call in relay.calls}) == len(PROFILES)
-    for run, (_, _, selected) in zip(runs, PROFILES, strict=True):
+    for run, (_, _, selected), own in zip(runs, PROFILES, OWN, strict=True):
         call = calls[selected]
         run.check(
             sessions=1,
@@ -61,17 +62,16 @@ async def test_dialogue_in_every_profile(sim: Build) -> None:
             turns_empty=1,
             transcripts=2,
             replies_sounded=3,
-            played_samples=played(GREETING, SHORT, LONG),
+            played_samples=played(GREETING, SHORT, own, LONG, own),
         )
         check_counts(run, call)
         ends = [m["samples"] for m in call.sent("S", "media_end")]
-        assert ends == [played(GREETING), played(SHORT), played(LONG)]
+        assert ends == [played(GREETING), played(SHORT, own), played(LONG, own)]
+        texts = [m["text"] for m in call.sent("S", "transcript")]
+        assert texts == [f"{question(3)} {own}", f"{question(31)} {own}"]
         flow = [m["type"] for who, m in call.log if who == "S" and m["type"] != "media"]
         answered = ["listen_close", "transcript", *REPLY]
         assert flow == ["hello_ack", *REPLY, *answered, *answered, *EMPTY]
-    # Two robots decode the same packets with the same codec.
-    digests = [run.report["played_digest"] for run in runs]
-    assert digests[0] == digests[3] != digests[1] == digests[2]
 
 
 def flags(up: str, down: str) -> tuple[str, ...]:
@@ -90,6 +90,8 @@ async def test_manual_capture_with_padded_ends(sim: Build) -> None:
         runs = await asyncio.gather(*map(press, range(4)))
         for run in runs:
             run.check(turns_completed=1, uploads=1)
+        # Four robots decode the same reply with the same codec.
+        assert len({run.report["played_digest"] for run in runs}) == 1
         padded = {"D": 0, "S": 0}
         for call in relay.calls:
             (close,) = call.sent("D", "listen_close")
