@@ -180,6 +180,12 @@ critical_patterns = [
 ]
 "mikrobi.adapters.__init__" = []
 "mikrobi.adapters.v1" = ["dataclasses.dataclass", "enum.Enum", "json.dumps", "json.loads"]
+"mikrobi.adapters.v1.media" = [
+    "dataclasses.dataclass",
+    "mikrobi.__init__",
+    "mikrobi.media.codec",
+    "mikrobi.media.input",
+]
 "mikrobi.adapters.v1.control" = ["json.loads", "math.isfinite"]
 "mikrobi.adapters.v1.hello" = [
     "asyncio.CancelledError",
