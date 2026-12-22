@@ -1,5 +1,5 @@
 {
-  "service_revision": "services-v1.0-rc7",
-  "voice_digest": "c20f224cd3024b11d58c7b6bc6cffc82da84a5d4eddd9141a616b6e46d327aa1",
-  "digest": "92e49c5a07c4a3a886fbd8e47250558995cd0bc047043978d9eccea4dcfe9709"
+  "service_revision": "services-v1.0",
+  "voice_digest": "5da8255984d1b8958cba6cad7c2756659f00225efa37668fb795c3a41858f7f0",
+  "digest": "9e31d51a27a6d7c547c807f6cfcab8932a9ac462523df5397826f4cd0d232adc"
 }

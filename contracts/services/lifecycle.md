@@ -1,4 +1,4 @@
-# PR-016 · services-v1.0-rc7
+# PR-016 · services-v1.0
 
 These rules supplement [Device services](../../docs/PROTOCOL.md#device-services)
 and [ENV-1 through ENV-5](../v1/lifecycle.md). Each durable transition is a

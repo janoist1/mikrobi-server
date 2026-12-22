@@ -1,4 +1,4 @@
-# PR-016 · services-v1.0-rc7
+# PR-016 · services-v1.0
 
 Use [Device services](../../docs/PROTOCOL.md#device-services) and the numbered
 [lifecycle](lifecycle.md) together. Only synthetic examples are present. No
