@@ -11,7 +11,6 @@ from typing import Any
 import pytest
 from aiohttp import TCPConnector, connector
 
-from mikrobi.providers.cancel.qualify import Census
 from mikrobi.providers.cancel.report import Report
 from mikrobi.sessions.core.ports import Frame
 from tests.sv_006.test_session import Peer
@@ -64,10 +63,9 @@ class Robot(Peer):
 class WireWorld(World):
     foreign: set[asyncio.Task[Any]]
 
-    def census(self) -> Census:
+    def declared(self) -> set[asyncio.Task[Any]]:
         # The far end of the provider connection runs on this loop too.
-        census = super().census()
-        return replace(census, work=census.work - sum(not task.done() for task in self.foreign))
+        return super().declared() | self.foreign
 
     def block(self) -> None:
         if self.case.blocked:

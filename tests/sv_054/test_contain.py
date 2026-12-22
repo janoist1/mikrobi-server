@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from typing import Any
 
 import pytest
 
@@ -54,7 +55,10 @@ class Finishing(Phantom):
 
 
 def in_turn(
-    work: Callable[[World, pool.Workers, Fence], Awaitable[None]], child: type[Phantom] = Phantom
+    work: Callable[[World, pool.Workers, Fence], Awaitable[None]],
+    child: type[Phantom] = Phantom,
+    *,
+    loaded: bool = True,
 ) -> tuple[World, BaseException | None, bool]:
     """Run work as the only member of a live turn. Return its error and if the turn lived on."""
     worlds: list[World] = []
@@ -89,7 +93,8 @@ def in_turn(
         return error, live
 
     with pytest.MonkeyPatch.context() as patch:
-        (error, live), _ = run(scenario)
+        late_us, pass_us = (LATE_US, PASS_US) if loaded else (0, 0)
+        (error, live), _ = run(scenario, late_us=late_us, pass_us=pass_us)
     return worlds[0], error, live
 
 
@@ -132,4 +137,102 @@ def test_busy_provider_class_is_refused() -> None:
         assert workers.usage == (0, 0)
 
     _, error, live = in_turn(second)
+    assert error is None and live
+
+
+def markers(world: World) -> set[str]:
+    return {name for name in world.session.trace.markers if "_cancel_" in name}
+
+
+def test_abort_before_the_child_starts_marks_nothing() -> None:
+    started: list[Phantom] = []
+
+    class Noted(Phantom):
+        def start(self) -> None:
+            started.append(self)
+            super().start()
+
+    async def withdrawn(world: World, workers: pool.Workers, fence: Fence) -> None:
+        world.loop.call_soon(world.session.peer_cancel, fence, "ack")
+        await call(world, workers, fence)
+
+    world, error, live = in_turn(withdrawn, Noted)
+    assert isinstance(error, asyncio.CancelledError) and not live
+    assert not started and not markers(world)
+
+
+def test_cancelled_caller_leaves_after_the_exit() -> None:
+    """The pool gives a native call 5 ms before it kills. Under full load the exit is then
+    too late for the pool, which fails the turn as in the test of the child that stays."""
+
+    async def limited(world: World, workers: pool.Workers, fence: Fence) -> None:
+        with pytest.raises(TimeoutError):
+            async with asyncio.timeout(0.05):
+                await call(world, workers, fence)
+        assert workers.usage == (0, 0)
+        hook = world.session.on_cancel(fence, "asr", lambda _: None)
+        assert hook is not None and hook.release()
+
+    world, error, live = in_turn(limited, loaded=False)
+    assert error is None and live
+    assert not markers(world)
+
+
+def test_repeated_cancellation_does_not_leave_the_child() -> None:
+    async def impatient(world: World, workers: pool.Workers, fence: Fence) -> None:
+        task = asyncio.create_task(call(world, workers, fence))
+        await world.clock.delay(50_000)
+        for _ in range(3):
+            assert task.cancel()
+            await asyncio.sleep(0)
+        assert workers.usage == (0, 1)
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert workers.usage == (0, 0)
+
+    _, error, live = in_turn(impatient, loaded=False)
+    assert error is None and live
+
+
+def test_abort_while_a_cancelled_caller_waits_is_marked() -> None:
+    async def crossed(world: World, workers: pool.Workers, fence: Fence) -> None:
+        world.loop.call_later(0.03, world.session.peer_cancel, fence, "ack")
+        async with asyncio.timeout(0.03):
+            await call(world, workers, fence)
+
+    world, _, live = in_turn(crossed)
+    assert not live and world.session.trace.markers["server_asr_cancel_dispatched"] is not None
+
+
+class Kept(Phantom):
+    """The kernel does not report the exit in time."""
+
+    def kill(self) -> None:
+        self._loop.arrive(300_000, self._gone.set)
+
+
+def test_caller_leaves_a_child_that_stays_to_the_turn() -> None:
+    async def limited(world: World, workers: pool.Workers, fence: Fence) -> None:
+        async with asyncio.timeout(0.05):
+            await call(world, workers, fence)
+
+    world, _, live = in_turn(limited, Kept)
+    assert not live and world.session.trace.markers["server_asr_cancel_dispatched"] is not None
+
+
+def test_provider_class_taken_during_the_start_is_refused() -> None:
+    async def second(world: World, workers: pool.Workers, fence: Fence) -> None:
+        admission = workers.bind(world.session)
+        acquire = admission.try_acquire
+
+        def crossed(*args: Any) -> pool.Lease | None:
+            assert world.session.on_cancel(fence, "asr", lambda _: None)
+            return acquire(*args)
+
+        admission.try_acquire = crossed  # type: ignore[method-assign, assignment]
+        with pytest.raises(ContainmentError, match="provider unavailable"):
+            await contained(world.session, admission, fence, "asr", 1_000_000, blocking)
+        assert workers.usage == (0, 0)
+
+    _, error, live = in_turn(second, loaded=False)
     assert error is None and live

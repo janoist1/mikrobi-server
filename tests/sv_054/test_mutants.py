@@ -37,7 +37,9 @@ EXPECTED = {
     Fault.THREAD: FOREVER,
     Fault.PREWARMED: FOREVER,
     Fault.CHILD: FOREVER,
-    Fault.LOOKUPS: FOREVER,
+    Fault.WOKEN: FOREVER,
+    Fault.LOOKUP: FOREVER,
+    Fault.RESOLVER: FOREVER,
     Fault.CLEANUP: ["turn join after 1[12]0000 us"],
     Fault.LATE_RESULT: STALE,
     Fault.LATE_FRAME: STALE,
@@ -53,7 +55,9 @@ def test_faulty_hook_fails(provider: str, fault: Fault, trigger: str) -> None:
     own = trigger == "provider"
     stalls = ((provider, STAGES[provider]),) if own else ALL.stages
     case = Case(stalls, trigger=trigger, faulty=provider, fault=fault)
-    report, _, _ = judge(case)
+    report, world, _ = judge(case)
+    # The late result really got past the fence. It was not merely attempted.
+    assert world.heard == (["késő"] if fault is Fault.LATE_RESULT else [])
     if cuts_itself(case):
         assert not report.failures and report.stops[0].dispatched_us == 0
         return

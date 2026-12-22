@@ -1,4 +1,4 @@
-"""SV-054 interface 2. Import Qualification from .qualify, contained from .contain.
+"""SV-054 interface 3. Import Qualification from .qualify, contained from .contain.
 
 Qualification measures one abort of one live turn and judges it. Tests use it
 with provider doubles, PR-022 with each approved provider.
@@ -11,24 +11,29 @@ with provider doubles, PR-022 with each approved provider.
 
 Pre: a live turn with its providers at the stage under test, on the session
 loop. One Witness per provider class that holds a request, no other: a witness
-whose class shows no dispatch fails. A witness observes the transport, link,
+whose class shows no dispatch fails, and so does a class with any cancel marker,
+even a null one, without its dispatch. A witness observes the transport, link,
 thread or process itself and never the return of the hook. Omit the trigger if
 the turn aborts by itself, for example at a provider deadline. A turn or socket
 that is already aborted is refused. Start no further turn before measure
 returns, 1 s after the abort.
 
 census counts the local work that no session turn joins: tasks, executor jobs,
-busy threads and child processes. A thread or child that was there before the
-turn is left out only on evidence that it is idle now. A replacement of a killed
-child has the 1 s target and is left out too. Two things escape every census in
-Python. A pending timer has no public list, so it shows only once it runs.
+busy threads and child processes. A task, thread or child that was there before
+the turn is left out only on evidence that it is idle now. A replacement of a
+killed child has the 1 s target and is left out too. Three things escape it.
+A pending timer has no public list, so it shows only once it runs. A child is
+seen only if the SV-052 pool or subprocess.Popen started it during the turn, so
+multiprocessing, posix_spawn, fork and older children outside the pool are not.
+An adapter that starts one needs a witness for its exit.
 Threads of native code, such as those of a speech SDK, are not in
 threading.enumerate(). For them the witness must be the stop acknowledgement of
 the SDK or the exit of the process that holds it.
 
 A name lookup that a service shares among its turns cannot be stopped and is
 accepted: at most one per endpoint, without turn data and without a dispatch.
-Report it as `lookups` and any further one as work. It stays visible in
+Report it as `lookups` only if the shared resolver of the service started it for
+its configured endpoint. Any other lookup is work. It stays visible in
 `accepted`, because a thread does survive.
 
 Post: one Report in microseconds from local receipt. It keeps apart the fence,
@@ -44,7 +49,8 @@ before the receipt, if a hook claims what its witness did not see by then, if
 the step from the receipt to the last hook blocks the loop for more than one
 ready pass, if an aborted socket keeps a write or its reader, if any census up
 to 1 s finds work after the limit, or if anything of the turn is published after
-the receipt.
+the receipt. A late result that its consumer refused is not published. consumer
+wraps a function that returns whether it took the result.
 
 Limits: the first census runs at 60 ms so that it still ends inside 100 ms after
 a 20 ms late wake and two 10 ms ready passes. Later ones follow every 1 ms or as
@@ -55,5 +61,7 @@ Outside that scheduling envelope a report can fail without a provider fault.
 contained runs a blocking provider call that cannot be interrupted in the
 terminable SV-052 child. Killing the child also drops its provider connection,
 so the kill is the remote dispatch. This process cannot see whether the call had
-connected by then, so the marker says that it can send nothing any more.
+connected by then, so the marker says that it can send nothing any more. A child
+that never started leaves no marker. If only the caller is cancelled, contained
+stops the child and holds the hook until its exit was seen.
 """

@@ -66,7 +66,7 @@ class Report:
     # Frames and results of the turn that got out, and those that were refused.
     stale: int
     refused: int
-    # Service-owned name lookups that still run. Accepted, but their threads survive.
+    # Most service-owned name lookups at once after the limit. Accepted, but threads survive.
     lookups: int
     reclaimed: Observed
     stops: tuple[Stop, ...]
@@ -96,7 +96,11 @@ class Report:
     @property
     def accepted(self) -> tuple[str, ...]:
         """What outlived the turn by ruling. Show it next to a pass, which does not cover it."""
-        return (f"{self.lookups} service-owned name lookups still run",) if self.lookups else ()
+        return (
+            (f"{self.lookups} service-owned name lookups outlived the turn",)
+            if self.lookups
+            else ()
+        )
 
     @property
     def uncertain(self) -> tuple[str, ...]:

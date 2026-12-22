@@ -10,7 +10,9 @@ import ssl
 import sys
 from collections.abc import Callable
 from dataclasses import replace
+from math import ceil
 from pathlib import Path
+from statistics import median
 from tempfile import TemporaryDirectory
 
 from mikrobi.providers.cancel.report import Report
@@ -51,12 +53,29 @@ def tls(run: Path) -> tuple[ssl.SSLContext, ssl.SSLContext]:
     return client, server
 
 
+def last(times: list[int | None]) -> int | None:
+    """The last of the applicable classes, unavailable if one of them is."""
+    seen = [us for us in times if us is not None]
+    return max(seen) if seen and len(seen) == len(times) else None
+
+
+def summary(times: list[int | None]) -> str:
+    """The statistics of contracts/metrics: the mean of the middle pair, nearest ranks and
+    no substitute for a missing observation."""
+    valid = sorted(us for us in times if us is not None)
+    count = f"valid={len(valid)}/{len(times)} missing={len(times) - len(valid)}"
+    if not valid:
+        return f"{count} p50=null p95=null p99=null max=null"
+    tails = [valid[ceil(len(valid) * p / 100) - 1] for p in (95, 99)]
+    return f"{count} p50={median(valid):.10g} p95={tails[0]} p99={tails[1]} max={valid[-1]}"
+
+
 def values(report: Report) -> dict[str, int | None]:
     return {
         "fence": report.fenced_us,
         "join": report.joined_us,
-        "dispatch": max((s.dispatched_us or 0 for s in report.stops), default=0),
-        "exit": max((s.exited_us or 0 for s in report.stops), default=0),
+        "dispatch": last([stop.dispatched_us for stop in report.stops]),
+        "exit": last([stop.exited_us for stop in report.stops]),
         "socket": report.released_us,
         "teardown": report.teardown_us,
         "quiet": report.quiet_us,
@@ -88,9 +107,7 @@ def show(name: str, load: str, reports: list[Report], worst: Loop, outside: int)
     )
     rows = [values(report) for report in reports]
     for step in rows[0]:
-        times = sorted(row[step] or 0 for row in rows)
-        at = [times[min(len(times) - 1, len(times) * p // 100)] for p in (50, 95, 99)]
-        print(f"    {step:8} p50={at[0]} p95={at[1]} p99={at[2]} max={times[-1]}")
+        print(f"    {step:8} {summary([row[step] for row in rows])}")
     for failures in failed[:3]:
         print("   ", *failures, sep=" | ")
     return len(failed)

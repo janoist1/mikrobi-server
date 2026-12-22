@@ -366,6 +366,8 @@ critical_patterns = [
 ]
 "mikrobi.providers" = ["asyncio.CancelledError", "asyncio.timeout", "typing.Protocol"]
 "mikrobi.providers.cancel" = [
+    "asyncio.CancelledError",
+    "asyncio.get_running_loop",
     "collections.abc.Callable",
     "collections.abc.Mapping",
     "dataclasses.dataclass",

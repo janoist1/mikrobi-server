@@ -1,10 +1,15 @@
 """The rules of the report at their boundaries, and the refusals of the probe."""
 
+import asyncio
+from collections.abc import Callable
 from dataclasses import replace
 
 import pytest
 
 from mikrobi.providers.cancel.report import UNKNOWN, Report, Stop
+from mikrobi.sessions.core.ports import Frame
+from tests.sv_006.test_session import Peer
+from tests.sv_054.native import last, summary
 from tests.sv_054.scenario import Case, World, judge
 from tests.sv_054.stages import Trail
 
@@ -102,7 +107,7 @@ def test_steps_of_a_provider_before_the_receipt() -> None:
 def test_lookups_are_listed_and_do_not_fail() -> None:
     report = replace(GOOD, lookups=2)
     assert report.failures == ()
-    assert report.accepted == ("2 service-owned name lookups still run",)
+    assert report.accepted == ("2 service-owned name lookups outlived the turn",)
     assert GOOD.accepted == ()
 
 
@@ -139,3 +144,109 @@ def test_nothing_to_abort(monkeypatch: pytest.MonkeyPatch) -> None:
         judge(Case((("asr", "final"),)))
     # The gateway's own task group wraps whatever ends its scope.
     assert raised.group_contains(RuntimeError, match="^no abort to measure$")
+
+
+@pytest.mark.parametrize("marker", ["acknowledged", "completed"])
+def test_any_marker_makes_a_class_applicable(monkeypatch: pytest.MonkeyPatch, marker: str) -> None:
+    """Also a null one: then the aggregate dispatch of the trace is unavailable too."""
+    measure = World.measure
+
+    async def expecting(world: World) -> Report:
+        world.session.trace.expect((f"server_tts_cancel_{marker}",))
+        return await measure(world)
+
+    monkeypatch.setattr(World, "measure", expecting)
+    report, world, _ = judge(Case((("model", "body"),)))
+    assert world.session.trace.markers["server_cancel_dispatch_complete"] is None
+    assert report.failures == (
+        "tts dispatch marker never happened",
+        "tts dispatch never happened",
+        "tts worker exit never happened",
+    )
+
+
+def test_late_result_that_the_session_refuses_is_not_stale(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    measure = World.measure
+
+    async def late(world: World) -> Report:
+        world.loop.call_later(0.15, world.published, world.fence, "késő")
+        return await measure(world)
+
+    monkeypatch.setattr(World, "measure", late)
+    report, world, _ = judge(Case((("model", "body"),)))
+    assert not report.failures and (report.stale, report.refused) == (0, 1)
+    assert "késő" not in world.peer.sent
+
+
+@pytest.mark.parametrize("trigger", ["local", "provider"])
+def test_socket_that_the_ack_limit_aborts_at_the_last_census(trigger: str) -> None:
+    """The peer owes its ack 1 s after the commit. On an idle loop that is the same instant,
+    and in which order the two timers fire depends on who found the abort."""
+    report, world, _ = judge(Case((("asr", "final"),), trigger=trigger), late_us=0, pass_us=0)
+    assert world.peer.closed == [1011] or trigger == "local"
+    assert not report.failures
+
+
+def test_lookup_that_ends_before_the_last_census_is_listed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    measure = World.measure
+
+    async def answered(world: World) -> Report:
+        def answer() -> None:
+            world.release.set()
+            for job in world.loop.jobs:
+                job.done.wait()
+
+        world.loop.call_later(0.5, answer)
+        return await measure(world)
+
+    monkeypatch.setattr(World, "measure", answered)
+    report, _, _ = judge(Case((("model", "lookup"),)))
+    assert not report.failures and report.lookups == 1
+
+
+def test_statistics_of_the_measurement() -> None:
+    """As contracts/metrics/README.md has them."""
+    times: list[int | None] = [100 * n for n in range(20, 0, -1)]
+    assert summary(times) == "valid=20/20 missing=0 p50=1050 p95=1900 p99=2000 max=2000"
+    assert summary([3, None, 1]) == "valid=2/3 missing=1 p50=2 p95=3 p99=3 max=3"
+    assert summary([None]) == "valid=0/1 missing=1 p50=null p95=null p99=null max=null"
+    assert (last([1, 3, 2]), last([1, None]), last([])) == (3, None, None)
+
+
+class Hasty(Peer):
+    """Its transport goes in the instant of the commit, and the drain ends 20 ms later."""
+
+    world: World
+
+    async def send(
+        self, frame: Frame, allowed: Callable[[], bool], committed: Callable[[], None]
+    ) -> None:
+        await super().send(frame, allowed, committed)
+        if frame == "ack":
+            clock = self.world.clock
+            self.world.probe.abort(1011)
+            end = clock.now + 20_000
+            while clock.now < end:
+                try:
+                    await clock.delay(end - clock.now)
+                except asyncio.CancelledError:
+                    continue  # Its session stops the writer, not the transport.
+
+
+def test_abort_in_the_instant_of_the_commit_is_not_the_settlement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    block, peer = World.block, Hasty()
+
+    def known(world: World) -> None:
+        peer.world = world
+        block(world)
+
+    monkeypatch.setattr(World, "block", known)
+    report, _, _ = judge(Case((("model", "body"),)), late_us=0, pass_us=0, peer=peer)
+    assert not report.failures and report.settled_us == report.released_us == 0
+    assert report.teardown_us == 20_000

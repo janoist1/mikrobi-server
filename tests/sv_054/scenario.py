@@ -11,6 +11,8 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from enum import Enum
 from functools import partial
+from typing import Any, cast
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -20,6 +22,7 @@ from mikrobi.providers.asr.worker import AzureConfig, WorkerRecognizer
 from mikrobi.providers.cancel.qualify import Census, Qualification, Traffic, Witness
 from mikrobi.providers.cancel.report import Report
 from mikrobi.providers.gateway.client import Config, Gateway, open_gateway
+from mikrobi.providers.gateway.resolver import Resolver
 from mikrobi.providers.tts.azure import AzureSynthesizer, open_azure
 from mikrobi.runtime_workers import pool
 from mikrobi.runtime_workers.process import Child, prewarm
@@ -50,8 +53,10 @@ class Fault(Enum):
     JOB = "the hook leaves an executor job behind"
     THREAD = "the hook leaves a thread behind"
     PREWARMED = "the hook leaves a call in a thread that was there before the turn"
+    WOKEN = "the hook gives a task from before the turn work that does not end"
     CHILD = "the hook leaves a child process behind"
-    LOOKUPS = "the hook starts a second lookup of the same host"
+    LOOKUP = "the hook looks up an endpoint of the service past its resolver"
+    RESOLVER = "the hook has a resolver look up a host that is no endpoint"
     CLEANUP = "the work needs three nested cleanup awaits"
     LATE_RESULT = "a callback publishes a result after the fence"
     LATE_FRAME = "a callback writes to the socket after the fence"
@@ -147,6 +152,8 @@ class World:
         self.session = Turn(self.probe, self.clock, admission, is_current, 20, 512)
         self.session.world = self
         self.published = self.probe.consumer(self.session.send)
+        self.heard: list[str] = []
+        self.woken = asyncio.Event()
         self.trails = {
             name: Trail(
                 self.clock, f"op-{name}", slow=name == case.faulty and case.fault is Fault.SLOW
@@ -154,13 +161,23 @@ class World:
             for name, _ in case.stages
         }
 
-    def census(self) -> Census:
+    def declared(self) -> set[asyncio.Task[Any]]:
         """The session joins or bounds its own tasks. The replacement of a killed child
         has the 1 s target."""
         session = self.session
-        return self.counting.take(
-            (*session._group._tasks, *session._running, *self.workers._warming)
-        )
+        return {*session._group._tasks, *session._running, *self.workers._warming}
+
+    def census(self) -> Census:
+        return self.counting.take(self.declared())
+
+    def hear(self, _: Fence, text: str) -> bool:
+        """A consumer behind the session that forgot to ask whether the turn is live."""
+        self.heard.append(text)
+        return True
+
+    async def parked(self) -> None:
+        await self.woken.wait()
+        await self.clock.delay(5_000_000)
 
     def spoil(self, dispatch: Callable[[int], None], us: int) -> None:
         fault, loop = self.case.fault, self.loop
@@ -172,7 +189,8 @@ class World:
             if fault is Fault.BLOCKS:
                 loop.burn(40_000)
             elif fault is Fault.LATE_RESULT:
-                loop.call_later(0.05, self.published, self.fence, "késő")
+                late = self.probe.consumer(self.hear)
+                loop.call_later(0.05, late, self.fence, "késő")
             elif fault is Fault.LATE_FRAME:
                 self._left = loop.create_task(self.probe.send(PACKET, lambda: True, lambda: None))
             else:
@@ -195,11 +213,25 @@ class World:
         elif fault is Fault.THREAD:
             threading.Thread(target=self.release.wait).start()
         elif fault is Fault.PREWARMED:
-            self.sdk.submit(self.release.wait)
-        elif fault is Fault.LOOKUPS:
+            begun = threading.Event()
+
+            def call() -> None:
+                begun.set()
+                self.release.wait()
+
+            self.sdk.submit(call)
+            begun.wait()
+        elif fault is Fault.WOKEN:
+            self.woken.set()
+        elif fault is Fault.LOOKUP:
             self.hang_lookups()
-            for _ in range(2):
-                loop.run_in_executor(None, socket.getaddrinfo, "twice.invalid", 443)
+            [host, *_] = self.endpoints
+            loop.run_in_executor(None, socket.getaddrinfo, host, 443)
+        elif fault is Fault.RESOLVER:
+            self.hang_lookups()
+            resolver = Resolver(cast(asyncio.TaskGroup, loop))
+            self._asked = loop.create_task(resolver.resolve("other.invalid", 443))
+            loop.call_soon(self._asked.cancel)  # Only the lookup stays, as after a cancelled turn.
         elif fault is Fault.CHILD and loop.wall:
             code = "import time; time.sleep(3)"
             self.processes.append(subprocess.Popen([sys.executable, "-c", code]))
@@ -281,6 +313,11 @@ class World:
         ):
             yield Services(gateway, speech, workers)
 
+    @property
+    def endpoints(self) -> frozenset[str]:
+        hosts = (urlsplit(url).hostname for url in (self.endpoint.endpoint, SPEECH.url))
+        return frozenset(host for host in hosts if host)
+
     def hang_lookups(self) -> None:
         def hang(*args: object, **kwargs: object) -> list[object]:
             self.release.wait()
@@ -324,8 +361,9 @@ class World:
         made = stages.dial(self.patch, lines) if lines else []
         async with self.services() as services, self.session.open():
             self.workers = services.workers
-            reader = asyncio.create_task(self.read())
-            self.counting = Counting(self.loop, self.patch, self.children)
+            reader, parked = asyncio.create_task(self.read()), asyncio.create_task(self.parked())
+            await asyncio.sleep(0)  # Both wait for work now, as the census has to find them.
+            self.counting = Counting(self.loop, self.patch, self.children, self.endpoints)
             works = {
                 name: stages.held(self.trails[name], self.work(name, stage, services))
                 for name, stage in self.case.stages
@@ -353,6 +391,7 @@ class World:
                         line.drop()  # An adapter that only closes would wait for ever.
                 self.usable = not self.peer.closed
                 self.session.close()
+                parked.cancel()
                 self.after()
                 await asyncio.wait([reader])
                 for process in self.processes:

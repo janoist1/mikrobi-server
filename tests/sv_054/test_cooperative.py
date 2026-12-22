@@ -122,7 +122,7 @@ def test_shared_lookup_is_accepted_but_listed(trigger: str) -> None:
         report, _, _ = judge(Case(stalls, trigger=trigger))
         assert not report.failures and not report.stops
         assert report.lookups == len(stalls)
-        assert report.accepted == (f"{len(stalls)} service-owned name lookups still run",)
+        assert report.accepted == (f"{len(stalls)} service-owned name lookups outlived the turn",)
 
 
 def test_provider_word_is_reported_only_if_exposed() -> None:

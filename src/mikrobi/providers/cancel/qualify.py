@@ -6,7 +6,7 @@ from enum import Enum
 from typing import Protocol
 
 from mikrobi.metrics.trace import PROVIDERS, Trace
-from mikrobi.providers.cancel.report import UNKNOWN, Observed, Report, Stop
+from mikrobi.providers.cancel.report import TEARDOWN_US, UNKNOWN, Observed, Report, Stop
 from mikrobi.sessions.core.ports import Clock, Effect, Frame, Socket, wait_until
 from mikrobi.sessions.core.session import REMOTE_US, Session
 from mikrobi.sessions.core.writer import ABORT_US, PASS_US, WAKE_MARGIN_US
@@ -68,6 +68,7 @@ class Qualification:
         self._reads = self._writes = 0
         self._read = self._wrote = 0
         self._aborted: int | None = None
+        self._settled_by_abort = False
 
     async def receive(self) -> Frame:
         self._reads += 1
@@ -92,15 +93,21 @@ class Qualification:
     def abort(self, code: int) -> None:
         if self._aborted is None:
             self._aborted = self._clock.now
+            self._settled_by_abort = self._settled is None
         self._settle()
         self._socket.abort(code)
 
-    def consumer[**P, R](self, publish: Callable[P, R]) -> Callable[P, R]:
-        """Wrap whatever takes provider results past the session, to count late ones."""
+    def consumer[**P](self, publish: Callable[P, bool]) -> Callable[P, bool]:
+        """Wrap whatever takes provider results past the session, to count late ones.
 
-        def counted(*args: P.args, **kwargs: P.kwargs) -> R:
-            self._stale += self._after_receipt()
-            return publish(*args, **kwargs)
+        `publish` returns whether it took the result. A refused one did not get out.
+        """
+
+        def counted(*args: P.args, **kwargs: P.kwargs) -> bool:
+            late = self._after_receipt()
+            taken = publish(*args, **kwargs)
+            self._stale += late and taken
+            return taken
 
         return counted
 
@@ -158,7 +165,7 @@ class Qualification:
 
     async def _watch(self, start: int) -> tuple[int | None, int]:
         """Take the census again and again, so that work that starts late is found too."""
-        at, quiet = start + CENSUS_US, None
+        at, end, quiet, lookups = start + CENSUS_US, start + REMOTE_US, None, 0
         while True:
             await wait_until(self._clock, at)
             census, now = self._census(), self._clock.now
@@ -166,9 +173,16 @@ class Qualification:
                 quiet = None
             elif quiet is None:
                 quiet = now - start
-            if now >= start + REMOTE_US:
-                return quiet, census.lookups
-            at = min(now + SAMPLE_US, start + REMOTE_US)
+            if now >= start + ABORT_US:
+                lookups = max(lookups, census.lookups)
+            if now >= end and not self._tearing_down(now):
+                return quiet, lookups
+            at = now + SAMPLE_US if now >= end else min(now + SAMPLE_US, end)
+
+    def _tearing_down(self, now: int) -> bool:
+        """The peer's own 1 s limit can abort the socket right before the last census."""
+        busy = self._reads or self._writes
+        return bool(busy) and self._aborted is not None and now <= self._aborted + TEARDOWN_US
 
     def _stops(
         self, trace: Trace, witnesses: Mapping[str, Witness], start: int, *, own: bool
@@ -192,12 +206,9 @@ class Qualification:
                 witness.operation if witness else None,
             )
 
-        # A class that left any marker counts even if nobody brought a witness for it.
-        return tuple(
-            stop(name)
-            for name in PROVIDERS
-            if name in witnesses or f"server_{name}_cancel_dispatched" in trace.markers
-        )
+        # Any marker of a class makes it applicable, also a null one and one without a witness.
+        marked = {name for name in PROVIDERS for m in trace.markers if _of(name, m)}
+        return tuple(stop(name) for name in PROVIDERS if name in marked or name in witnesses)
 
     def _report(
         self,
@@ -215,7 +226,7 @@ class Qualification:
             teardown = None if self._reads or self._writes else ended - self._aborted
             # Only if the abort is the settlement did the write have to end inside the limit.
             # Otherwise the announcement is out and its drain had a window of its own.
-            if self._aborted == settled:
+            if self._settled_by_abort:
                 released = None if self._writes else max(self._aborted, self._wrote)
         return Report(
             blocked_us=max(blocked, *(stop.claimed_us or 0 for stop in stops), 0),
@@ -232,6 +243,10 @@ class Qualification:
             reclaimed=_exposed(trace, "server_workers_reclaimed", start),
             stops=stops,
         )
+
+
+def _of(provider: str, marker: str) -> bool:
+    return marker.startswith(f"server_{provider}_cancel_")
 
 
 def _since(trace: Trace, name: str, start: int) -> int | None:
