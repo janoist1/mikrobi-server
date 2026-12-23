@@ -9,7 +9,8 @@ its own, which ends on Ctrl-C, on Ctrl-Z, with this process and at the limits of
 talk.py only that process gets the provider settings. Nothing here opens a microphone.
 
 The events of a run go to events-<time>.jsonl in the private folder, mode 0600: numbers and
-fixed words, no speech and no text. What the user reads is Hungarian.
+fixed words, no speech and no text. The text of the conversations is only in the memory folder
+that folder.py names, on this Mac. What the user reads is Hungarian.
 """
 
 import asyncio
@@ -106,9 +107,13 @@ def confirmed(unmetered: bool) -> bool:
     print(
         "ÉLES PRÓBA az igazi robottal. Ezek a szolgáltatók kapnak adatot:\n"
         "  Azure Speech, felismerés      a robot mikrofonjának hangja, amíg a robot figyel\n"
-        "  A megadott gateway és modell  a felismert szöveg és a beszélgetés eddigi része\n"
+        "  A megadott gateway és modell  a felismert szöveg, a beszélgetés eddigi része és az\n"
+        "                                elmúlt napok utolsó kérdései és válaszai\n"
         "  Azure Speech, szintézis       a válasz szövege\n"
-        "Hangot és szöveget ez a program nem ment el, és a robot semmit nem kapcsol a házban.\n\n"
+        "Hangot ez a program nem ment el, és a robot semmit nem kapcsol a házban.\n"
+        "A beszélgetések szövegét megjegyzi, hogy a robot emlékezzen rájuk. Csak ezen a Macen,\n"
+        f"a privát mappa „{folder.MEMORY}” almappájában. Törléshez töröld az almappát, amikor a "
+        "szerver nem fut.\n\n"
         f"{limits(unmetered)}\n"
     )
     if not sys.stdin.isatty():
@@ -197,6 +202,8 @@ def summary(run: Run, live_run: bool) -> str:
                 f"  A kérdés végének felismerésétől, {label}: "
                 f"középen {median(found):.0f} ms, legrosszabb {max(found)} ms"
             )
+    if events["storage_failed"]:
+        lines.append(f"  Szöveg, amit nem sikerült megjegyezni: {events['storage_failed']}")
     faults = events["connection_failed"] + events["uncaught"] + events["library_log"]
     if faults:
         lines.append(f"  Hibajelzés a szerverben: {faults}")

@@ -1,0 +1,67 @@
+"""What was said, in one folder of this server. Without a folder nothing is written.
+
+<data>/                   0700, made if it is missing
+  mikrobi.sqlite3         0600, the text of the conversations of every robot of the house
+
+The only event is storage_failed with the fixed word of a StorageError. A server that cannot
+open its folder does not start. A write that fails later costs that text and no conversation.
+"""
+
+from collections.abc import AsyncIterator, Callable, Mapping
+from contextlib import asynccontextmanager
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from addon.v1.house import ZONE, House
+from mikrobi.memory.history.memory import Memory, remembered
+from mikrobi.runtime.diagnostics import report
+from mikrobi.sessions.resume.ownership import Owner
+from mikrobi.sessions.resume.records import Exchange
+from mikrobi.storage.store import Place, StorageError, opened
+
+
+def failed(reason: str) -> None:
+    report("storage_failed", error=reason)
+
+
+@asynccontextmanager
+async def remembering(
+    data: Path | None, house: House, utc_ms: Callable[[], int]
+) -> AsyncIterator[Mapping[Place, Memory]]:
+    """One Memory for each robot, read before the first connection, so that no turn waits."""
+    if data is None:
+        yield {}
+        return
+    data.mkdir(mode=0o700, exist_ok=True)
+    zone, places = ZoneInfo(ZONE), [Place(robot.household, robot.name) for robot in house.robots]
+    try:
+        async with opened(str(data), failed) as store:
+            yield {place: await remembered(store, place, zone, utc_ms) for place in places}
+    except StorageError as error:
+        failed(error.reason)
+        raise
+
+
+class Kept:
+    """The records of one session, whose turns go into the memory as well."""
+
+    def __init__(self, owner: Owner, memory: Memory, sid: str) -> None:
+        self._owner = owner
+        self._memory = memory
+        self._sid = sid
+        self._turn = 0
+        self.confirm = owner.confirm
+        self.end_conversation = owner.end_conversation
+        self.health = owner.health
+        self.timing = owner.timing
+
+    def remember(self, turn: int, exchange: Exchange) -> bool:
+        """The first call of a turn has only its question, the later ones what was played."""
+        if self._owner.open:
+            id = f"{self._sid}:{turn}"
+            if turn != self._turn:
+                self._turn = turn
+                self._memory.begin(id, exchange.heard)
+            if exchange.spoken:
+                self._memory.heard(id, exchange.spoken)
+        return self._owner.remember(turn, exchange)

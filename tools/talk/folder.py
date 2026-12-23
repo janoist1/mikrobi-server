@@ -4,6 +4,8 @@
     ca.crt                       the authority that the robot trusts, its `anchor`
     server.crt  server.key       what this server shows, issued by it for `host`
     events-<time>.jsonl          written by home.py, one for each run
+    memory/                      what was said with the live providers (addon/v1/memory.py)
+    memory-doubles/              the same of the fixed answers, so that they never mix
 
 The entries of server.toml are those of tools/build/server.py in the firmware repository. That
 build is what has to agree with this server, so an entry that it refuses is refused here too.
@@ -25,11 +27,13 @@ from stat import S_ISDIR, S_ISREG
 from typing import Any
 
 from mikrobi.identity.principals import Redacted
+from mikrobi.storage.store import FILE
 from tests.integration.interop.firmware import environment
 
 SETTINGS, ANCHOR, CERTIFICATE, KEY = "server.toml", "ca.crt", "server.crt", "server.key"
 FILES = (SETTINGS, ANCHOR, CERTIFICATE, KEY)
 EVENTS = "events-{}.jsonl"
+MEMORY, REHEARSAL = "memory", "memory-doubles"
 FIELDS = {
     **{"host": str, "address": str, "port": int},
     **{"time_source": str, "anchor": str, "bearer": str},
@@ -85,7 +89,8 @@ def require_unpublished(folder: Path) -> None:
     folder = folder.resolve()
     if not any((parent / ".git").exists() for parent in (folder, *folder.parents)):
         return
-    names = [*FILES, EVENTS.format("0")]
+    stored = [f"{name}/{FILE}" for name in (MEMORY, REHEARSAL)]
+    names = [*FILES, EVENTS.format("0"), *stored]
     try:
         done = subprocess.run(
             ["git", "check-ignore", "--", *names],

@@ -21,6 +21,7 @@ DAY_MS = 86_400_000
 MAX_ROBOTS = 16
 # Connections and provider work share this account. The doubles use none of it.
 UNITS = Quota(1_000_000)
+ZONE = "Europe/Budapest"
 
 
 @dataclass(frozen=True, slots=True, repr=False)

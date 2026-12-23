@@ -12,15 +12,16 @@ import pytest
 
 from addon.v1.house import House
 from addon.v1.listener import listening
-from addon.v1.providers import SETS
+from addon.v1.providers import ANSWER, QUESTION, SETS
 from mikrobi.identity.principals import Board
 from mikrobi.metrics.trace import SPEECH, Trace
 from mikrobi.runtime.service import EXIT_CONFIG
+from mikrobi.storage.store import FILE
 from tests.harness.clock import Clock
 from tests.integration.v1.robot import Robot
 from tests.pr_030.private import BEARER, TICK_S, free_port, until, write
 from tools.talk import home_server
-from tools.talk.folder import load
+from tools.talk.folder import REHEARSAL, load
 
 type Files = tuple[Path, Path]
 type Tls = tuple[ssl.SSLContext, ssl.SSLContext]
@@ -53,8 +54,9 @@ def open_room(
             said.append({"event": event, **fields})
 
         monkeypatch.setattr(home_server, "report", report)
-        home = load(write(tmp_path / "private", loopback_files, port=port), loopback=True)
-        serving = asyncio.create_task(home_server.serve(home, SETS["doubles"], stop))
+        private = write(tmp_path / "private", loopback_files, port=port)
+        home, data = load(private, loopback=True), private / REHEARSAL
+        serving = asyncio.create_task(home_server.serve(home, SETS["doubles"], stop, data))
         room = Room(port, loopback_tls[0], said)
         async with asyncio.timeout(WALL_S):
             await until(lambda: "ready" in room.names() or serving.done())
@@ -69,7 +71,9 @@ def open_room(
 
 
 @pytest.mark.asyncio
-async def test_the_t25s_talks_and_its_turns_are_told(open_room: Callable[[], Any]) -> None:
+async def test_the_t25s_talks_and_its_turns_are_told(
+    open_room: Callable[[], Any], tmp_path: Path
+) -> None:
     async with open_room() as room:
         robot = room.robot()
         assert await robot.dial() == 101
@@ -94,6 +98,9 @@ async def test_the_t25s_talks_and_its_turns_are_told(open_room: Callable[[], Any
         *("turn_started", "turn_finished") * 3,
         *("robot_gone", "stopped"),
     ]
+    stored = (tmp_path / "private" / REHEARSAL / FILE).read_bytes()
+    assert QUESTION.encode() in stored and ANSWER.encode() in stored
+    assert QUESTION not in str(room.said) and ANSWER not in str(room.said)
     greeting, answer, cut = (line for line in room.said if line["event"] == "turn_finished")
     base = {"event": "turn_finished", "connection": 1, "timeouts": 0, "gaps": 0}
     assert greeting == base | {"turn": 1, "kind": "greeting", "result": "played"}

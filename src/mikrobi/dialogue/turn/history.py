@@ -1,12 +1,18 @@
 """What was really said. A reply counts up to the last sentence that the device has played."""
 
 from collections import deque
+from collections.abc import Callable
 from json import dumps
 
 from mikrobi.sessions.core.ports import Clock
 
 INTERRUPTED = "[félbeszakítva]"
 MAX_EXCHANGES = 12
+EARLIER = "Korábbi beszélgetések:"
+PRESENT = "Mostani beszélgetés:"
+
+type Recall = Callable[[], tuple[tuple[str, str], ...]]
+"""Question and answer of what was said lately, oldest first. It must not wait."""
 
 
 def json_bytes(text: str) -> int:
@@ -64,9 +70,15 @@ class Activity:
 
 
 class History:
-    """One conversation. A reply of which no sentence was played leaves no trace."""
+    """One conversation. A reply of which no sentence was played leaves no trace.
 
-    def __init__(self) -> None:
+    `earlier` is what `recall` told at its beginning. It gets only the room and the number of
+    exchanges that the conversation itself does not need.
+    """
+
+    def __init__(self, recall: Recall = tuple) -> None:
+        self._recall = recall
+        self.earlier = recall()
         self._replies: list[Spoken] = []
         self.started = False
         """Something was asked, even if the answer was cut off before its first sentence."""
@@ -82,6 +94,7 @@ class History:
     def clear(self) -> None:
         self.started = False
         self._replies = []
+        self.earlier = self._recall()
 
     def context(self, room: int) -> str:
         """The latest exchanges, oldest first, in at most `room` bytes of JSON."""
@@ -96,6 +109,21 @@ class History:
             # The two quotes stand for the escaped line break between exchanges.
             room -= json_bytes(line)
             if room < 0:
+                return "\n".join(lines)
+            lines.appendleft(line)
+        titles = (EARLIER, PRESENT) if lines else (EARLIER,)
+        room -= sum(json_bytes(title) for title in titles)
+        earlier = self._earlier_lines(MAX_EXCHANGES - len(lines), room)
+        if not earlier:
+            return "\n".join(lines)
+        return "\n".join([EARLIER, *earlier, *titles[1:], *lines])
+
+    def _earlier_lines(self, count: int, room: int) -> deque[str]:
+        lines: deque[str] = deque()
+        for question, answer in reversed(self.earlier):
+            line = f"Kérdés: {question}\nVálasz: {answer}"
+            room -= json_bytes(line)
+            if len(lines) == count or room < 0:
                 break
             lines.appendleft(line)
-        return "\n".join(lines)
+        return lines

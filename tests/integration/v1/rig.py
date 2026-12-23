@@ -8,6 +8,7 @@ import asyncio
 import ssl
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -171,6 +172,7 @@ async def lab(
     devices: int = 1,
     providers: Open = SETS["doubles"],
     healthy: bool = True,
+    data: Path | None = None,
 ) -> AsyncIterator[Lab]:
     """Nothing may be left at the end: no task, no timer, no slot, no connection."""
     before = asyncio.all_tasks()
@@ -179,7 +181,7 @@ async def lab(
     client, server = tls
     clock, house = Clock(), House(households, devices)
     async with asyncio.timeout(WALL_S):
-        async with listening(house, server, providers, clock) as listener:
+        async with listening(house, server, providers, clock, data=data) as listener:
             made = Lab(listener, house, clock, client)
             try:
                 yield made

@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator, Callable, Iterable
 
 from mikrobi.dialogue.prompt import Prompt
 from mikrobi.dialogue.turn.capture import NO_SPEECH_SAMPLES, Capture, microseconds
-from mikrobi.dialogue.turn.history import Activity, History, Spoken, json_bytes
+from mikrobi.dialogue.turn.history import Activity, History, Recall, Spoken, json_bytes
 from mikrobi.dialogue.turn.intent import Intent, classify
 from mikrobi.dialogue.turn.ports import (
     Audio,
@@ -66,8 +66,12 @@ class Dialogue[S: Segment]:
         voice: Voice[S],
         recognize: Recognize,
         listener: Callable[[bool], Listener],
+        recall: Recall = tuple,
     ) -> None:
-        """`listener` makes the endpoint decision of one upload. True means manual."""
+        """`listener` makes the endpoint decision of one upload. True means manual.
+
+        `recall` tells what was said before, at the start of each conversation.
+        """
         self.session = session
         self.clock = clock
         self.jobs = jobs
@@ -76,7 +80,7 @@ class Dialogue[S: Segment]:
         self.voice = voice
         self.recognize = recognize
         self.listener = listener
-        self.history = History()
+        self.history = History(recall)
         self.quiet_at: int | None = None
         self.conversation = 0
         """Grows with each end. Text from before belongs to no later conversation."""

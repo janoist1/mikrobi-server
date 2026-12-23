@@ -1,6 +1,6 @@
 """The dialogue of one connection: SV-017 on the providers of the process, inside its trial.
 
-    talk = open_talk(session, clock, jobs, scope, chosen, owner)
+    talk = open_talk(session, clock, jobs, scope, chosen, owner, recall)
     Adapter(..., talk, ...)                    # it starts what listen() and greet() return
 
 As addon/speech/path.py. Its Speech starts its turns itself, and here the adapter does.
@@ -14,9 +14,11 @@ Invariants
 
 from asyncio import TaskGroup
 from collections.abc import Iterable
+from itertools import takewhile
 
 from addon.speech.trial import MeteredRecognizer, MeteredSynthesizer, Trial
 from addon.v1.providers import Chosen
+from mikrobi.dialogue.turn.history import Recall
 from mikrobi.dialogue.turn.ports import Audio, Voice, Wire
 from mikrobi.dialogue.turn.turn import Dialogue, Turn
 from mikrobi.identity.principals import Scope
@@ -75,6 +77,10 @@ def _recall(talk: Dialogue[Segment], owner: Owner) -> None:
 
     So the next voice may find that it is over, however often the device has reconnected.
     """
+    resumed = [(exchange.heard, exchange.spoken) for exchange in owner.context]
+    if resumed:
+        # The store has them too, and what the device did not see the end of (RES-3).
+        talk.history.earlier = tuple(takewhile(lambda e: e not in resumed, talk.history.earlier))
     for exchange in owner.context:
         spoken = talk.history.open(exchange.heard)
         spoken.say(0, exchange.spoken, True)
@@ -85,9 +91,18 @@ def _recall(talk: Dialogue[Segment], owner: Owner) -> None:
 
 
 def open_talk(
-    session: Session, clock: Clock, jobs: TaskGroup, scope: Scope, chosen: Chosen, owner: Owner
+    session: Session,
+    clock: Clock,
+    jobs: TaskGroup,
+    scope: Scope,
+    chosen: Chosen,
+    owner: Owner,
+    recall: Recall = tuple,
 ) -> Dialogue[Segment] | Budgeted:
-    """Pre: `scope` is that of the session's admission and `owner`. `jobs` outlives the session."""
+    """Pre: `scope` is that of the session's admission and `owner`. `jobs` outlives the session.
+
+    `recall` tells what was said in this scope before the conversation.
+    """
     providers, trial = chosen.providers, chosen.trial
     phrases = rank(scope, providers.phrases)
 
@@ -109,6 +124,7 @@ def open_talk(
         Voice(Segmenter, synthesizer, SpeechError),
         recognize,
         lambda manual: Endpointer(providers.policy, manual=manual),
+        recall,
     )
     _recall(talk, owner)
     return talk if trial is None else Budgeted(talk, trial)

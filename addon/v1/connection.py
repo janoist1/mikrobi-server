@@ -16,7 +16,7 @@ Postconditions
 from asyncio import Task, TaskGroup
 from base64 import b64decode, b64encode
 from binascii import Error as InvalidBase64
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
 from hashlib import sha1
@@ -27,6 +27,7 @@ from aiohttp.web import BaseRequest, Response, StreamResponse
 
 from addon.v1.clock import Since
 from addon.v1.link import Link, RawText
+from addon.v1.memory import Kept
 from addon.v1.providers import Chosen
 from addon.v1.reads import Desk, Reads
 from addon.v1.talk import open_talk
@@ -37,9 +38,11 @@ from mikrobi.adapters.v1.turn.adapter import Adapter, Observed
 from mikrobi.identity.admission import SUBPROTOCOL, AccessControl, Denial, DeviceListener, Headers
 from mikrobi.identity.principals import DevicePrincipal
 from mikrobi.media.input.stream import InputStream
+from mikrobi.memory.history.memory import Memory
 from mikrobi.sessions.core.ports import Clock
 from mikrobi.sessions.core.session import Session
 from mikrobi.sessions.resume.ownership import Owner, Owners
+from mikrobi.storage.store import Place
 
 SERVER = Server(REQUIRED | {"silence", "tools", "expressions", "resume"})
 WEBSOCKET_GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"  # RFC 6455, section 1.3
@@ -56,6 +59,8 @@ class Shared:
     owners: Owners
     reads: Reads
     chosen: Chosen
+    memories: Mapping[Place, Memory]
+    """Of every robot, or empty if nothing is stored."""
     new_sid: Callable[[], str] = field(default=lambda: token_hex(16))
 
 
@@ -236,7 +241,10 @@ class Connection:
         caps = frozenset(profile.caps)
         principal = peer.admission.principal
         assert isinstance(principal, DevicePrincipal)
-        talk = open_talk(session, self._clock, jobs, principal.scope, shared.chosen, owner)
+        scope, memory = principal.scope, shared.memories.get(Place.of(principal.scope))
+        recall = memory.recent if memory else tuple
+        talk = open_talk(session, self._clock, jobs, scope, shared.chosen, owner, recall)
+        records = Kept(owner, memory, profile.sid) if memory else owner
         async with session.open():
             self.desk = shared.reads.open(session, peer.admission, profile.sid, caps)
             self._sid, self.session = profile.sid, session
@@ -247,7 +255,7 @@ class Connection:
                     self._clock,
                     profile,
                     jobs,
-                    owner,
+                    records,
                     talk,
                     self.desk.receive,
                     self._finish,

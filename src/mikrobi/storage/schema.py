@@ -14,4 +14,29 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         ) STRICT
         """,
     ),
+    (  # SV-027. `n` is the order of the turns. A day of `days` is one compressed JSON list.
+        """
+        CREATE TABLE turns (
+            n INTEGER PRIMARY KEY,
+            household TEXT NOT NULL,
+            device TEXT NOT NULL,
+            id TEXT NOT NULL,
+            day TEXT NOT NULL,
+            at_ms INTEGER NOT NULL,
+            question TEXT NOT NULL,
+            answer TEXT NOT NULL,
+            UNIQUE (household, device, id)
+        ) STRICT
+        """,
+        "CREATE INDEX turns_by_day ON turns (household, device, day)",
+        """
+        CREATE TABLE days (
+            household TEXT NOT NULL,
+            device TEXT NOT NULL,
+            day TEXT NOT NULL,
+            turns BLOB NOT NULL,
+            PRIMARY KEY (household, device, day)
+        ) STRICT
+        """,
+    ),
 )

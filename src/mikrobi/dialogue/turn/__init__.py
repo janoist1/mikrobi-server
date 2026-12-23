@@ -51,6 +51,9 @@ Invariants
     This is derived from the reported position, so no cancelled turn has to
     clean up, and the report in a late `cancelled` still counts.
 
+A new conversation has an empty history of its own. `recall` may add what was said before it,
+as a part of the prompt with its own title. It never makes "Szia!" anything but a hello.
+
 A conversation ends 120 s after the last voice or the end of the last reply,
 whichever is later, and with the confirmed drain of a farewell. One that is
 cancelled before that ends nothing, and no later cancel undoes the end. The next

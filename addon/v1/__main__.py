@@ -4,8 +4,9 @@
     --host 127.0.0.1    the name that robots use, or localhost
     --providers doubles the provider set, or package.module:name (providers.py)
     --households 2 --devices 1
+    --data <folder>     keep what was said there (memory.py). Without it nothing is kept
 
-Everything it needs is made at the start in a new private directory and deleted at the end:
+Everything else it needs is made at the start in a new private directory and deleted at the end:
 secrets, key and certificate. It reads no configuration and no household. Of the environment it
 uses only PATH, to find openssl. A provider set of its own may read more (tools/talk/live.py).
 
@@ -64,6 +65,7 @@ def options(args: list[str]) -> Namespace:
     parser.add_argument("--providers", default="doubles")
     parser.add_argument("--households", type=int, default=2)
     parser.add_argument("--devices", type=int, default=1)
+    parser.add_argument("--data", type=Path)
     chosen = parser.parse_args(args)
     if not 0 <= chosen.port <= 65535:
         raise ValueError
@@ -124,7 +126,12 @@ async def serve(chosen: Namespace, root: Path, relay: StopRelay) -> None:
     relay.connect(lambda _: stop.set())
     watch_stdin(closed)
     async with listening(
-        house, server_tls(root), chosen.open, host=chosen.host, port=chosen.port
+        house,
+        server_tls(root),
+        chosen.open,
+        host=chosen.host,
+        port=chosen.port,
+        data=chosen.data,
     ) as listener:
         report(
             "ready",

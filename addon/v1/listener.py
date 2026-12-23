@@ -11,6 +11,7 @@ Invariants
     `/mikrobi/v1/`. It admits only `boards`, which are sim robots by default.
     At most SLOTS robots are connected. One more is refused with 503 and spends nothing.
     Resume records, the tool ledger and the identities live in memory, and end with it.
+    Without `data` so does everything else. With it memory.py keeps what was said there.
     No tool with an effect exists (reads.py), and no turn offers a tool to the model.
 Postconditions
     changed() ends every session whose admission is void. Call it after each owner change.
@@ -22,6 +23,7 @@ import ssl
 from asyncio import Event, Server, TaskGroup, get_running_loop, timeout, wait
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, suppress
+from pathlib import Path
 from time import time_ns
 
 from aiohttp import web
@@ -29,6 +31,7 @@ from aiohttp import web
 from addon.v1.clock import Monotonic
 from addon.v1.connection import Connection, Shared, Taken, refuse
 from addon.v1.house import House
+from addon.v1.memory import remembering
 from addon.v1.providers import Open
 from addon.v1.reads import Reads
 from mikrobi.identity.admission import AccessControl, DeviceListener, Limits
@@ -110,6 +113,7 @@ async def listening(
     slots: int = SLOTS,
     boards: frozenset[Board] = frozenset({Board.SIM}),
     utc_ms: Callable[[], int] = utc_ms,
+    data: Path | None = None,
 ) -> AsyncIterator[Listener]:
     """`host` is the name in the certificate. The socket is bound to `address` in any case."""
     clock = clock or Monotonic()
@@ -124,7 +128,8 @@ async def listening(
         keepalive_timeout=REQUEST_S,
         lingering_time=0,
     )
-    async with providers(clock) as chosen:
+    # The memories close last, after the last word of every session.
+    async with remembering(data, house, utc_ms) as memories, providers(clock) as chosen:
         bound: Server = await get_running_loop().create_server(
             server,
             address,
@@ -144,6 +149,7 @@ async def listening(
             owners,
             reads,
             chosen,
+            memories,
         )
         listener = Listener(shared, directory, port)
         expiry = get_running_loop().create_task(owners.expire())

@@ -1,7 +1,8 @@
 """The server process of home.py: python -m tools.talk.home_server <private folder> <provider set>
 
 As `python -m addon.v1`, with the identity, address, port and token of the private folder and
-for one T25S. It ends in the same ways. stdout has one JSON object per line, numbers and fixed
+for one T25S. What is said stays in a folder of its own in the private one, see folder.py.
+It ends in the same ways. stdout has one JSON object per line, numbers and fixed
 words only. Beside the events of the server and of the provider set:
 
     ready            the robot may connect
@@ -39,7 +40,7 @@ from mikrobi.runtime.diagnostics import contain_output, error_name, report, repo
 from mikrobi.runtime.service import EXIT_CLEAN, EXIT_CONFIG, EXIT_FAILED
 from mikrobi.runtime.signals import StopRelay
 from mikrobi.sessions.core.session import Session
-from tools.talk.folder import Home, load
+from tools.talk.folder import MEMORY, REHEARSAL, Home, load
 
 LOOK_S = 0.05
 ASKED = "server_endpoint_decided"
@@ -122,7 +123,7 @@ class Watch:
                 del self._seen[connection]
 
 
-async def serve(home: Home, providers: Open, stop: Event) -> None:
+async def serve(home: Home, providers: Open, stop: Event, data: Path) -> None:
     house = House(1, 1, board=Board.T25S, secret=home.bearer)
     async with listening(
         house,
@@ -132,6 +133,7 @@ async def serve(home: Home, providers: Open, stop: Event) -> None:
         address=home.address,
         port=home.port,
         boards=frozenset({Board.T25S}),
+        data=data,
     ) as listener:
         watch = Watch(listener)
         looking = get_running_loop().create_task(watch.run())
@@ -143,7 +145,7 @@ async def serve(home: Home, providers: Open, stop: Event) -> None:
     report("stopped", failures=listener.failures)
 
 
-async def supervised(home: Home, providers: Open, relay: StopRelay) -> None:
+async def supervised(home: Home, providers: Open, relay: StopRelay, data: Path) -> None:
     loop, stop = get_running_loop(), Event()
 
     def closed() -> None:
@@ -153,7 +155,7 @@ async def supervised(home: Home, providers: Open, relay: StopRelay) -> None:
 
     relay.connect(lambda _: stop.set())
     watch_stdin(closed)
-    await serve(home, providers, stop)
+    await serve(home, providers, stop, data)
 
 
 def main(args: list[str], *, loopback: bool = False) -> int:
@@ -164,11 +166,12 @@ def main(args: list[str], *, loopback: bool = False) -> int:
     try:
         folder, providers = args
         home, chosen = load(Path(folder), loopback=loopback), find(providers)
+        data = Path(folder) / (REHEARSAL if providers == "doubles" else MEMORY)
     except ValueError:
         report("options_rejected")
         return EXIT_CONFIG
     try:
-        run(supervised(home, chosen, relay))
+        run(supervised(home, chosen, relay, data))
         return EXIT_CLEAN
     except BaseException as error:  # Python would print the text of anything that escapes.
         report("failed", error=error_name(type(error)))
