@@ -3,6 +3,8 @@
 from collections import deque
 from json import dumps
 
+from mikrobi.sessions.core.ports import Clock
+
 INTERRUPTED = "[félbeszakítva]"
 MAX_EXCHANGES = 12
 
@@ -46,6 +48,19 @@ class Spoken:
         while heard and self.interrupted and not heard[-1][2]:
             heard.pop()
         return " ".join(text for _, text, _ in heard)
+
+
+class Activity:
+    """When somebody last spoke in one conversation. It stays as it was when that one ends."""
+
+    def __init__(self, clock: Clock, at: int | None = None) -> None:
+        self._clock = clock
+        self.at = at
+
+    @property
+    def idle_us(self) -> int | None:
+        """None if nobody has spoken yet."""
+        return None if self.at is None else self._clock.now - self.at
 
 
 class History:

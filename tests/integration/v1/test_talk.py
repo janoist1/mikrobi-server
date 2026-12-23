@@ -20,7 +20,7 @@ pytestmark = pytest.mark.asyncio
 BYE = "Szia!"
 
 
-def scripted(prompts: list[Prompt], *said: str) -> Open:
+def scripted(prompts: list[Prompt], *said: str, reply: str = ANSWER) -> Open:
     """The robot hears `said` in this order, and QUESTION from then on."""
     texts = iter(said)
 
@@ -29,7 +29,7 @@ def scripted(prompts: list[Prompt], *said: str) -> Open:
 
     def answer(prompt: Prompt) -> Iterable[str]:
         prompts.append(prompt)
-        return (ANSWER,)
+        return (reply,)
 
     @asynccontextmanager
     async def opened(clock: Clock) -> AsyncIterator[Chosen]:

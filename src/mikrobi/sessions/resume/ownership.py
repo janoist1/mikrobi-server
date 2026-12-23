@@ -13,6 +13,7 @@ from mikrobi.sessions.core.session import Session
 from mikrobi.sessions.resume.records import (
     MAX_BYTES,
     WINDOW_US,
+    Activity,
     Context,
     DurableJobs,
     Exchange,
@@ -70,7 +71,11 @@ class Owner:
         self._carried: Context = ()
         self._confirmed = False
         self._turns: dict[int, Exchange | None] = {}
-        self._marks: set[int] = set()  # Of `_turns`: a conversation ended there.
+        # Of `_turns`: a conversation ended there that was last active at this time.
+        self._marks: dict[int, int] = {}
+        self._present: Callable[[], Activity | None] = lambda: None
+        self._activity: Activity | None = None  # Of the conversation since the last mark.
+        self._active_us = 0  # Of the inherited one, for as long as there is no activity.
         self._writable = 1  # The lowest turn that still takes text.
         self._telemetry = Telemetry(number)
 
@@ -116,6 +121,20 @@ class Owner:
         """What this session resumed, oldest first. Empty for a fresh or expired one."""
         return self._inherited or () if self.open else ()
 
+    @property
+    def idle_us(self) -> int:
+        """How long nobody has spoken in the conversation of `context`."""
+        now = self._owners._clock.now
+        return now - self._last_active(now)
+
+    def follow(self, present: Callable[[], Activity]) -> None:
+        """Pre: before the first turn. `present` gives the activity of the live conversation.
+
+        The record is dated from it. It may already be a new one while a turn is not over.
+        """
+        self._present = present
+        self._activity = present()
+
     def confirm(self) -> bool:
         """RES-3. True only for the message that proves the acknowledgement."""
         if not self.open or self._confirmed:
@@ -146,7 +165,8 @@ class Owner:
         """
         if not self.open or turn < self._writable:
             return False
-        self._marks.add(turn)
+        self._marks.setdefault(turn, self._last_active(self._owners._clock.now))
+        self._activity = self._present()
         self._put(turn, None if farewell else self._turns.get(turn))
         self._writable = turn + farewell
         return True
@@ -179,14 +199,15 @@ class Owner:
         if dropped:
             self._carried = ()
         self._turns = dict(older[dropped:]) | {turn: text}
-        self._marks &= self._turns.keys()
+        self._marks = {mark: at for mark, at in self._marks.items() if mark in self._turns}
         self._writable = turn
 
     def _look_up(self, offer: Offer) -> bool:
         if self._sid is not None or not self.current:
             return False
         self._offer = offer
-        self._inherited = self._owners._find(self.scope, offer)
+        found = self._owners._find(self.scope, offer)
+        self._inherited, self._active_us = found or (None, 0)
         self._carried = self._inherited or ()
         return self._inherited is not None
 
@@ -207,12 +228,21 @@ class Owner:
         elif kind in ENDS_TURN and sid == self._sid and type(turn) is int:
             self._settled = max(self._settled, turn)
 
+    def _last_active(self, now: int) -> int:
+        """Of the conversation that the kept text belongs to. Without any voice it is now."""
+        idle_us = self._activity.idle_us if self._activity else None
+        if idle_us is not None:
+            return now - idle_us
+        return self._active_us if self._inherited else now
+
     def _record(self, now: int) -> tuple[str, Record] | None:
         if self._sid is None:
             return None
         turns = tuple((n, text) for n, text in self._turns.items() if n <= self._settled)
-        marks = frozenset(self._marks)
-        return self._sid, Record(self.scope, self._settled, now, self._carried, turns, marks)
+        times = now, self._last_active(now)
+        return self._sid, Record(
+            self.scope, self._settled, *times, self._carried, turns, self._marks
+        )
 
     def _end(self, code: int) -> None:
         """SES-3 in one step. Each part runs even if the one before it raises."""
@@ -368,7 +398,7 @@ class Owners:
     def _known(self, sid: str) -> bool:
         return sid in self._records or any(o._sid == sid for o in self._live.values())
 
-    def _find(self, scope: Scope, offer: Offer) -> Context | None:
+    def _find(self, scope: Scope, offer: Offer) -> tuple[Context, int] | None:
         return self._records.find(scope, offer, self._clock.now)
 
     def _spend(self, scope: Scope) -> None:

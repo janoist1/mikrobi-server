@@ -1,6 +1,6 @@
 """The dialogue of one connection: SV-017 on the providers of the process, inside its trial.
 
-    talk = open_talk(session, clock, jobs, scope, chosen, owner.context)
+    talk = open_talk(session, clock, jobs, scope, chosen, owner)
     Adapter(..., talk, ...)                    # it starts what listen() and greet() return
 
 As addon/speech/path.py. Its Speech starts its turns itself, and here the adapter does.
@@ -27,7 +27,7 @@ from mikrobi.providers.tts.ports import SpeechError
 from mikrobi.providers.tts.text import Segment, Segmenter
 from mikrobi.sessions.core.ports import Clock, Fence
 from mikrobi.sessions.core.session import Session
-from mikrobi.sessions.resume.records import Context
+from mikrobi.sessions.resume.ownership import Owner
 
 
 class Refused:
@@ -70,21 +70,24 @@ class Budgeted:
         return True
 
 
-def _recall(talk: Dialogue[Segment], context: Context) -> None:
-    """A resumed conversation goes on with what the older session really said."""
-    for exchange in context:
+def _recall(talk: Dialogue[Segment], owner: Owner) -> None:
+    """A resumed conversation goes on with what the older session really said, at its true age.
+
+    So the next voice may find that it is over, however often the device has reconnected.
+    """
+    for exchange in owner.context:
         spoken = talk.history.open(exchange.heard)
         spoken.say(0, exchange.spoken, True)
         spoken.close()
-    if context:
-        # Nobody knows here when it was active last. Without a time it would never end.
-        talk.active(talk.clock.now)
+    if owner.context:
+        talk.active(talk.clock.now - owner.idle_us)
+    owner.follow(lambda: talk.activity)
 
 
 def open_talk(
-    session: Session, clock: Clock, jobs: TaskGroup, scope: Scope, chosen: Chosen, context: Context
+    session: Session, clock: Clock, jobs: TaskGroup, scope: Scope, chosen: Chosen, owner: Owner
 ) -> Dialogue[Segment] | Budgeted:
-    """Pre: `scope` is that of the session's admission. `jobs` outlives the session."""
+    """Pre: `scope` is that of the session's admission and `owner`. `jobs` outlives the session."""
     providers, trial = chosen.providers, chosen.trial
     phrases = rank(scope, providers.phrases)
 
@@ -107,5 +110,5 @@ def open_talk(
         recognize,
         lambda manual: Endpointer(providers.policy, manual=manual),
     )
-    _recall(talk, context)
+    _recall(talk, owner)
     return talk if trial is None else Budgeted(talk, trial)

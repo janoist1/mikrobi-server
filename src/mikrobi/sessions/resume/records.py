@@ -51,6 +51,14 @@ def newest(entries: Iterable[Exchange | None]) -> Context:
     return tuple(run[len(run) - fitting([*run]) :])
 
 
+class Activity(Protocol):
+    """One conversation of the dialogue. It outlives its end unchanged."""
+
+    @property
+    def idle_us(self) -> int | None:
+        """How long nobody has spoken in it. None if nobody ever has."""
+
+
 class Offer(Protocol):
     """The validated `resume` object of a hello."""
 
@@ -72,21 +80,28 @@ class Record(Redacted):
     """RES-1. `turns` are the session's own, all at or below `settled`.
 
     From a turn in `marks` on, an offer gets nothing from before that turn. A lower offer
-    does not know of the mark.
+    does not know of the mark. Each mark has the time at which the conversation that ended
+    there was last active, and `active_us` is that of the last one.
     """
 
     scope: Scope
     settled: int
     ended_us: int
+    active_us: int
     inherited: Context
     turns: Turns
-    marks: frozenset[int] = frozenset()
+    marks: Mapping[int, int]
 
-    def restore(self, turn: int) -> Context:
-        """RES-3: exactly the turns up to the offered one, after what the session resumed."""
+    def restore(self, turn: int) -> tuple[Context, int]:
+        """RES-3: exactly the turns up to the offered one, after what the session resumed.
+
+        With them the time at which their conversation was last active.
+        """
         start = max((mark for mark in self.marks if mark <= turn), default=0)
         texts = (text for number, text in self.turns if start <= number <= turn)
-        return newest((*(() if start else self.inherited), *texts))
+        end = min((mark for mark in self.marks if mark > turn), default=None)
+        active_us = self.active_us if end is None else self.marks[end]
+        return newest((*(() if start else self.inherited), *texts)), active_us
 
 
 class Records:
@@ -119,7 +134,7 @@ class Records:
     def expire(self, now: int) -> None:
         self.forget(lambda record: now - record.ended_us > WINDOW_US)
 
-    def find(self, scope: Scope, offer: Offer, now: int) -> Context | None:
+    def find(self, scope: Scope, offer: Offer, now: int) -> tuple[Context, int] | None:
         """RES-2. None for any rejected offer, without a reason and without an effect."""
         record = self._by_sid.get(offer.sid)
         if (

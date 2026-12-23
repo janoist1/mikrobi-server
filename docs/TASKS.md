@@ -1,6 +1,6 @@
 # Server and shared work breakdown
 
-**61 server tasks and 24 shared tasks** · 52 h 35 min of agent effort (38 h 25 min SV and 14 h 10 min PR). Count each PR once here. [Calendar](SCHEDULE.md) · [Firmware tasks](../../mikrobi-firmware/docs/TASKS.md) · [Protocol](PROTOCOL.md) · [Measurement and rollback](MIGRATION.md).
+**62 server tasks and 24 shared tasks** · 53 h 05 min of agent effort (38 h 55 min SV and 14 h 10 min PR). Count each PR once here. [Calendar](SCHEDULE.md) · [Firmware tasks](../../mikrobi-firmware/docs/TASKS.md) · [Protocol](PROTOCOL.md) · [Measurement and rollback](MIGRATION.md).
 
 ## How to take one task
 
@@ -570,6 +570,22 @@ Hold the downlink of a reply in the PR-017 relay and deliver everything late at 
 - **Accept** Stalls of 250, 300 and 400 ms at packets 3, 12 and 20 break no turn and cost no sample. The pause is the stall less what was buffered. One packet 120 ms late passes the dialogue rule and two fail. After a close 1007 or 1009 the robot reconnects.
 - **Verify** The check fails against a firmware without FW-072. Underruns without a late delivery fail.
 - **Source** PROTOCOL.md flow control.
+
+### SV-069 · Keep the age of a conversation across reconnects
+
+**M · 30 min** · **SIM-only** · **Bench** 0 min · **Owner** 0 min · **Calendar** 0 min
+
+**Needs** SV-063 · **Lane** Interop
+
+**Own** `src/mikrobi/sessions/resume/{records,ownership}.py`, `src/mikrobi/dialogue/turn/{history,turn}.py`, `addon/v1/talk.py`, `tests/integration/v1/test_age.py`, `tests/sv_022/test_age.py`
+
+**Status** Implemented in W1, see [evidence](evidence/SV-069.md).
+
+Date a resumed conversation from its last real activity instead of from the resume.
+
+- **Accept** After 120 s without a voice or a reply the next turn starts with an empty context, across any number of reconnects. Inside the limit the context is kept. `resume_state` and the durable jobs do not change.
+- **Verify** Real second handshakes: idle and then cut, reconnects in a row, a turn cut in its upload and in its reply. Offers below the end of a conversation.
+- **Source** Open item of SV-063.
 
 ### SV-064 · Exercise cross-household simulation in CI
 

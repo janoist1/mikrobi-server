@@ -356,7 +356,8 @@ def restored(house: House) -> list[str]:
     owner = house.room.link.owner
     record = owner._record(house.clock.now)
     assert record is not None
-    return [text.heard for text in record[1].restore(record[1].settled)]
+    context, _ = record[1].restore(record[1].settled)
+    return [text.heard for text in context]
 
 
 async def test_only_played_text_is_remembered() -> None:

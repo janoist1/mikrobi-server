@@ -32,7 +32,7 @@ KEY = Key(OWNER, "j")
 
 
 def record(principal: str = "p", ended: int = 0) -> Record:
-    return Record(Scope(principal, "d", "h", 1), 1, ended, (), ((1, text(1)),))
+    return Record(Scope(principal, "d", "h", 1), 1, ended, ended, (), ((1, text(1)),), {})
 
 
 def test_context_is_the_latest_gapless_run() -> None:
@@ -63,7 +63,7 @@ def test_every_part_of_the_scope_counts(field: str) -> None:
     store.add("s", record())
     parts: dict[str, object] = dict(principal="p", device="d", household="h", epoch=1)
     offer = Resume("s", 1, ())
-    assert store.find(SCOPE, offer, WINDOW_US) == (text(1),)
+    assert store.find(SCOPE, offer, WINDOW_US) == ((text(1),), 0)
     parts[field] = 2 if field == "epoch" else "x"
     assert store.find(Scope(**parts), offer, 0) is None  # type: ignore[arg-type]
     assert store.find(SCOPE, offer, WINDOW_US + 1) is None
@@ -157,7 +157,7 @@ async def test_jobs_follow_the_scope_and_survive_a_restart() -> None:
 
 def test_no_text_form_shows_content(caplog: pytest.LogCaptureFixture) -> None:
     secret = Exchange("private words", "secret answer")
-    stored = Record(Scope("who", "what", "where", 1), 1, 5, (secret,), ((1, secret),))
+    stored = Record(Scope("who", "what", "where", 1), 1, 5, 5, (secret,), ((1, secret),), {})
     plan = JobPlan((("who", 1),), ("what",))
     with caplog.at_level(logging.INFO):
         for value in (secret, stored, plan):

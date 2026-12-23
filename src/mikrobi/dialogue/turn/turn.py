@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator, Callable, Iterable
 
 from mikrobi.dialogue.prompt import Prompt
 from mikrobi.dialogue.turn.capture import NO_SPEECH_SAMPLES, Capture, microseconds
-from mikrobi.dialogue.turn.history import History, Spoken, json_bytes
+from mikrobi.dialogue.turn.history import Activity, History, Spoken, json_bytes
 from mikrobi.dialogue.turn.intent import Intent, classify
 from mikrobi.dialogue.turn.ports import (
     Audio,
@@ -82,7 +82,8 @@ class Dialogue[S: Segment]:
         """Grows with each end. Text from before belongs to no later conversation."""
         self.wordless = 0
         """Samples of the uploads in a row that had sound but no words."""
-        self._active_at: int | None = None
+        self.activity = Activity(clock)
+        """Of the present conversation. Each end puts a new one in its place."""
         self._used: dict[tuple[str, ...], int] = {}
 
     def listen(self, wire: Wire, *, manual: bool) -> "Turn[S]":
@@ -93,13 +94,15 @@ class Dialogue[S: Segment]:
 
     def resume(self, now: int) -> None:
         """Somebody speaks or wakes the robot. Forget a conversation that is over."""
-        if self._active_at is not None and now - self._active_at >= CONVERSATION_US:
+        at = self.activity.at
+        if at is not None and now - at >= CONVERSATION_US:
             self.end()
 
     def end(self) -> None:
         self.history.clear()
         self.wordless = 0
         self.conversation += 1
+        self.activity = Activity(self.clock, self.activity.at)
 
     def voiced(self, capture: Capture) -> None:
         """At each input, so that the voice counts however the turn ends."""
@@ -108,7 +111,9 @@ class Dialogue[S: Segment]:
             self.active(capture.last_voiced_at)
 
     def active(self, at: int) -> None:
-        self._active_at = max(self._active_at or 0, at)
+        """`at` is negative for what an older session heard before this clock began."""
+        last = self.activity.at
+        self.activity.at = at if last is None else max(last, at)
 
     def phrase(self, choices: tuple[str, ...]) -> str:
         """Take turns, so that nothing is said twice in a row."""
@@ -326,6 +331,7 @@ class Turn[S: Segment]:
     async def _reply(self, role: Role, script: Script[S], progress: Callable[[int], None]) -> int:
         def heard(played: int) -> None:
             self._audible = self._audible or played > 0
+            self._talk.active(self._clock.now)  # A lost socket ends the reply without a word.
             progress(played)
 
         self._at(self._clock.now + REPLY_US, self._expire)

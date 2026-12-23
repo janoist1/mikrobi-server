@@ -67,6 +67,14 @@ farewell it gets nothing of the turn itself either, whatever is remembered later
 below the mark gets exactly the turns up to the offered one. The latest mark at or below
 the offer counts. Call it before or in the step in which the turn's end is committed.
 
+follow(present) dates the record. present() gives the activity of the live conversation,
+and a new object once that one has ended. The text of a record is as old as the last
+activity of its own conversation: that of a lower offer ended at the next mark, and what an
+unfinished turn began does not count for it. A session without an activity hands on the time
+that it inherited, so no number of reconnects renews anything. idle_us is that age for
+`context`. The age never refuses an offer: resume_state and the jobs do not depend on it,
+and the dialogue that takes the context ends it.
+
 jobs(store) plans J3 for the owner's own scope. Every retained job is resent, also at an
 equal revision and in a terminal state. Only one that the device holds at a future
 revision needs job.status first (J2). The offer never moves a durable revision.

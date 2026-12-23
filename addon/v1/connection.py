@@ -236,7 +236,7 @@ class Connection:
         caps = frozenset(profile.caps)
         principal = peer.admission.principal
         assert isinstance(principal, DevicePrincipal)
-        talk = open_talk(session, self._clock, jobs, principal.scope, shared.chosen, owner.context)
+        talk = open_talk(session, self._clock, jobs, principal.scope, shared.chosen, owner)
         async with session.open():
             self.desk = shared.reads.open(session, peer.admission, profile.sid, caps)
             self._sid, self.session = profile.sid, session
