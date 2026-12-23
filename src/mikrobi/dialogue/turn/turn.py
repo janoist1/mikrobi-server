@@ -3,7 +3,7 @@
 from asyncio import Task, TaskGroup
 from collections.abc import AsyncIterator, Callable, Iterable
 
-from mikrobi.dialogue.prompt import Prompt
+from mikrobi.dialogue.prompt import PERSONA, Prompt
 from mikrobi.dialogue.turn.capture import NO_SPEECH_SAMPLES, Capture, microseconds
 from mikrobi.dialogue.turn.history import Activity, History, Recall, Spoken, json_bytes
 from mikrobi.dialogue.turn.intent import Intent, classify
@@ -40,7 +40,7 @@ REPLY_US = 600_000_000  # PROTOCOL.md allows 10 min per story stream.
 # closed its connection then (close_connection_no_voice_time).
 CONVERSATION_US = 120_000_000
 # What the gateway's request cap leaves for the question and the history, in
-# bytes of JSON, after the persona, the model name and the envelope.
+# bytes of JSON, after the longest persona, the rules, the model name and the envelope.
 TEXT_BYTES = 4_608
 
 CALLED = ("Igen?", "Hallgatlak!", "Mondd csak!")
@@ -67,6 +67,7 @@ class Dialogue[S: Segment]:
         recognize: Recognize,
         listener: Callable[[bool], Listener],
         recall: Recall = tuple,
+        persona: str = PERSONA,
     ) -> None:
         """`listener` makes the endpoint decision of one upload. True means manual.
 
@@ -81,6 +82,7 @@ class Dialogue[S: Segment]:
         self.recognize = recognize
         self.listener = listener
         self.history = History(recall)
+        self.persona = persona
         self.quiet_at: int | None = None
         self.conversation = 0
         """Grows with each end. Text from before belongs to no later conversation."""
@@ -256,7 +258,8 @@ class Turn[S: Segment]:
     async def _answer(self, question: str, hurry: int, following: Next) -> str:
         talk = self._talk
         room = TEXT_BYTES - json_bytes(question)
-        prompt = Prompt(talk.scope, self._fence, question, talk.history.context(room))
+        context = talk.history.context(room)
+        prompt = Prompt(talk.scope, self._fence, question, context, talk.persona)
         self._wire.reply_begin(Role.ANSWER)
         spoken = talk.history.open(question)
         answer = self._script(spoken)

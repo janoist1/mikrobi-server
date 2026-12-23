@@ -18,6 +18,7 @@ from itertools import takewhile
 
 from addon.speech.trial import MeteredRecognizer, MeteredSynthesizer, Trial
 from addon.v1.providers import Chosen
+from mikrobi.dialogue.prompt import PERSONA
 from mikrobi.dialogue.turn.history import Recall
 from mikrobi.dialogue.turn.ports import Audio, Voice, Wire
 from mikrobi.dialogue.turn.turn import Dialogue, Turn
@@ -110,6 +111,7 @@ def open_talk(
     chosen: Chosen,
     owner: Owner,
     recall: Recall = tuple,
+    persona: str = PERSONA,
 ) -> Dialogue[Segment] | Budgeted:
     """Pre: `scope` is that of the session's admission and `owner`. `jobs` outlives the session.
 
@@ -137,6 +139,7 @@ def open_talk(
         recognize,
         lambda manual: Endpointer(providers.policy, manual=manual),
         recall,
+        persona,
     )
     _recall(talk, owner)
     return talk if trial is None else Budgeted(talk, trial)

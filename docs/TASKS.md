@@ -887,6 +887,22 @@ Port story detection, slower voice, sentence pauses, per-session tempo overlay, 
 - **Verify** Verify rendered SSML and timed audio, cancel midway and ask to continue. Test simultaneous normal speech.
 - **Source** `S/core/utils/story_mode.py`, `S/plugins_func/functions/story_tempo.py`, `S/tests/test_story_mode.py`
 
+### SV-071 · Persona, quiz and riddles
+
+**M · 60 min** · **SIM-only** · **Bench** 0 min · **Owner** 0 min · **Calendar** 0 min
+
+**Needs** SV-027, SV-031 · **Lane** Dialogue
+
+**Own** `src/mikrobi/dialogue/prompt/`, `src/mikrobi/dialogue/game/`, `src/mikrobi/memory/asked/`, `addon/v1/persona.py`
+
+**Status** Persona implemented, see [evidence](evidence/SV-071.md). Quiz and riddles are open.
+
+Give the robot an original Hungarian persona that a private `persona.txt` can replace. Let the model lead a quiz or riddles while the server keeps the game, the open question, the score and what the household was asked before.
+
+- **Accept** One stable first message for all turns. A game goes on after a reconnect, ends on request or with another subject and asks no household the same twice.
+- **Verify** Use synthetic riddles, cancel, restart, two robots of one household and two households. Hungarian phrases get positive and near-miss examples.
+- **Source** `robot-prompt` stays on hold in the ledger, so the text is new.
+
 ### SV-032 · Apply allowlisted HA actions
 
 **M · 40 min** · **SIM-only** · **Bench** 0 min · **Owner** 0 min · **Calendar** 0 min

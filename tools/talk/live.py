@@ -30,8 +30,8 @@ The owner checks the price of the chosen model before the run. One USD counts as
     Speech to text   1 USD an hour               300 s                    0.083
     Neural voice     16 USD a million characters 5,000                    0.080
     Model            at most 5 USD a million     10 requests of at most
-                     tokens in and 25 out        7,168 in and 1,024 out   0.614
-                                                 Together                 0.778 EUR
+                     tokens in and 25 out        11,264 in and 1,024 out  0.819
+                                                 Together                 0.982 EUR
 
 Each text is charged twice, because SV-015 may send it twice, so 2,500 characters are heard.
 
@@ -39,7 +39,7 @@ The reserve bounds money only while the gateway keeps to max_tokens and reports 
 used. So the first request without an accepted report inside the reserve ends the whole
 run, also if a cancel or a failure cut the report off. Requests never overlap, so the run is
 for one talking robot at a time. What stays
-open is that one request: it can cost more than its 0.061 EUR by an unknown amount. Here it
+open is that one request: it can cost more than its 0.082 EUR by an unknown amount. Here it
 ends after 20 s at the latest, but nobody can prove that the provider stops then too.
 
 An unmetered gateway is the owner's exception. The cost of its requests is not known here, so

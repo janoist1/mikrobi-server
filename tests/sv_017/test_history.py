@@ -4,8 +4,8 @@ import json
 
 import pytest
 
-from mikrobi.dialogue.prompt import Prompt
-from mikrobi.dialogue.turn.history import INTERRUPTED, MAX_EXCHANGES, History
+from mikrobi.dialogue.prompt import PERSONA_BYTES, Prompt
+from mikrobi.dialogue.turn.history import INTERRUPTED, MAX_EXCHANGES, History, json_bytes
 from mikrobi.dialogue.turn.turn import TEXT_BYTES
 from mikrobi.providers.gateway import client
 from mikrobi.sessions.core.ports import Fence
@@ -105,7 +105,9 @@ def test_full_context_fits_the_request_of_the_gateway(char: str) -> None:
     room = TEXT_BYTES - len(json.dumps(question, ensure_ascii=False).encode())
     context = history.context(room)
     assert context
-    prompt = Prompt(SCOPE, Fence(object(), 1), question, context)
+    owned = "ű" * (PERSONA_BYTES // 2 - 1)
+    assert json_bytes(owned) == PERSONA_BYTES
+    prompt = Prompt(SCOPE, Fence(object(), 1), question, context, owned)
     client._request("m" * 100, prompt, ())  # Raises when it is too long.
 
 

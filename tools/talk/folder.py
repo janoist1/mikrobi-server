@@ -5,6 +5,7 @@
     server.crt  server.key       what this server shows, issued by it for `host`
     events-<time>.jsonl          written by home.py, one for each run
     memory/                      what was said with the live providers (addon/v1/memory.py)
+    memory/persona.txt           optional, who the robot is (addon/v1/persona.py)
     memory-doubles/              the same of the fixed answers, so that they never mix
 
 The entries of server.toml are those of tools/build/server.py in the firmware repository. That
@@ -26,6 +27,7 @@ from pathlib import Path
 from stat import S_ISDIR, S_ISREG
 from typing import Any
 
+from addon.v1.persona import FILE as PERSONA
 from mikrobi.identity.principals import Redacted
 from mikrobi.storage.store import FILE
 from tests.integration.interop.firmware import environment
@@ -89,7 +91,7 @@ def require_unpublished(folder: Path) -> None:
     folder = folder.resolve()
     if not any((parent / ".git").exists() for parent in (folder, *folder.parents)):
         return
-    stored = [f"{name}/{FILE}" for name in (MEMORY, REHEARSAL)]
+    stored = [f"{name}/{file}" for name in (MEMORY, REHEARSAL) for file in (FILE, PERSONA)]
     names = [*FILES, EVENTS.format("0"), *stored]
     try:
         done = subprocess.run(

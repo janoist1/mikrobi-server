@@ -61,6 +61,7 @@ class Shared:
     chosen: Chosen
     memories: Mapping[Place, Memory]
     """Of every robot, or empty if nothing is stored."""
+    persona: str
     new_sid: Callable[[], str] = field(default=lambda: token_hex(16))
 
 
@@ -243,7 +244,9 @@ class Connection:
         assert isinstance(principal, DevicePrincipal)
         scope, memory = principal.scope, shared.memories.get(Place.of(principal.scope))
         recall = memory.recent if memory else tuple
-        talk = open_talk(session, self._clock, jobs, scope, shared.chosen, owner, recall)
+        talk = open_talk(
+            session, self._clock, jobs, scope, shared.chosen, owner, recall, shared.persona
+        )
         records = Kept(owner, memory, profile.sid) if memory else owner
         async with session.open():
             self.desk = shared.reads.open(session, peer.admission, profile.sid, caps)

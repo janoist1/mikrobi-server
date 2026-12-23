@@ -11,7 +11,8 @@ Invariants
     `/mikrobi/v1/`. It admits only `boards`, which are sim robots by default.
     At most SLOTS robots are connected. One more is refused with 503 and spends nothing.
     Resume records, the tool ledger and the identities live in memory, and end with it.
-    Without `data` so does everything else. With it memory.py keeps what was said there.
+    Without `data` so does everything else. With it memory.py keeps what was said there
+    and persona.py looks there for the owner's own persona.
     No tool with an effect exists (reads.py), and no turn offers a tool to the model.
 Postconditions
     changed() ends every session whose admission is void. Call it after each owner change.
@@ -32,6 +33,7 @@ from addon.v1.clock import Monotonic
 from addon.v1.connection import Connection, Shared, Taken, refuse
 from addon.v1.house import House
 from addon.v1.memory import remembering
+from addon.v1.persona import persona
 from addon.v1.providers import Open
 from addon.v1.reads import Reads
 from mikrobi.identity.admission import AccessControl, DeviceListener, Limits
@@ -130,6 +132,7 @@ async def listening(
     )
     # The memories close last, after the last word of every session.
     async with remembering(data, house, utc_ms) as memories, providers(clock) as chosen:
+        who = persona(data)
         bound: Server = await get_running_loop().create_server(
             server,
             address,
@@ -150,6 +153,7 @@ async def listening(
             reads,
             chosen,
             memories,
+            who,
         )
         listener = Listener(shared, directory, port)
         expiry = get_running_loop().create_task(owners.expire())

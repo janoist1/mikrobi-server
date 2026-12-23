@@ -5,6 +5,7 @@
     --providers doubles the provider set, or package.module:name (providers.py)
     --households 2 --devices 1
     --data <folder>     keep what was said there (memory.py). Without it nothing is kept
+                        its persona.txt replaces the built-in persona (persona.py)
 
 Everything else it needs is made at the start in a new private directory and deleted at the end:
 secrets, key and certificate. It reads no configuration and no household. Of the environment it

@@ -145,9 +145,9 @@ def test_worst_case_stays_below_one_euro() -> None:
     model = talk.TURNS * ((ATTEMPT_UNITS - MAX_TOKENS) * 5 + MAX_TOKENS * 25) / 1e6
     heard = talk.RECOGNIZED_US / 3_600e6
     spoken = talk.SYNTHESIZED_CHARS * 16 / 1e6
-    assert round(model, 3) == 0.614 and round(heard, 3) == 0.083 and spoken == 0.08
-    assert model + heard + spoken < 0.8
-    assert "0.778 EUR" in (talk.__doc__ or "")
+    assert round(model, 3) == 0.819 and round(heard, 3) == 0.083 and spoken == 0.08
+    assert model + heard + spoken < 1
+    assert "0.982 EUR" in (talk.__doc__ or "")
 
 
 def trial(clock: Clock) -> Trial:
@@ -160,7 +160,9 @@ def trial(clock: Clock) -> Trial:
     )
 
 
-@pytest.mark.parametrize("used,stops", [(0, False), (8_191, False), (8_192, True)])
+@pytest.mark.parametrize(
+    "used,stops", [(0, False), (ATTEMPT_UNITS - 1, False), (ATTEMPT_UNITS, True)]
+)
 def test_request_without_an_accepted_report_ends_the_run(
     used: int, stops: bool, lines: list[Any]
 ) -> None:
