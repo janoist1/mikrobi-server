@@ -132,14 +132,20 @@ def missing(mode: str) -> list[str]:
             f"vagy add meg a helyét a {VARIABLE} változóban."
         )
     if mode != "--proba":
-        try:
-            live.settings(os.environ)
-        except live.SettingsError as error:
-            if error.missing:
-                found.append(f"Hiányzó környezeti változók: {error.missing}")
-            if error.unusable:
-                found.append(f"Ezek közül valamelyik értéke használhatatlan: {error.unusable}")
+        found += unset()
     return found
+
+
+def unset() -> list[str]:
+    """The same for the provider settings."""
+    try:
+        live.settings(os.environ)
+    except live.SettingsError as error:
+        found = [f"Hiányzó környezeti változók: {error.missing}"] if error.missing else []
+        if error.unusable:
+            found.append(f"Ezek közül valamelyik értéke használhatatlan: {error.unusable}")
+        return found
+    return []
 
 
 # The build

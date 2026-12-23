@@ -1,4 +1,4 @@
-"""Synthetic households with throwaway robots. No real household, name or key is ever read.
+"""Synthetic households. Their robots are throwaway sims, unless the caller says otherwise.
 
 root/                 0700, made fresh and deleted by whoever made it
   ca.crt  server.key  0600 key, one-day certificate for 127.0.0.1 and localhost
@@ -28,6 +28,7 @@ class Robot(Redacted):
     household: str
     device: str
     secret: str
+    board: Board
 
     @property
     def name(self) -> str:
@@ -35,17 +36,29 @@ class Robot(Redacted):
 
     @property
     def principal(self) -> str:
-        return f"{self.name}-sim"
+        return f"{self.name}-{self.board}"
 
 
 class House:
-    """`households` with `devices` robots each. A new secret for each robot of each House."""
+    """`households` with `devices` robots each. A new secret for each robot of each House.
 
-    def __init__(self, households: int = 2, devices: int = 1) -> None:
+    A given `secret` is for a House with one robot. Two robots never share one.
+    """
+
+    def __init__(
+        self,
+        households: int = 2,
+        devices: int = 1,
+        *,
+        board: Board = Board.SIM,
+        secret: str | None = None,
+    ) -> None:
         if households < 1 or devices < 1 or households * devices > MAX_ROBOTS:
             raise ValueError(f"1 to {MAX_ROBOTS} robots")
+        if secret is not None and households * devices != 1:
+            raise ValueError("a secret belongs to one robot")
         self.robots = tuple(
-            Robot(f"h{home}", f"d{device}", token_urlsafe(32))
+            Robot(f"h{home}", f"d{device}", token_urlsafe(32) if secret is None else secret, board)
             for home in range(1, households + 1)
             for device in range(1, devices + 1)
         )
@@ -55,11 +68,11 @@ class House:
             directory.put_household(Household(household, FEATURES, UNITS))
         for robot in self.robots:
             directory.put_device(
-                Device(robot.name, robot.household, robot.principal, Board.SIM, UNITS)
+                Device(robot.name, robot.household, robot.principal, robot.board, UNITS)
             )
             # From an hour ago, so that a robot with a slower clock is not in its future.
             valid = Credential(Digest.of(robot.secret), 1, now_ms - 3_600_000, now_ms + DAY_MS)
-            directory.enroll(robot.principal, Board.SIM, valid)
+            directory.enroll(robot.principal, robot.board, valid)
 
     def write(self, root: Path) -> None:
         """Pre: `root` is private and has none of these files."""

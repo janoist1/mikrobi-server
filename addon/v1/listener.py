@@ -1,4 +1,4 @@
-"""The v1 WSS listener on loopback. SV-063 interface 1.
+"""The v1 WSS listener, on loopback unless the caller names an address. SV-063 interface 1.
 
     async with listening(house, tls, providers, clock) as listener:
         listener.port, listener.authority
@@ -7,7 +7,8 @@ Preconditions
     `tls` is a server context whose certificate names the authority's host.
     `house` holds the synthetic households (house.py). `providers` opens the provider set (providers.py).
 Invariants
-    It binds to 127.0.0.1 only and serves one route, `/mikrobi/v1/`.
+    It binds to `address` only, which is 127.0.0.1 by default, and serves one route,
+    `/mikrobi/v1/`. It admits only `boards`, which are sim robots by default.
     At most SLOTS robots are connected. One more is refused with 503 and spends nothing.
     Resume records, the tool ledger and the identities live in memory, and end with it.
     No tool with an effect exists (reads.py), and no turn offers a tool to the model.
@@ -104,11 +105,13 @@ async def listening(
     clock: Clock | None = None,
     *,
     host: str = LOOPBACK,
+    address: str = LOOPBACK,
     port: int = 0,
     slots: int = SLOTS,
+    boards: frozenset[Board] = frozenset({Board.SIM}),
     utc_ms: Callable[[], int] = utc_ms,
 ) -> AsyncIterator[Listener]:
-    """`host` is the name in the certificate. The socket is bound to LOOPBACK in any case."""
+    """`host` is the name in the certificate. The socket is bound to `address` in any case."""
     clock = clock or Monotonic()
     directory = Directory(Clocks(utc_ms=utc_ms, monotonic_ms=lambda: clock.now // 1_000))
     house.enroll(directory, utc_ms())
@@ -124,7 +127,7 @@ async def listening(
     async with providers(clock) as chosen:
         bound: Server = await get_running_loop().create_server(
             server,
-            LOOPBACK,
+            address,
             port,
             ssl=tls,
             ssl_handshake_timeout=HANDSHAKE_S,
@@ -136,7 +139,7 @@ async def listening(
         shared = Shared(
             clock,
             utc_ms,
-            DeviceListener(f"{host}:{port}", frozenset({Board.SIM})),
+            DeviceListener(f"{host}:{port}", boards),
             access,
             owners,
             reads,

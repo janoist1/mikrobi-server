@@ -619,6 +619,22 @@ First run scripted Hungarian WAV → v1 → ASR → dialogue → TTS → v1 → 
 - **Verify** Check automatic and manual paths, greeting, sleep and provider timeout. Verify no real tools or persistent household state. If live access is unavailable keep this exit open and keep CI offline.
 - **Source** [Protocol](PROTOCOL.md) and the [sim robot](../../mikrobi-firmware/docs/ARCHITECTURE.md#sim-robot).
 
+### PR-030 · Serve the real robot from the Mac for a trial
+
+**S · 30 min** · **BENCH-required** · **Bench** 15 min · **Owner** 15 min · **Calendar** 0 min
+
+**Needs** SV-063, PR-023 · **Lane** Sim acceptance · owner-controlled live check
+
+**Own** `tools/talk/{home,home_server,folder}.py`, `tools/talk/home.sh`, `tests/pr_030/`
+
+**Status** Implemented, run with the robot open, owner only, see [evidence](evidence/PR-030.md).
+
+One command serves one T25S on one address of the home network, with the certificate and token that its firmware was built with.
+
+- **Accept** The T25S holds a conversation with doubles and then with the capped live set. No other board or token gets a session.
+- **Verify** Loopback tests with an invented certificate and token, then the owner's run.
+- **Source** [Protocol](PROTOCOL.md) and PR-023.
+
 ### SV-065 · Require coverage and state-machine properties
 
 **M · 45 min** · **SIM-only** · **Bench** 0 min · **Owner** 0 min · **Calendar** 0 min

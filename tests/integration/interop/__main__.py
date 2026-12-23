@@ -22,9 +22,10 @@ from tools.gates.test_policy import TestPolicy
 
 HERE = Path(__file__).parent
 EVIDENCE = ROOT / "build/gate-evidence/interop.json"
-DIALOGUE = (  # PR-023. Its other tests start no process and run with all the others.
+DIALOGUE = (  # PR-023 and PR-030. Their other tests start no process and run with all the others.
     "tests/evidence/w1-dialogue/check_conversation.py",
     "tests/evidence/w1-dialogue/check_talk.py",
+    "tests/pr_030/check_home.py",
 )
 PYTHON_VECTORS = (
     "tests/pr_005/test_vectors.py",

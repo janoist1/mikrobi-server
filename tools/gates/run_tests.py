@@ -75,7 +75,7 @@ def prepare_loopback_tls(run: Path) -> None:
             "-subj",
             "/CN=127.0.0.1",
             "-addext",
-            "subjectAltName=IP:127.0.0.1",
+            "subjectAltName=IP:127.0.0.1,DNS:localhost",
             "-keyout",
             "loopback.key",
             "-out",
@@ -103,6 +103,11 @@ def run_pytest(run: Path, grants: dict[str, list[str]], paths: Sequence[str]) ->
             server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             server.load_cert_chain(run.parent / "loopback.crt", run.parent / "loopback.key")
             return client, server
+
+        @pytest.fixture(scope="session")
+        def loopback_files(self) -> tuple[Path, Path]:
+            """The certificate, which is its own authority, and its key."""
+            return run.parent / "loopback.crt", run.parent / "loopback.key"
 
         def pytest_collection(self) -> None:
             import_module("mikrobi")  # Coverage refuses a run that never imports the package.
