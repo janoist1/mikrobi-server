@@ -123,9 +123,9 @@ async def test_absent_drain_ends_the_turn() -> None:
         await house.ask("Mi újság?")
         await house.run(200 * MS)
         await house.play_all_but_the_last_frame()
-        await house.run(900 * MS)
+        await house.run(9_900 * MS)
         assert house.robot.flow[-1] == "media_end"
-        await house.run(110 * MS)  # 1 s after the last progress.
+        await house.run(110 * MS)  # 10 s after the last progress.
         assert house.robot.flow[-1] == "cancel:timeout"
         house.robot.playing = True
         await house.ask("És most?")
@@ -135,7 +135,7 @@ async def test_absent_drain_ends_the_turn() -> None:
 
 
 async def test_without_reports_the_rest_of_the_reply_stays_here() -> None:
-    """SV-016 credits playback for one report period. Then the stall limit ends the turn."""
+    """SV-016 credits playback for one report period. Then it only waits for the network."""
     async with conversation() as house:
         house.robot.playing = False
         await house.ask("Mi újság?")
@@ -144,6 +144,7 @@ async def test_without_reports_the_rest_of_the_reply_stays_here() -> None:
         assert 0 < len(sent) < 23, "the whole reply is 450 ms"
         await house.run(500 * MS)
         assert [m for m in house.robot.log if m["type"] == "media"] == sent
+        await house.run(9_000 * MS)
         assert house.robot.flow[-1] == "cue:Jó napot!"
         await house.run(200 * MS)
         assert house.robot.flow[-1] == "cancel:timeout"

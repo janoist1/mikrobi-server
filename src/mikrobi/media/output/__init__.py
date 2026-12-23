@@ -1,4 +1,4 @@
-"""SV-016 output interface 3. Import OutputStream and Packet from .stream.
+"""SV-016 output interface 4. Import OutputStream and Packet from .stream.
 
 Preconditions
     In live Session turn work, after media_begin commits, give one OutputStream
@@ -23,8 +23,10 @@ Invariants
     assumed to play 100 ms later, the longest round trip plus priming. A report
     that shows a full or stopped device stops sending until a later one shows
     room. Without a new report, playback is assumed for one report period plus
-    jitter, never longer. Complete frames that the device does not play are
-    cancelled after 1 s. Only played samples renew it. Protocol v1 has no
+    jitter, never longer. A device that has whole frames and reports the same
+    position for 1 s is dead, and the turn is cancelled. Without reports only the
+    network is quiet: a complete frame, or the drain, may wait 10 s for the next
+    accepted packet or played sample, then the turn is cancelled once. Protocol v1 has no
     pre-skip: the device plays the 6.5 ms codec delay late and trims as much from
     the end of the PCM.
     Only the original stream token may report progress. Session owns all

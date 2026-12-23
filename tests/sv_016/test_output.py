@@ -14,7 +14,7 @@ from hypothesis import strategies as st
 from mikrobi.identity.admission import Admission
 from mikrobi.identity.principals import DemoPrincipal, Scope, SimPrincipal
 from mikrobi.media.codec.opus import Decoder, Encoder, Format
-from mikrobi.media.output.stream import MAX_CHUNK, OutputStream, Packet
+from mikrobi.media.output.stream import MAX_CHUNK, QUIET_US, OutputStream, Packet
 from mikrobi.sessions.core.ports import Fence
 from mikrobi.sessions.core.session import Session
 from mikrobi.sessions.core.writer import CUTOFF_US
@@ -234,7 +234,7 @@ async def test_duplicate_and_foreign_reports_cannot_save_drain() -> None:
         await y.start(source(bytes(2)))
         await x.clock.advance(100_000)
         assert x.report(1, 1)
-        await x.clock.advance(999_999)
+        await x.clock.advance(QUIET_US - 1)
         assert x.report(1, 1)
         for token in (y.token, copy(x.token), x.turn):
             assert not x.output.playout(token, 1, 1, 0, True)
@@ -249,7 +249,7 @@ async def test_report_at_deadline_before_timer_runs() -> None:
     x = Exchange()
     async with x.session.open():
         await x.start(source(bytes(8)))
-        x.clock.now = 1_000_000
+        x.clock.now = QUIET_US
         assert not x.report(1, 4, drained=True)
         await settle()
         assert x.peer.sent[-1] == "timeout"
@@ -268,7 +268,7 @@ async def test_provider_stuck_with_pending_media() -> None:
 
     async with x.session.open():
         await x.start(stuck())
-        await x.clock.advance(999_999)
+        await x.clock.advance(QUIET_US - 1)
         assert x.session.live(x.token)
         await x.clock.advance(1)
         assert x.peer.sent[-1] == "timeout" and exited.is_set()
@@ -278,7 +278,7 @@ async def test_provider_stuck_with_pending_media() -> None:
 @pytest.mark.parametrize("ms", [20, 60])
 @pytest.mark.parametrize("rest", [0, 1, 2, 958])
 async def test_provider_pause_does_not_depend_on_alignment(ms: int, rest: int) -> None:
-    """The window is for media that the device has and does not play."""
+    """The window is for media that we could send or have sent."""
     x = Exchange(ms)
     size = 48 * ms
     resume = asyncio.Event()
@@ -298,8 +298,8 @@ async def test_provider_pause_does_not_depend_on_alignment(ms: int, rest: int) -
         resume.set()
         await settle()
         assert len(x.packets) == 2
-        # From here the device has media again and gets its full second.
-        await x.clock.advance(999_999)
+        # From here media is under way again and gets its full window.
+        await x.clock.advance(QUIET_US - 1)
         assert x.session.live(x.token)
         await x.clock.advance(1)
         assert x.peer.sent[-1] == "timeout"
@@ -481,7 +481,7 @@ async def test_drain_just_inside_window() -> None:
     x = Exchange()
     async with x.session.open():
         await x.start(source())
-        await x.clock.advance(999_999)
+        await x.clock.advance(QUIET_US - 1)
         await x.drain()
 
 
@@ -499,7 +499,7 @@ async def test_clock_starts_on_first_pending_frame() -> None:
         await x.clock.advance(2_000_000)
         assert x.session.live(x.token)
         begin.set()
-        await x.clock.advance(999_999)
+        await x.clock.advance(QUIET_US - 1)
         assert x.session.live(x.token)
         await x.clock.advance(1)
         assert len(x.packets) == 1 and x.peer.sent[1:] == ["timeout"]
@@ -537,7 +537,7 @@ async def test_saturated_writer_reaches_timeout() -> None:
     async with x.session.open():
         with patch.object(x.session, "send", return_value=False):
             await x.start(x.frames(80))
-            await x.clock.advance(999_999)
+            await x.clock.advance(QUIET_US - 1)
             assert x.pulled == 1 and not x.peer.sent
             await x.clock.advance(1)
             assert x.peer.sent == ["timeout"]
@@ -548,7 +548,7 @@ async def test_empty_end_still_requires_drain() -> None:
     x = Exchange()
     async with x.session.open():
         await x.start(source())
-        await x.clock.advance(1_000_000)
+        await x.clock.advance(QUIET_US)
         assert x.peer.sent == ["media_end", "timeout"]
 
 

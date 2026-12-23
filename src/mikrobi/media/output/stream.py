@@ -5,11 +5,15 @@ from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 
 from mikrobi.media.codec.opus import Encoder, Format
-from mikrobi.media.output.pace import Pace
+from mikrobi.media.output.pace import CREDIT_US, Pace
 from mikrobi.sessions.core.ports import Clock, Fence, Outbound, Priority
 from mikrobi.sessions.core.session import Session
 
+# A device that reports the same position for this long, with media to play, is dead.
 STALL_US = 1_000_000
+# Without any progress. The robot waits as long for its next packet, and a pong may take as
+# long, so a longer pause has no listener behind it. A reconnect ends the session at once.
+QUIET_US = 10_000_000
 # Neither the outbound port nor the injected clock has a writable notification.
 RECHECK_US = 5_000
 CHUNKS_PER_PASS = 64
@@ -58,6 +62,8 @@ class OutputStream:
         self._packets = self._samples = 0
         self._accepted = self._played = 0
         self._deadline: int | None = None
+        self._heard = 0
+        self._stuck: int | None = None  # Reported time without a sound, while it has media.
         self._unsent = self._ended = self._started = self._closed = False
         self._pending = Event()
         self._reported = Event()
@@ -175,24 +181,27 @@ class OutputStream:
         """Only for what we can send. A partial frame waits for the provider, not the device."""
         self._unsent = True
         if self._deadline is None:
-            self._deadline = self._clock.now + STALL_US
+            self._deadline = self._clock.now + QUIET_US
             self._pending.set()
 
     def _live(self) -> bool:
         if self._closed or not self._session.live(self._token):
             return False
         if self._deadline is not None and self._clock.now >= self._deadline:
-            self._session.trace.increment("timeouts")
-            self._session.cancel(self._token, self._cancel)
+            self._expire()
             return False
         return True
+
+    def _expire(self) -> None:
+        self._session.trace.increment("timeouts")
+        self._session.cancel(self._token, self._cancel)
 
     def _require_live(self) -> None:
         if not self._live():
             raise RuntimeError("playback stopped")
 
     async def _watch(self, token: Fence) -> None:
-        """The producer may be suspended in its next read while the device stalls."""
+        """The producer may be suspended in its next read while the network is quiet."""
         while self._live() and not self._drained.is_set():
             self._observe()
             if self._deadline is None:
@@ -225,12 +234,32 @@ class OutputStream:
             return True
 
         now = self._clock.now
+        if self._stalled(accepted, played, now):
+            self._expire()
+            return False
         if not self._unsent and played == self._samples:
             self._deadline = None
-        elif played > self._played:
-            self._deadline = now + STALL_US
+        elif played > self._played or accepted > self._accepted:
+            self._deadline = now + QUIET_US
         self._accepted, self._played = accepted, played
         self._observe()
         self._device.report(accepted, played * 1000 // 24, now)
         self._reported.set()
         return True
+
+    def _stalled(self, accepted: int, played: int, now: int) -> bool:
+        """Only reports prove a dead device, and never the silence between two of them.
+
+        After a pause the late ones come at once, and the first may repeat an old position. So
+        no gap counts for more than one report period.
+        """
+        # The device holds a padded frame until media_end, which may still be under way.
+        whole = min(accepted, self._samples // self._fmt.samples) * self._fmt.samples
+        if played >= whole:
+            self._stuck = None
+        elif self._stuck is None or played > self._played:
+            self._stuck = 0
+        else:
+            self._stuck += min(now - self._heard, CREDIT_US)
+        self._heard = now
+        return self._stuck is not None and self._stuck >= STALL_US

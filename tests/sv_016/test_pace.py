@@ -17,8 +17,9 @@ from mikrobi.media.output.pace import (
     ROUND_US,
     Pace,
 )
+from mikrobi.media.output.stream import QUIET_US, STALL_US
 from mikrobi.sessions.core.ports import Frame
-from tests.harness.clock import Clock
+from tests.harness.clock import Clock, settle
 from tests.sv_006.test_session import Peer
 from tests.sv_016.test_output import Exchange
 
@@ -254,7 +255,9 @@ async def test_stalled_peer_beside_a_healthy_one(ms: int, freeze: int) -> None:
             if clock.now < freeze + REPORT_US:
                 progressed = clock.now
             if y.session.live(y.token):
-                assert y.report(*stalled.progress(clock.now, 10))
+                taken = y.report(*stalled.progress(clock.now, 10))
+                assert taken is y.session.live(y.token)
+        await settle()
         # One period of media can follow the last report before the stall shows.
         assert stalled.peak() <= 420_000
         assert stalled.sent[-1] == "timeout"
@@ -270,15 +273,19 @@ async def test_device_that_never_starts(ms: int, silent: int, most: int, reports
     async with x.session.open():
         await x.start(x.frames(1000))
         assert device.commits == [0, 0]
-        for _ in range(4):
+        # Accepted packets do not extend the second that starts with the first report.
+        limit = REPORT_US + STALL_US if reports else QUIET_US
+        while x.clock.now < limit - REPORT_US:
             await x.clock.advance(REPORT_US)
             if reports:
                 assert x.report(*device.progress(x.clock.now, 10))
-        await x.clock.advance(199_999)
+        await x.clock.advance(REPORT_US - 1)
         assert device.commits[2:4] == [third, third + ms * 1000]
-        # Accepted packets do not extend the second.
         assert x.session.live(x.token)
         await x.clock.advance(1)
+        if reports:
+            assert not x.report(*device.progress(x.clock.now, 10))
+            await settle()
         assert device.sent[-1] == "timeout"
         assert not x.session.live(x.token) and not x.session.output_depth
         assert len(device.commits) <= most if reports else len(device.commits) == silent
@@ -295,7 +302,7 @@ async def test_last_report_vouches_for_one_period_only(ms: int) -> None:
         for _ in range(3):
             await x.clock.advance(REPORT_US)
             assert x.report(*device.progress(x.clock.now, 10))
-        await x.clock.advance(999_999)
+        await x.clock.advance(QUIET_US - 1)
         assert x.session.live(x.token)
         assert REPORT_US < device.peak() <= DEVICE_US - ROUND_US + CREDIT_US
 
@@ -556,7 +563,10 @@ async def test_accepting_without_playing_is_no_progress() -> None:
         assert x.report(6, 480)
         await x.clock.advance(200_000)
         assert x.report(9, 480)
-        await x.clock.advance(799_999)
-        assert x.session.live(x.token)
-        await x.clock.advance(1)
+        for accepted in (10, 11, 12):
+            await x.clock.advance(200_000)
+            assert x.report(accepted, 480)
+        await x.clock.advance(200_000)
+        assert not x.report(12, 480)
+        await settle()
         assert x.peer.sent[-1] == "timeout"
