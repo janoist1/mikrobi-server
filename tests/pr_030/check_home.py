@@ -11,6 +11,7 @@ import ssl
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -58,6 +59,8 @@ def closed(port: int) -> bool:
         socket.create_connection(("127.0.0.1", port), 1).close()
     except ConnectionRefusedError:
         return True
+    except ConnectionResetError:  # It is just going down.
+        return False
     return False
 
 
@@ -96,7 +99,9 @@ def test_the_command_from_its_start_to_its_end(private: Path, number: int) -> No
     try:
         assert launcher.stdout is not None
         assert "készen áll" in launcher.stdout.readline()
-        asyncio.run(visit(port, private / "ca.crt"))
+        # In a thread, because `run` drops the current loop of its thread, which is the one of pytest.
+        with ThreadPoolExecutor(1) as pool:
+            pool.submit(asyncio.run, visit(port, private / "ca.crt")).result()
         assert "kapcsolódott" in launcher.stdout.readline()
         launcher.send_signal(number)
         said, _ = launcher.communicate(timeout=30)
