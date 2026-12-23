@@ -207,7 +207,7 @@ def prepare(lock_file: Path = LOCK) -> Build:
         tree,
         sim,
         (
-            (wire, "*", 12),
+            (wire, "*", 13),
             (harness, "*vector*,*release*,*job*", 8),  # The voice contract and PR-016.
         ),
         {

@@ -4,6 +4,7 @@ import asyncio
 
 import pytest
 
+from tests.integration.interop.delivery import check_underruns
 from tests.integration.interop.firmware import Build
 from tests.integration.interop.relay import Call, relaying
 from tests.integration.interop.rig import Run, serving, talk
@@ -33,7 +34,8 @@ def check_counts(run: Run, call: Call) -> None:
     assert run.report["packets_down"] == len(down)
     ends = call.sent("S", "media_end")
     assert run.report["played_samples"] == sum(m["samples"] for m in ends)
-    assert run.report["underruns"] == run.report["capture_gaps"] == 0
+    assert run.report["capture_gaps"] == 0
+    check_underruns(run, call)
     assert call.sent("S", "error") == call.sent("D", "error") == []
     assert set(call.closes.values()) == {1000}
 

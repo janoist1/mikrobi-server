@@ -11,6 +11,7 @@ from dataclasses import dataclass, replace
 import pytest
 
 from addon.v1.providers import ANSWER
+from tests.integration.interop.delivery import check_underruns
 from tests.integration.interop.disturb import (
     Change,
     Once,
@@ -25,7 +26,7 @@ from tests.integration.interop.disturb import (
 )
 from tests.integration.interop.firmware import Build
 from tests.integration.interop.relay import Call, relaying
-from tests.integration.interop.rig import DENIED, Run, Server, serving, talk
+from tests.integration.interop.rig import Run, Server, serving, talk
 from tests.integration.interop.scripted import played
 
 pytestmark = pytest.mark.asyncio
@@ -114,10 +115,6 @@ def check_broken(run: Run, calls: list[Call], case: Case) -> None:
     """The broken turn has no result, and the next connection works."""
     assert calls[0].sent("S", "turn_end") == [], case.name
     assert run.report["turns_broken"] == 1, case.name
-    if case.plan.sender == "S" and case.close != 1002:
-        # FW-017 leaves open whether 1007 and 1009 deny the server for good.
-        assert run.code == DENIED or run.report["turns_completed"] == 1, case.name
-        return
     run.check(turns_broken=1, turns_completed=1, sessions=2, resumed=1, disconnects=1)
     assert len(calls) == 2 and calls[0].ack["sid"] != calls[1].ack["sid"]
     (end,) = calls[1].sent("S", "media_end")
@@ -167,8 +164,9 @@ async def test_retired_ids(sim: Build) -> None:
                 for robot, plan in enumerate((late_up, late_down, reopened, begun))
             )
         )
-    for run, _ in results[:2]:
-        run.check(turns_completed=2, sessions=1, played_samples=2 * played(ANSWER), underruns=0)
+    for run, (call,) in results[:2]:
+        run.check(turns_completed=2, sessions=1, played_samples=2 * played(ANSWER))
+        check_underruns(run, call)
     for (run, calls), receiver in zip(results[2:], "SD", strict=True):
         assert closed(calls[0], receiver, 1002, quiet=False)
         run.check(turns_completed=1, turns_broken=1)

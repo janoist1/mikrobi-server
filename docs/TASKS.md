@@ -561,14 +561,14 @@ Run the C++ sim robot against the Python v1 server in CI with independent two-wa
 
 **Needs** PR-017, FW-072 · **Lane** Interop
 
-**Own** `tests/integration/interop/check_stalled_reply.py`
+**Own** `tests/integration/interop/{check_stalled_reply,check_late_delivery,delivery}.py`
 
-**Status** Implemented in W1, see [evidence](evidence/SV-068.md). The pin has to move to a firmware with FW-072.
+**Status** Implemented in W1, see [evidence](evidence/SV-068.md). The pin names a firmware with FW-072 and FW-073.
 
-Hold the downlink of a reply in the PR-017 relay and deliver everything late at once.
+Hold the downlink of a reply in the PR-017 relay and deliver everything late at once. Excuse underruns in the dialogue check only by one late delivery that the relay has seen.
 
-- **Accept** Stalls of 250, 300 and 400 ms at packets 3, 12 and 20 break no turn and cost no sample. The pause is the stall less what was buffered.
-- **Verify** The check fails against a firmware without FW-072.
+- **Accept** Stalls of 250, 300 and 400 ms at packets 3, 12 and 20 break no turn and cost no sample. The pause is the stall less what was buffered. One packet 120 ms late passes the dialogue rule and two fail. After a close 1007 or 1009 the robot reconnects.
+- **Verify** The check fails against a firmware without FW-072. Underruns without a late delivery fail.
 - **Source** PROTOCOL.md flow control.
 
 ### SV-064 · Exercise cross-household simulation in CI

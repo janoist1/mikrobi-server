@@ -28,7 +28,7 @@ from pathlib import Path
 from socket import AF_INET, IPPROTO_TCP, SO_RCVBUF, SOL_SOCKET, TCP_MAXSEG, socket
 from termios import FIONREAD
 from time import monotonic
-from typing import Any
+from typing import Any, NamedTuple
 
 from tests.integration.interop.rig import Server
 from tests.integration.v1.robot import BINARY, CLOSE, PING, TEXT, frame
@@ -47,7 +47,16 @@ FULL_S = 5
 FILL = 20
 LEAVE_S = 2
 
+
 type Frames = list[tuple[int, bytes]]
+
+
+class Arrival(NamedTuple):
+    """When a media packet of the server reached the relay."""
+
+    stream: int
+    seq: int
+    at_us: int
 
 
 class SenderRules:
@@ -122,6 +131,7 @@ class Call:
     status: int = 0
     log: list[tuple[str, Message]] = field(default_factory=list)
     """What each side sent, before any change."""
+    arrivals: list[Arrival] = field(default_factory=list)
     closes: dict[str, int] = field(default_factory=dict)
     ack: Message = field(default_factory=dict)
     changed: bool = False
@@ -163,6 +173,8 @@ class Call:
         if m["type"] in {"hello", "goodbye", "error"}:
             return m
         self.rules[sender].check(m, self.view.frame[way])
+        if sender == "S" and op == BINARY:
+            self.arrivals.append(Arrival(m["stream"], m["seq"], int(monotonic() * 1e6)))
         if sender == "S" and m["type"] == "listen_close" and not self.changed:
             self._cross(m)
         if not self.changed and not self.view.is_stale(sender, m):
