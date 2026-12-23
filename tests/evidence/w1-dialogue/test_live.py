@@ -33,7 +33,7 @@ from mikrobi.providers.asr.ports import (
     Kind,
     RecognitionError,
 )
-from mikrobi.providers.gateway.stream import ATTEMPT_UNITS, MAX_TOKENS
+from mikrobi.providers.gateway.stream import ATTEMPT_UNITS, MAX_TOKENS, TALE_TOKENS, TALE_UNITS
 from mikrobi.providers.tts.azure import Config as VoiceConfig
 from mikrobi.runtime_workers.link import open_link
 from tests.harness.clock import Clock
@@ -142,12 +142,13 @@ def test_openssl_does_not_inherit_the_keys(monkeypatch: pytest.MonkeyPatch, tmp_
 
 def test_worst_case_stays_below_one_euro() -> None:
     """The table of the package text."""
-    model = talk.TURNS * ((ATTEMPT_UNITS - MAX_TOKENS) * 5 + MAX_TOKENS * 25) / 1e6
+    written = talk.TURNS * TALE_TOKENS
+    model = ((talk.MODEL_UNITS - written) * 5 + written * 25) / 1e6
     heard = talk.RECOGNIZED_US / 3_600e6
     spoken = talk.SYNTHESIZED_CHARS * 16 / 1e6
-    assert round(model, 3) == 0.819 and round(heard, 3) == 0.083 and spoken == 0.08
+    assert round(model, 3) == 0.737 and round(heard, 3) == 0.083 and spoken == 0.16
     assert model + heard + spoken < 1
-    assert "0.982 EUR" in (talk.__doc__ or "")
+    assert "0.981 EUR" in (talk.__doc__ or "")
 
 
 def trial(clock: Clock) -> Trial:
@@ -230,6 +231,20 @@ def test_unmetered_gateway_that_does_report_is_counted(lines: list[Any]) -> None
     assert lines[0]["model_units"] == 49
 
 
+def test_run_ends_when_the_rest_does_not_pay_for_a_tale() -> None:
+    clock = Clock()
+    budget = trial(clock)
+    purse = talk.Purse(clock, budget)
+    spent = 0
+    while not budget.over:
+        budget.start_turn()
+        asked = purse.reserve_usage(Admission(DemoPrincipal()), TALE_UNITS)
+        assert asked is not None, "a turn started that could not ask"
+        assert purse.settle_usage(asked, TALE_UNITS - 1)
+        spent += TALE_UNITS - 1
+    assert spent <= talk.MODEL_UNITS and purse.stopped and purse.reason == "limit"
+
+
 def test_last_turn_may_still_ask() -> None:
     clock = Clock()
     budget = trial(clock)
@@ -238,7 +253,7 @@ def test_last_turn_may_still_ask() -> None:
         assert not budget.over
         budget.start_turn()
         asked = purse.reserve_usage(Admission(DemoPrincipal()), ATTEMPT_UNITS)
-        assert asked is not None and purse.settle_usage(asked, ATTEMPT_UNITS - 1)
+        assert asked is not None and purse.settle_usage(asked, 5_000)
     assert budget.over and not purse.stopped
 
 

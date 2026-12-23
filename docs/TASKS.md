@@ -881,6 +881,8 @@ Build history, family and digest workflows in private ingress. Voice review is o
 
 **Own** `src/mikrobi/dialogue/story/`, `src/mikrobi/admin/story/`
 
+**Status** Implemented without the admin part, see [evidence](evidence/SV-031.md). The next-sentence admin change needs SV-026.
+
 Port story detection, slower voice, sentence pauses, per-session tempo overlay, next-sentence admin change and played-text continuation.
 
 - **Accept** Two sessions keep separate tempo. Pause and speed change at a sentence boundary. Cancellation resumes from heard text only.

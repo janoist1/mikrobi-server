@@ -31,12 +31,16 @@ class ToolCall:
 
 
 EVENT_BYTES = 16_384
-STREAM_BYTES = 524_288
+STREAM_BYTES = 1_048_576
 TEXT_BYTES = 8192
 ARGUMENT_BYTES = 4096
 MAX_CALLS = 4
 ATTEMPT_UNITS = 12_288
 MAX_TOKENS = 1024
+# A tale of four minutes has about 2,200 characters and 1,000 tokens. The rest is for a model
+# that writes more than it was asked to.
+TALE_TOKENS = 2048
+TALE_UNITS = ATTEMPT_UNITS - MAX_TOKENS + TALE_TOKENS
 
 
 class Events:
@@ -117,26 +121,27 @@ def _object(source: str) -> dict[str, object]:
     return value
 
 
-def _tokens(value: object) -> int:
-    if type(value) is not int or not 0 <= value <= ATTEMPT_UNITS:
+def _tokens(value: object, units: int) -> int:
+    if type(value) is not int or not 0 <= value <= units:
         raise ValueError
     return value
 
 
-def _usage(value: object) -> int:
+def _usage(value: object, limit: int) -> int:
     """The units to charge. Without the output count nothing shows that its limit was kept, and
     output costs most, so such a report costs the whole reserve."""
     if not isinstance(value, dict):
         raise ValueError
-    total = _tokens(value["total_tokens"])
+    units = ATTEMPT_UNITS - MAX_TOKENS + limit
+    total = _tokens(value["total_tokens"], units)
     if not total:
         raise ValueError
     if "prompt_tokens" in value or "completion_tokens" in value:
-        output = _tokens(value["completion_tokens"])
-        if output > MAX_TOKENS or _tokens(value["prompt_tokens"]) + output != total:
+        output = _tokens(value["completion_tokens"], units)
+        if output > limit or _tokens(value["prompt_tokens"], units) + output != total:
             raise ValueError
         return total
-    return ATTEMPT_UNITS
+    return units
 
 
 def _says_nothing(choices: object) -> bool:
@@ -161,8 +166,12 @@ class _Call:
 
 
 class Reply:
-    def __init__(self, offered: set[str]) -> None:
+    """`tale` allows TALE_TOKENS, and a tale that reaches them ends there. Another reply fails."""
+
+    def __init__(self, offered: set[str], *, tale: bool = False) -> None:
         self._offered = offered
+        self._limit = TALE_TOKENS if tale else MAX_TOKENS
+        self._ends = ("stop", "length") if tale else ("stop",)
         self._calls: dict[int, _Call] = {}
         self._arguments = self._text = 0
         self._nonempty = self._begun = self._finished = False
@@ -178,7 +187,7 @@ class Reply:
         if self._finished:
             if not _says_nothing(choices):
                 raise ValueError
-            self.usage = _usage(event["usage"])
+            self.usage = _usage(event["usage"], self._limit)
             return ""
         if first and choices == [] and event.get("usage") is None:
             return ""
@@ -190,13 +199,13 @@ class Reply:
         text = self._delta(choice["delta"])
         reason = choice.get("finish_reason")
         if reason is not None:
-            if reason != ("tool_calls" if self._calls else "stop"):
+            if reason not in (("tool_calls",) if self._calls else self._ends):
                 raise ValueError
             self._finished = True
         if event.get("usage") is not None:
             if not self._finished:
                 raise ValueError
-            self.usage = _usage(event["usage"])
+            self.usage = _usage(event["usage"], self._limit)
         return text
 
     def _delta(self, delta: object) -> str:

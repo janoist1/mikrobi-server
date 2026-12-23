@@ -78,9 +78,9 @@ class Socket(asyncio.Protocol):
             return False
         assert raw[0] & 0xF0 == 0x80 and not raw[1] & 0x80, "fragmented, extended or masked"
         size, start = raw[1], 2
+        assert size != 127, "longer than 65,535 bytes"
         if size == 126:
             size, start = int.from_bytes(raw[2:4]), 4
-        assert size != 127
         if len(raw) < start or len(raw) < start + size:
             return False
         op, payload = raw[0] & 15, bytes(raw[start : start + size])

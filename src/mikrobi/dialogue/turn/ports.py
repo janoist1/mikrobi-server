@@ -9,6 +9,7 @@ from mikrobi.dialogue.prompt import Prompt
 from mikrobi.media.endpoint.decide import Endpoint, Heard
 from mikrobi.media.endpoint.decide import Window as Window
 from mikrobi.providers.gateway.client import GatewayError as GatewayError
+from mikrobi.providers.tts.text import Style
 from mikrobi.sessions.core.ports import Fence
 from mikrobi.sessions.core.session import Session
 
@@ -24,6 +25,7 @@ class Role(StrEnum):
     """The kind of a reply, and the role of a playback stream."""
 
     ANSWER = "answer"
+    STORY = "story"
     FILLER = "filler"
     GREETING = "greeting"
 
@@ -185,7 +187,7 @@ class Speech(Protocol):
 
 class Synthesizer[S](Protocol):
     def speak(
-        self, session: Session, fence: Fence, segment: S, *, filler: bool = False
+        self, session: Session, fence: Fence, segment: S, style: Style, *, filler: bool = False
     ) -> Speech: ...
 
 

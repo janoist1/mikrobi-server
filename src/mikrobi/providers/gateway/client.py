@@ -24,13 +24,23 @@ from mikrobi.identity.admission import Admission
 from mikrobi.identity.principals import DemoPrincipal
 from mikrobi.identity.quotas import Reservation
 from mikrobi.providers.gateway.resolver import Resolver
-from mikrobi.providers.gateway.stream import ATTEMPT_UNITS, MAX_TOKENS, Events, Reply, ToolCall
+from mikrobi.providers.gateway.stream import (
+    ATTEMPT_UNITS,
+    MAX_TOKENS,
+    TALE_TOKENS,
+    TALE_UNITS,
+    Events,
+    Reply,
+    ToolCall,
+)
 from mikrobi.sessions.core.ports import Clock, Fence, wait_until
 from mikrobi.sessions.core.session import CancelHook, Session
 
 TOTAL_US = 20_000_000
+TALE_US = 60_000_000  # It is spoken while the model still writes.
 POOL_SIZE = 2
 LIMITS = ClientTimeout(total=TOTAL_US / 1e6, connect=5, sock_read=10)
+TALE_LIMITS = ClientTimeout(total=TALE_US / 1e6, connect=5, sock_read=10)
 # Book a conservative byte allowance plus template overhead and completion tokens.
 REQUEST_BYTES = ATTEMPT_UNITS - MAX_TOKENS - 1024
 type Sink = Callable[[Fence, str], bool]
@@ -133,7 +143,7 @@ def _request(
 ) -> tuple[dict[str, object], set[str]]:
     if (
         len(functions) > 32
-        or len(prompt.text) + len(prompt.context) > REQUEST_BYTES
+        or len(prompt.text) + len(prompt.context) + len(prompt.note) > REQUEST_BYTES
         or not prompt.text.strip()
     ):
         raise ValueError
@@ -142,7 +152,7 @@ def _request(
         "messages": prompt.messages(),
         "stream": True,
         "stream_options": {"include_usage": True},
-        "max_tokens": MAX_TOKENS,
+        "max_tokens": TALE_TOKENS if prompt.tale else MAX_TOKENS,
     }
     names: set[str] = set()
     for function in functions:
@@ -205,33 +215,31 @@ class Gateway:
         except Exception:
             pass
         else:
-            return await self._run(session, fence, admission, slot, body, names, emit)
+            reply = Reply(names, tale=prompt.tale)
+            attempt = _Attempt(session, fence, self._clock, tale=prompt.tale)
+            return await self._run(attempt, admission, slot, body, reply, emit)
         raise GatewayError("invalid gateway request")
 
     async def _run(
         self,
-        session: Session,
-        fence: Fence,
+        attempt: "_Attempt",
         admission: Admission,
         slot: Slot,
         body: dict[str, object],
-        names: set[str],
+        reply: Reply,
         emit: Sink,
     ) -> tuple[ToolCall, ...]:
-        attempt = _Attempt(session, fence, self._clock)
         # Check for a conflicting provider before spending the turn. Arm for real
         # only at send, so cancellation during DNS has no provider marker.
         attempt.preflight()
-        reservation = self._access.reserve_usage(admission, ATTEMPT_UNITS)
+        reservation = self._access.reserve_usage(admission, attempt.units)
         if reservation is None:
             raise GatewayError("gateway quota")
         self._active.add(slot)
         self._last = {a: n for a, n in self._last.items() if self._access.is_current(a)}
-        self._last[admission] = fence.turn
+        self._last[admission] = attempt.fence.turn
         try:
-            calls = await attempt.run(
-                self._jobs, self._pool, self._config, body, Reply(names), emit
-            )
+            calls = await attempt.run(self._jobs, self._pool, self._config, body, reply, emit)
         finally:
             self._access.settle_usage(reservation, attempt.charge)
             if attempt.lost is None:
@@ -239,7 +247,7 @@ class Gateway:
             else:
                 self._jobs.create_task(self._reclaim(attempt.lost, slot))
         # The provider answered in time, but closing the response may drop the fence.
-        if not session.live(fence):
+        if not attempt.live:
             raise GatewayError("gateway expired")
         return calls
 
@@ -297,11 +305,13 @@ class _Attempt:
     Never abort a pooled connection already handed back by response EOF.
     """
 
-    def __init__(self, session: Session, fence: Fence, clock: Clock) -> None:
+    def __init__(self, session: Session, fence: Fence, clock: Clock, *, tale: bool) -> None:
         self._session = session
-        self._fence = fence
+        self.fence = fence
         self._clock = clock
-        self._deadline = clock.now + TOTAL_US
+        self._deadline = clock.now + (TALE_US if tale else TOTAL_US)
+        self._limits = TALE_LIMITS if tale else LIMITS
+        self.units = TALE_UNITS if tale else ATTEMPT_UNITS
         self.response: ClientResponse | None = None
         self._connection: Connection | None = None
         self._hook: CancelHook | None = None
@@ -309,8 +319,12 @@ class _Attempt:
         self.lost: Event | None = None
         self.charge = 0
 
+    @property
+    def live(self) -> bool:
+        return self._session.live(self.fence)
+
     def preflight(self) -> None:
-        hook = self._session.on_cancel(self._fence, "model", self._cancel)
+        hook = self._session.on_cancel(self.fence, "model", self._cancel)
         if hook is None:
             raise GatewayError("gateway unavailable")
         hook.release()
@@ -326,7 +340,7 @@ class _Attempt:
         self._connection = conn
         conn.add_callback(self._detached)
         self.check()
-        self._hook = self._session.on_cancel(self._fence, "model", self._cancel)
+        self._hook = self._session.on_cancel(self.fence, "model", self._cancel)
         if self._hook is None:
             raise GatewayError("gateway unavailable")
 
@@ -350,8 +364,8 @@ class _Attempt:
 
     def written(self, size: int, output_size: int) -> None:
         if size and not self.charge:
-            self.charge = ATTEMPT_UNITS
-            self._session.mark(self._fence, "server_reply_dispatched")
+            self.charge = self.units
+            self._session.mark(self.fence, "server_reply_dispatched")
 
     def _cancel(self, deadline: int) -> None:
         if not self._abort() or not self.charge:
@@ -374,21 +388,21 @@ class _Attempt:
         lost.set()
 
     def check(self) -> None:
-        if not self._session.live(self._fence):
+        if not self._session.live(self.fence):
             raise GatewayError("gateway expired")
         if self._clock.now >= self._deadline:
             raise TimeoutError
 
     def fail(self, error: BaseException) -> None:
         """Fence synchronously. The first detection wins and counts at most one timeout."""
-        if not self._session.live(self._fence):
+        if not self._session.live(self.fence):
             return
         if isinstance(error, TimeoutError):
             self._session.trace.increment("timeouts")
         if self._hook is not None and not self.charge:
             # Nothing reached the provider, so no cancellation applies to it.
             self._hook.release()
-        self._session._fail(self._fence)
+        self._session._fail(self.fence)
 
     async def _expire(self) -> None:
         await wait_until(self._clock, self._deadline)
@@ -412,6 +426,7 @@ class _Attempt:
                 json=body,
                 middlewares=(self,),
                 allow_redirects=False,
+                timeout=self._limits,
                 headers={
                     "Authorization": f"Bearer {config.key}",
                     "Accept": "text/event-stream",
@@ -450,13 +465,13 @@ class _Attempt:
                 if data == "[DONE]":
                     calls = reply.finish()
                     self.check()
-                    self.charge = reply.usage or ATTEMPT_UNITS
+                    self.charge = reply.usage or self.units
                     return calls
                 if text := reply.accept(data):
                     self.check()
-                    if not self._session.mark(self._fence, "server_first_model_text"):
+                    if not self._session.mark(self.fence, "server_first_model_text"):
                         raise ValueError
-                    if not emit(self._fence, text):
+                    if not emit(self.fence, text):
                         raise GatewayError("gateway backpressure")
             if not chunk:
                 raise ValueError

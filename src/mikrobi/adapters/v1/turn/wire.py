@@ -23,6 +23,9 @@ PAUSE_US = 35_000_000
 # writer allows a drain 250 ms and has no notification for it.
 RECHECK_US = 5_000
 
+# A greeting answers nothing, and a filler is not part of the answer.
+SPOKEN = (Role.ANSWER, Role.STORY)
+
 # `emotion` is an open name. The device shows neutral eyes for one that it does not know.
 EMOTIONS = {
     **dict.fromkeys("😀😃😄😁😊🙂☺", "happy"),
@@ -273,8 +276,7 @@ class TurnWire:
     def report(self, reply: Reply, played: int) -> None:
         """A validated position. Also after the fence, from the report in `cancelled`."""
         reply.progress(played)
-        # A greeting answers nothing, and a filler is not part of the answer.
-        if self._heard and reply.role is Role.ANSWER and (spoken := reply.spoken(played)):
+        if self._heard and reply.role in SPOKEN and (spoken := reply.spoken(played)):
             self._remember(spoken)
 
     def _settled(self) -> None:

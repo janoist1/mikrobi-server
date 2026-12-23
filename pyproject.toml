@@ -89,9 +89,13 @@ branch_modules = [
     "src/mikrobi/adapters/v1/control.py",
     "src/mikrobi/adapters/v1/hello/admission.py",
     "src/mikrobi/adapters/v1/hello/negotiation.py",
+    "src/mikrobi/dialogue/phrases.py",
+    "src/mikrobi/dialogue/story/tale.py",
+    "src/mikrobi/dialogue/story/tempo.py",
     "src/mikrobi/dialogue/turn/capture.py",
     "src/mikrobi/dialogue/turn/history.py",
     "src/mikrobi/dialogue/turn/intent.py",
+    "src/mikrobi/dialogue/turn/plan.py",
     "src/mikrobi/dialogue/turn/speech.py",
     "src/mikrobi/dialogue/turn/turn.py",
     "src/mikrobi/identity/admission.py",
@@ -493,27 +497,20 @@ critical_patterns = [
     "mikrobi.sessions.core",
 ]
 "mikrobi.dialogue.turn" = [
-    "asyncio.CancelledError",
-    "asyncio.Event",
-    "asyncio.Task",
-    "asyncio.TaskGroup",
-    "asyncio.current_task",
-    "collections.abc.AsyncIterator",
-    "collections.abc.Callable",
-    "collections.abc.Iterable",
-    "collections.deque",
-    "dataclasses.dataclass",
-    "enum.StrEnum",
-    "json.dumps",
-    "mikrobi.__init__",
-    "mikrobi.dialogue.prompt",
-    "mikrobi.identity",
-    "mikrobi.media.endpoint",
-    "mikrobi.providers.gateway",
-    "mikrobi.providers.gateway.client",
-    "mikrobi.sessions.core",
-    "typing.Any",
-    "typing.Protocol",
+    "asyncio.CancelledError", "asyncio.Event", "asyncio.Task", "asyncio.TaskGroup",
+    "asyncio.current_task", "collections.abc.AsyncIterator", "collections.abc.Callable",
+    "collections.abc.Iterable", "collections.deque", "dataclasses.dataclass", "enum.StrEnum",
+    "json.dumps", "mikrobi.__init__", "mikrobi.dialogue.phrases", "mikrobi.dialogue.prompt",
+    "mikrobi.dialogue.story", "mikrobi.identity", "mikrobi.media.endpoint",
+    "mikrobi.providers.gateway", "mikrobi.providers.gateway.client", "mikrobi.providers.tts",
+    "mikrobi.sessions.core", "typing.Any", "typing.Protocol",
+]
+"mikrobi.dialogue.phrases" = [
+    "collections.abc.Iterable", "mikrobi.__init__", "mikrobi.media.endpoint",
+]
+"mikrobi.dialogue.story" = [
+    "collections.abc.Sequence", "mikrobi.__init__", "mikrobi.dialogue.phrases",
+    "mikrobi.providers.tts",
 ]
 "mikrobi.dialogue" = ["dataclasses.dataclass", "enum.Enum"]
 "mikrobi.tools" = ["collections.abc.Callable", "typing.Protocol"]

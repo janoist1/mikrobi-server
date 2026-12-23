@@ -205,7 +205,7 @@ async def test_exit_during_synthesis() -> None:
     """The button stops the answer. The farewell after it needs no model."""
     async with conversation() as rig:
         rig.brain.steps = ("Első mondat. Második mondat. ", 5 * SECOND, "Harmadik.")
-        await rig.ask("Mesélj!")
+        await rig.ask("Mi újság?")
         await rig.run(300 * MS)
         assert rig.mouth.open == 2 and rig.robot.played("answer")[0] > 0
         rig.robot.act("cancel", reason="button")

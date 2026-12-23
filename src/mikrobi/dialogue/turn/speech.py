@@ -6,6 +6,7 @@ from collections.abc import AsyncIterator, Callable, Iterable
 
 from mikrobi.dialogue.turn.history import Spoken
 from mikrobi.dialogue.turn.ports import Part, Segment, Voice, Wire
+from mikrobi.providers.tts.text import Style
 from mikrobi.sessions.core.ports import Clock, Fence
 from mikrobi.sessions.core.session import Session
 
@@ -71,9 +72,18 @@ class Speaker[S: Segment]:
     """
 
     def __init__(
-        self, session: Session, clock: Clock, fence: Fence, voice: Voice[S], signal: Signal
+        self,
+        session: Session,
+        clock: Clock,
+        fence: Fence,
+        voice: Voice[S],
+        signal: Signal,
+        style: Style,
     ) -> None:
         self.clock = clock
+        self.style = self._usual = style
+        """`style` is that of each segment that is requested from now on. A filler keeps the usual
+        one, because the pauses of a tale would only add to the wait."""
         self._session = session
         self._fence = fence
         self._voice = voice
@@ -100,7 +110,7 @@ class Speaker[S: Segment]:
         while line.parts is None and not (line.refused or line.done):
             try:
                 async with self._voice.synthesizer.speak(
-                    self._session, fence, line.segment
+                    self._session, fence, line.segment, self.style
                 ) as parts:
                     line.parts = parts
                     self._signal.notify()
@@ -141,7 +151,7 @@ class Speaker[S: Segment]:
                 return
             try:
                 async with self._voice.synthesizer.speak(
-                    self._session, fence, segment, filler=True
+                    self._session, fence, segment, self._usual, filler=True
                 ) as parts:
                     while (part := await anext(parts, None)) and not part.final:
                         await filler.offer(segment, part.pcm)

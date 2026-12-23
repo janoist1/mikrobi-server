@@ -20,6 +20,7 @@ from addon.speech.trial import MeteredRecognizer, MeteredSynthesizer, Trial
 from addon.v1.providers import Chosen
 from mikrobi.dialogue.prompt import PERSONA
 from mikrobi.dialogue.turn.history import Recall
+from mikrobi.dialogue.turn.plan import Modes
 from mikrobi.dialogue.turn.ports import Audio, Voice, Wire
 from mikrobi.dialogue.turn.turn import Dialogue, Turn
 from mikrobi.identity.principals import Scope
@@ -100,6 +101,8 @@ def _recall(talk: Dialogue[Segment], owner: Owner) -> None:
         spoken.close()
     if owner.context:
         talk.active(talk.clock.now - owner.idle_us)
+    else:
+        talk.modes.end()  # What an older session agreed on belongs to a conversation that is over.
     owner.follow(lambda: talk.activity)
 
 
@@ -112,10 +115,12 @@ def open_talk(
     owner: Owner,
     recall: Recall = tuple,
     persona: str = PERSONA,
+    modes: Modes | None = None,
 ) -> Dialogue[Segment] | Budgeted:
     """Pre: `scope` is that of the session's admission and `owner`. `jobs` outlives the session.
 
     `recall` tells what was said in this scope before the conversation.
+    `modes` are those of this robot, which a resumed conversation keeps.
     """
     providers, trial = chosen.providers, chosen.trial
     phrases = rank(scope, providers.phrases)
@@ -140,6 +145,7 @@ def open_talk(
         lambda manual: Endpointer(providers.policy, manual=manual),
         recall,
         persona,
+        modes,
     )
     _recall(talk, owner)
     return talk if trial is None else Budgeted(talk, trial)

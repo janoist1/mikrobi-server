@@ -4,7 +4,7 @@ import pytest
 
 from mikrobi.dialogue.turn.ports import Voice
 from mikrobi.dialogue.turn.speech import Filler, Line, Signal, Speaker
-from mikrobi.providers.tts.ports import SpeechError
+from mikrobi.providers.tts.ports import PLAIN, SpeechError
 from mikrobi.providers.tts.text import Segment, Segmenter
 from mikrobi.sessions.core.ports import Fence
 from tests.harness.clock import settle
@@ -28,7 +28,7 @@ async def test_withdrawn_filler(rig: Rig, stage: str) -> None:
 
     async def work(fence: Fence) -> str:
         voice = Voice(Segmenter, rig.tts, SpeechError)
-        speaker = Speaker(rig.run.session, rig.clock, fence, voice, signal)
+        speaker = Speaker(rig.run.session, rig.clock, fence, voice, signal, PLAIN)
         speaker.fill(filler)
         await signal.until(lambda: filler.over)
         speaker.request(line)

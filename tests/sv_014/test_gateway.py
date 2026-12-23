@@ -98,6 +98,7 @@ class Run:
         self.error: GatewayError | None = None
         self.accept = True
         self.context = "kék"
+        self.tale = False
         self.functions: tuple[dict[str, object], ...] = (FUNCTION,)
 
     def emit(self, fence: Fence, text: str) -> bool:
@@ -108,7 +109,7 @@ class Run:
     def begin(self, gateway: Gateway, turn: int = 1) -> None:
         async def work(f: Fence) -> str:
             assert self.scope is not None
-            prompt = Prompt(self.scope, f, "Mi ez?", self.context)
+            prompt = Prompt(self.scope, f, "Mi ez?", self.context, tale=self.tale)
             try:
                 self.calls = await gateway.stream(
                     self.session, f, prompt, self.emit, self.functions
@@ -310,7 +311,7 @@ async def rejected(rig: Rig, body: bytes) -> None:
         b"data: \xff\n\n" + GOOD,
         b"data: {\n\n" + GOOD,
         b"event: error\n" + GOOD,
-        b":heartbeat\n\n" * 48000 + GOOD,
+        b":heartbeat\n\n" * 96000 + GOOD,
         event(choices=[]) * 2 + GOOD,
         event(choices=[{"index": True, "delta": {}}]) + GOOD,
         delta(content=3) + GOOD,

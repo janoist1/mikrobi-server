@@ -28,19 +28,22 @@ western Europe was below them that day (0.9115 EUR an hour, 13.673 EUR a million
 The owner checks the price of the chosen model before the run. One USD counts as one EUR.
 
     Speech to text   1 USD an hour               300 s                    0.083
-    Neural voice     16 USD a million characters 5,000                    0.080
-    Model            at most 5 USD a million     10 requests of at most
-                     tokens in and 25 out        11,264 in and 1,024 out  0.819
-                                                 Together                 0.982 EUR
+    Neural voice     16 USD a million characters 10,000                   0.160
+    Model            at most 5 USD a million     65,536 tokens, of them at most
+                     tokens in and 25 out        10 tales of 2,048 out    0.737
+                                                 Together                 0.981 EUR
 
-Each text is charged twice, because SV-015 may send it twice, so 2,500 characters are heard.
+Each text is charged twice, because SV-015 may send it twice, so 5,000 characters are heard. A tale of four minutes has about 2,200.
+
+Before a request the largest reserve must still be free, so MODEL_UNITS are never exceeded. The
+run ends when it is not.
 
 The reserve bounds money only while the gateway keeps to max_tokens and reports what it
 used. So the first request without an accepted report inside the reserve ends the whole
 run, also if a cancel or a failure cut the report off. Requests never overlap, so the run is
 for one talking robot at a time. What stays
-open is that one request: it can cost more than its 0.082 EUR by an unknown amount. Here it
-ends after 20 s at the latest, but nobody can prove that the provider stops then too.
+open is that one request: it can cost more than its 0.108 EUR by an unknown amount. Here it
+ends after 60 s at the latest, but nobody can prove that the provider stops then too.
 
 An unmetered gateway is the owner's exception. The cost of its requests is not known here, so
 the table says nothing about its model line. What bounds it is their number: the run ends
@@ -74,7 +77,7 @@ from mikrobi.providers.asr.ports import (
 from mikrobi.providers.asr.worker import AzureConfig, WorkerRecognizer
 from mikrobi.providers.gateway.client import Config as GatewayConfig
 from mikrobi.providers.gateway.client import open_gateway
-from mikrobi.providers.gateway.stream import ATTEMPT_UNITS
+from mikrobi.providers.gateway.stream import TALE_UNITS
 from mikrobi.providers.tts.azure import Config as VoiceConfig
 from mikrobi.providers.tts.azure import open_azure
 from mikrobi.providers.tts.text import Voice
@@ -92,7 +95,8 @@ TURNS = 10
 REQUESTS = TURNS  # Without a usage report, for an unmetered gateway.
 LENGTH_US = 15 * 60_000_000
 RECOGNIZED_US = 5 * 60_000_000
-SYNTHESIZED_CHARS = 5_000
+SYNTHESIZED_CHARS = 10_000
+MODEL_UNITS = 65_536  # Of a gateway that reports what it used.
 
 VOICE = Voice("hu-HU-NoemiNeural")
 # One child serves one turn. The second is ready while the first is being replaced.
@@ -169,7 +173,8 @@ class Purse:
     def __init__(self, clock: Clock, trial: Trial, *, unmetered: bool = False) -> None:
         self._trial = trial
         self._ledger = Ledger(lambda: clock.now // 1_000)
-        self._budget = Budget(Quota(TURNS * ATTEMPT_UNITS))
+        # Without reports each request books its whole reserve, and only their number counts.
+        self._budget = Budget(Quota(REQUESTS * TALE_UNITS if unmetered else MODEL_UNITS))
         self._unused = 0
         self._allowed = REQUESTS if unmetered else 1
         self._unreported = 0
@@ -188,11 +193,17 @@ class Purse:
     def settle_usage(self, reservation: Reservation, used: int) -> bool:
         if used >= reservation.units:
             self._unreported += 1
-            if self._unreported >= self._allowed and not self.stopped:
-                self.stopped = True
-                self.reason = "usage" if self._allowed == 1 else "limit"
-                self._unused, self._trial.turns_left = self._trial.turns_left, 0
-        return self._ledger.commit(reservation, used)
+            if self._unreported >= self._allowed:
+                self._stop("usage" if self._allowed == 1 else "limit")
+        settled = self._ledger.commit(reservation, used)
+        if self._budget.free < TALE_UNITS:
+            self._stop("limit")  # Or a turn would start that cannot ask any more.
+        return settled
+
+    def _stop(self, reason: str) -> None:
+        if not self.stopped:
+            self.stopped, self.reason = True, reason
+            self._unused, self._trial.turns_left = self._trial.turns_left, 0
 
     def report(self, event: str, **fields: str) -> None:
         trial, used = self._trial, self._budget.used

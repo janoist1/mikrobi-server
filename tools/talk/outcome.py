@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from statistics import median
 from typing import Any
 
-from mikrobi.providers.gateway.stream import ATTEMPT_UNITS, MAX_TOKENS
+from mikrobi.providers.gateway.stream import TALE_TOKENS, TALE_UNITS
 from tools.talk import live
 
 LENGTH_S = live.LENGTH_US // 1_000_000
@@ -61,7 +61,7 @@ def euro(value: float) -> str:
 
 
 def limits(unmetered: bool) -> str:
-    attempt = ((ATTEMPT_UNITS - MAX_TOKENS) * 5 + MAX_TOKENS * 25) / 1e6
+    attempt = ((TALE_UNITS - TALE_TOKENS) * 5 + TALE_TOKENS * 25) / 1e6
     model = (
         "  A gateway nem jelent fogyasztást, ezért a modell költsége ismeretlen. Csak a kérések\n"
         f"  száma korlátozza: legfeljebb {live.REQUESTS}."

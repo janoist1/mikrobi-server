@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 from mikrobi.dialogue.prompt import Prompt
 from mikrobi.dialogue.turn.ports import GatewayError
+from mikrobi.providers.tts.text import Style
 from mikrobi.sessions.core.ports import Clock, Fence
 from mikrobi.sessions.core.session import Session
 
@@ -182,6 +183,7 @@ class Mouth:
     """From this part on, each one of the segment takes so long (us)."""
     part: int = CHAR_SAMPLES
     said: list[str] = field(default_factory=list)
+    styles: list[Style] = field(default_factory=list)
     fillers: list[str] = field(default_factory=list)
     open: int = 0
     most: int = 0
@@ -194,7 +196,7 @@ class Mouth:
 
     @asynccontextmanager
     async def speak(
-        self, session: Session, fence: Fence, segment: Phrase, *, filler: bool = False
+        self, session: Session, fence: Fence, segment: Phrase, style: Style, *, filler: bool = False
     ) -> AsyncIterator[AsyncIterator[Sound]]:
         assert session.live(fence)
         for key, left in self.refusals.items():
@@ -202,6 +204,7 @@ class Mouth:
                 self.refusals[key] -= 1
                 raise SpeechError("speech busy")
         (self.fillers if filler else self.said).append(segment.text)
+        self.styles.append(style)
         self.open += 1
         self.most = max(self.most, self.open)
         try:

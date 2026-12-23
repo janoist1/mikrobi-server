@@ -19,7 +19,7 @@ Preconditions
     SV-015). It may report that with its own error or as CancelledError, which
     nothing here catches. A provider that refuses has changed nothing.
     After either, nothing goes on before it has seen that the turn is live.
-    One model stream is at most 8,192 bytes of text and 20 s (SV-014).
+    One model stream is at most 8,192 bytes of text and 20 s, or 60 s for a tale (SV-014).
     Every phrase of ours is one segment, so it is refused before its stream opens.
 
 One path. A turn is one coroutine from capture to turn_end. Its position in the
@@ -30,6 +30,10 @@ code is its state, and each step runs only after the one before it returned:
     call     -> "Igen?"            -> turn_end(ok, listen)    no model
     farewell -> "Rendben, szia!"   -> turn_end(ok, sleep)     no model
     question -> [filler] -> answer -> turn_end(ok, listen)
+    tempo    -> "Jó, lassítok."   -> turn_end(ok, listen)    no model
+
+A question gets a Plan first (plan.py): a tale is a reply of the kind `story` with its own style,
+length and note to the model. Tempo changes end with the conversation (SV-031).
 
 `next` is idle instead of listen after a manual upload.
 

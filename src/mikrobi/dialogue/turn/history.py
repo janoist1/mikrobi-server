@@ -8,6 +8,7 @@ from mikrobi.sessions.core.ports import Clock
 
 INTERRUPTED = "[félbeszakítva]"
 MAX_EXCHANGES = 12
+LONG = 1_200  # Characters of one answer in a prompt.
 EARLIER = "Korábbi beszélgetések:"
 PRESENT = "Mostani beszélgetés:"
 
@@ -18,6 +19,13 @@ type Recall = Callable[[], tuple[tuple[str, str], ...]]
 def json_bytes(text: str) -> int:
     """The size in the gateway's request, where quotes and line breaks are escaped."""
     return len(dumps(text, ensure_ascii=False).encode())
+
+
+def _short(answer: str) -> str:
+    """A tale would leave no room for anything else that was said."""
+    if len(answer) <= LONG:
+        return answer
+    return f"{answer[: LONG // 4]} […] {answer[-LONG * 3 // 4 :]}"
 
 
 class Spoken:
@@ -91,6 +99,13 @@ class History:
         self._replies = [*heard[-MAX_EXCHANGES:], spoken]
         return spoken
 
+    def exchanges(self) -> tuple[tuple[str, str], ...]:
+        """Question and answer of all that was heard, oldest first.
+
+        A store has the present ones too, and the one that a lost connection cut off.
+        """
+        return self._recall() or tuple((r.question, r.text) for r in self._replies if r.text)
+
     def clear(self) -> None:
         self.started = False
         self._replies = []
@@ -105,7 +120,7 @@ class History:
             if not (text := reply.text):
                 continue
             mark = f" {INTERRUPTED}" if reply.interrupted else ""
-            line = f"Kérdés: {reply.question}\nVálasz: {text}{mark}"
+            line = f"Kérdés: {reply.question}\nVálasz: {_short(text)}{mark}"
             # The two quotes stand for the escaped line break between exchanges.
             room -= json_bytes(line)
             if room < 0:
@@ -121,7 +136,7 @@ class History:
     def _earlier_lines(self, count: int, room: int) -> deque[str]:
         lines: deque[str] = deque()
         for question, answer in reversed(self.earlier):
-            line = f"Kérdés: {question}\nVálasz: {answer}"
+            line = f"Kérdés: {question}\nVálasz: {_short(answer)}"
             room -= json_bytes(line)
             if len(lines) == count or room < 0:
                 break

@@ -35,6 +35,7 @@ from mikrobi.adapters.v1.control import ControlError
 from mikrobi.adapters.v1.hello.admission import Handshake, native
 from mikrobi.adapters.v1.hello.negotiation import REQUIRED, Selection, Server
 from mikrobi.adapters.v1.turn.adapter import Adapter, Observed
+from mikrobi.dialogue.turn.plan import Modes
 from mikrobi.identity.admission import SUBPROTOCOL, AccessControl, Denial, DeviceListener, Headers
 from mikrobi.identity.principals import DevicePrincipal
 from mikrobi.media.input.stream import InputStream
@@ -62,6 +63,8 @@ class Shared:
     memories: Mapping[Place, Memory]
     """Of every robot, or empty if nothing is stored."""
     persona: str
+    modes: dict[Place, Modes] = field(default_factory=dict)
+    """Of each robot that has connected. One robot has one live session (SV-022)."""
     new_sid: Callable[[], str] = field(default=lambda: token_hex(16))
 
 
@@ -244,8 +247,9 @@ class Connection:
         assert isinstance(principal, DevicePrincipal)
         scope, memory = principal.scope, shared.memories.get(Place.of(principal.scope))
         recall = memory.recent if memory else tuple
+        modes = shared.modes.setdefault(Place.of(scope), Modes())
         talk = open_talk(
-            session, self._clock, jobs, scope, shared.chosen, owner, recall, shared.persona
+            session, self._clock, jobs, scope, shared.chosen, owner, recall, shared.persona, modes
         )
         records = Kept(owner, memory, profile.sid) if memory else owner
         async with session.open():

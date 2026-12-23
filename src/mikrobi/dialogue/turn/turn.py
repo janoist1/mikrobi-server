@@ -7,6 +7,7 @@ from mikrobi.dialogue.prompt import PERSONA, Prompt
 from mikrobi.dialogue.turn.capture import NO_SPEECH_SAMPLES, Capture, microseconds
 from mikrobi.dialogue.turn.history import Activity, History, Recall, Spoken, json_bytes
 from mikrobi.dialogue.turn.intent import Intent, classify
+from mikrobi.dialogue.turn.plan import Modes, Plan
 from mikrobi.dialogue.turn.ports import (
     Audio,
     Cancel,
@@ -40,7 +41,7 @@ REPLY_US = 600_000_000  # PROTOCOL.md allows 10 min per story stream.
 # closed its connection then (close_connection_no_voice_time).
 CONVERSATION_US = 120_000_000
 # What the gateway's request cap leaves for the question and the history, in
-# bytes of JSON, after the longest persona, the rules, the model name and the envelope.
+# bytes of JSON with the note, after the longest persona, the rules, the model name and the envelope.
 TEXT_BYTES = 4_608
 
 CALLED = ("Igen?", "Hallgatlak!", "Mondd csak!")
@@ -68,10 +69,12 @@ class Dialogue[S: Segment]:
         listener: Callable[[bool], Listener],
         recall: Recall = tuple,
         persona: str = PERSONA,
+        modes: Modes | None = None,
     ) -> None:
         """`listener` makes the endpoint decision of one upload. True means manual.
 
         `recall` tells what was said before, at the start of each conversation.
+        `modes` has what a conversation agreed on that began on an older session.
         """
         self.session = session
         self.clock = clock
@@ -83,6 +86,7 @@ class Dialogue[S: Segment]:
         self.listener = listener
         self.history = History(recall)
         self.persona = persona
+        self.modes = modes or Modes()
         self.quiet_at: int | None = None
         self.conversation = 0
         """Grows with each end. Text from before belongs to no later conversation."""
@@ -106,6 +110,7 @@ class Dialogue[S: Segment]:
 
     def end(self) -> None:
         self.history.clear()
+        self.modes.end()
         self.wordless = 0
         self.conversation += 1
         self.activity = Activity(self.clock, self.activity.at)
@@ -175,7 +180,10 @@ class Turn[S: Segment]:
     async def __call__(self, fence: Fence, /) -> str:
         self._fence = fence
         self._timeout = self._wire.cancel(Cancel.TIMEOUT)
-        self._speaker = Speaker(self._session, self._clock, fence, self._talk.voice, self._signal)
+        style = self._talk.modes.tempo.style(tale=False)
+        self._speaker = Speaker(
+            self._session, self._clock, fence, self._talk.voice, self._signal, style
+        )
         try:
             if self._capture is None:
                 self._talk.resume(self._clock.now)
@@ -226,7 +234,11 @@ class Turn[S: Segment]:
             frame = await self._canned(Role.ANSWER, FAREWELLS, Next.SLEEP)
             self.drained()  # Nobody else tells if there was nothing to play.
             return frame
-        return await self._answer(text, hurry, following)
+        plan = talk.modes.plan(text, talk.history.exchanges())
+        self._speaker.style = plan.style
+        if plan.say:
+            return await self._canned(Role.ANSWER, plan.say, following)
+        return await self._answer(text, plan, hurry, following)
 
     def _after_empty(self, capture: Capture) -> Next:
         """Noise may not end the listening before the time that silence would get."""
@@ -255,12 +267,14 @@ class Turn[S: Segment]:
         spoken = await self._say(kind, choices)
         return self._wire.turn_end(Outcome.OK if spoken else Outcome.FAILED, following)
 
-    async def _answer(self, question: str, hurry: int, following: Next) -> str:
-        talk = self._talk
-        room = TEXT_BYTES - json_bytes(question)
+    async def _answer(self, question: str, plan: Plan, hurry: int, following: Next) -> str:
+        talk, kind = self._talk, Role.STORY if plan.tale else Role.ANSWER
+        room = TEXT_BYTES - json_bytes(question) - json_bytes(plan.note)
         context = talk.history.context(room)
-        prompt = Prompt(talk.scope, self._fence, question, context, talk.persona)
-        self._wire.reply_begin(Role.ANSWER)
+        prompt = Prompt(
+            talk.scope, self._fence, question, context, talk.persona, plan.note, plan.tale
+        )
+        self._wire.reply_begin(kind)
         spoken = talk.history.open(question)
         answer = self._script(spoken)
 
@@ -273,9 +287,9 @@ class Turn[S: Segment]:
         if not (answer.begun or answer.complete):
             await self._fill(answer)
         if not await answer.start():
-            await self._say(Role.ANSWER, APOLOGIES)
+            await self._say(kind, APOLOGIES)
             return self._wire.turn_end(Outcome.FAILED, Next.IDLE)
-        spoken.progress(await self._reply(Role.ANSWER, answer, spoken.progress))
+        spoken.progress(await self._reply(kind, answer, spoken.progress))
         return self._wire.turn_end(Outcome.OK, following)
 
     async def _think(self, fence: Fence, prompt: Prompt, answer: Script[S]) -> None:

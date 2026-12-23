@@ -116,7 +116,7 @@ async def test_stall_inside_the_answer_is_visible_too(
 ) -> None:
     async with talking(stalling_speech) as rig:
         rig.answer = answer
-        await rig.ask("Mesélj!")
+        await rig.ask("Mi újság?")
         flow = await rig.run()
         assert flow[-2:] == [f"cue:{last}", "cancel:timeout"]
         assert rig.robot.played("answer") == [chars * 1200 // 480 * 480]
