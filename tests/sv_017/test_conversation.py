@@ -3,6 +3,7 @@
 import pytest
 
 from mikrobi.dialogue.turn.capture import NO_SPEECH_SAMPLES
+from mikrobi.dialogue.turn.ports import Cancel
 from mikrobi.dialogue.turn.turn import CONVERSATION_US
 from tests.sv_017.rig import MS, SECOND, Rig, conversation
 
@@ -195,3 +196,43 @@ async def test_two_thumps_leave_time_to_think() -> None:
             heard += rig.wire.samples
             assert heard < NO_SPEECH_SAMPLES
             assert (await rig.run(0))[-1] == "turn_end:empty:listen"
+
+
+async def test_only_sound_that_was_played_keeps_a_conversation() -> None:
+    """SV-069. Neither a report of nothing nor the end of a silent reply is activity."""
+    async with conversation() as rig:
+        await first_question(rig)
+        await rig.run(60 * SECOND)
+        before = rig.talk.activity.at
+        assert before is not None
+        rig.robot.playing = False
+        rig.greet()
+        await rig.run(200 * MS)
+        rig.wire.progress(0)
+        assert rig.talk.activity.at == before
+        rig.wire.progress(480)
+        heard = rig.clock.now
+        assert rig.talk.activity.at == heard
+        await rig.run(100 * MS)
+        rig.wire.progress(480)
+        assert rig.session.cancel(rig.fence, rig.wire.cancel(Cancel.TIMEOUT))
+        await rig.run(0)
+        assert rig.robot.flow[-1].startswith("cancel") and rig.talk.activity.at == heard
+
+
+@pytest.mark.parametrize("played", [0, 480])
+async def test_the_position_in_cancelled_counts_if_it_is_new(played: int) -> None:
+    """SV-069. It arrives after the fence, when the reply has already unwound."""
+    async with conversation() as rig:
+        await first_question(rig)
+        await rig.run(60 * SECOND)
+        before = rig.talk.activity.at
+        rig.robot.playing = False
+        rig.greet()
+        await rig.run(200 * MS)
+        if played:
+            ids = {"turn": rig.robot.device.turn.id, "stream": rig.streams}
+            rig.robot.act("render", sid="s1", report=False, **ids)
+        assert rig.session.cancel(rig.fence, rig.wire.cancel(Cancel.TIMEOUT))
+        await rig.run(0)
+        assert rig.talk.activity.at == (rig.clock.now if played else before)

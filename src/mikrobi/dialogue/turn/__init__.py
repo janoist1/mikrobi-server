@@ -63,8 +63,8 @@ adapter that finds it changed since its last look drops the text of all earlier
 turns, and with a farewell also that of its own turn. No timer
 raises it, so a socket that is lost while idle still has the old number.
 `talk.activity` has the time of the last voice or reply of the present conversation,
-and an end leaves the old one unchanged. While a reply plays, each report of its
-position counts, because a lost socket may be the last thing that happens to it.
+and an end leaves the old one unchanged. A reply, a greeting or a filler counts when the
+device reports new played samples, also in a late `cancelled`. One without a sound does not.
 active() takes the time of a resumed conversation, before the first turn.
 
 Every ending is defined

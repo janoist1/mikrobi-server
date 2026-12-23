@@ -331,7 +331,6 @@ class Turn[S: Segment]:
     async def _reply(self, role: Role, script: Script[S], progress: Callable[[int], None]) -> int:
         def heard(played: int) -> None:
             self._audible = self._audible or played > 0
-            self._talk.active(self._clock.now)  # A lost socket ends the reply without a word.
             progress(played)
 
         self._at(self._clock.now + REPLY_US, self._expire)
@@ -341,11 +340,20 @@ class Turn[S: Segment]:
     async def _play(
         self, role: Role, audio: AsyncIterator[bytes], progress: Callable[[int], None]
     ) -> int:
+        last = 0
+
+        def advanced(played: int) -> None:
+            """Only new sound is activity, and at once: a lost socket tells no end."""
+            nonlocal last
+            if played > last:
+                last = played
+                self._talk.active(self._clock.now)
+            progress(played)
+
         try:
-            return await self._wire.play(role, audio, progress)
+            return await self._wire.play(role, audio, advanced)
         finally:  # Also when a cancel cut it off.
             self._talk.quiet_at = self._clock.now
-            self._talk.active(self._clock.now)
 
     # Timers. They run outside the turn, so that a cancelled turn never joins one.
 

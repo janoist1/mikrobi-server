@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 
 import pytest
 
-from addon.speech.doubles import offline
+from addon.speech.doubles import Step, offline
 from addon.speech.trial import Trial
 from addon.v1.providers import ANSWER, QUESTION, Chosen, Open
 from mikrobi.dialogue.prompt import Prompt
@@ -20,16 +20,16 @@ pytestmark = pytest.mark.asyncio
 BYE = "Szia!"
 
 
-def scripted(prompts: list[Prompt], *said: str, reply: str = ANSWER) -> Open:
+def scripted(prompts: list[Prompt], *said: str, reply: Iterable[Step] = (ANSWER,)) -> Open:
     """The robot hears `said` in this order, and QUESTION from then on."""
     texts = iter(said)
 
     def heard() -> Script:
         return Script((Event(Kind.FINAL, next(texts, QUESTION), 1),))
 
-    def answer(prompt: Prompt) -> Iterable[str]:
+    def answer(prompt: Prompt) -> Iterable[Step]:
         prompts.append(prompt)
-        return (reply,)
+        return reply
 
     @asynccontextmanager
     async def opened(clock: Clock) -> AsyncIterator[Chosen]:
