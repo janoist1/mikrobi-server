@@ -765,6 +765,8 @@ Build private ingress routes and authorization/mutation checks, device/connectio
 
 **Own** `src/mikrobi/memory/history/`
 
+**Status** Implemented for one place per robot, see [evidence](evidence/SV-027.md).
+
 Implement scoped full-text and spoken-turn history, day archives, compression and delete by turn/day/all. Export reader interfaces to SV-060.
 
 - **Accept** Archive after three days, preserve ordering and incomplete-day behavior. Deleted turns are absent from history and replay after restart.

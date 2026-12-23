@@ -109,7 +109,7 @@ class History:
             # The two quotes stand for the escaped line break between exchanges.
             room -= json_bytes(line)
             if room < 0:
-                return "\n".join(lines)
+                break
             lines.appendleft(line)
         titles = (EARLIER, PRESENT) if lines else (EARLIER,)
         room -= sum(json_bytes(title) for title in titles)
