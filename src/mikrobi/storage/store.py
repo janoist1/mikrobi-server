@@ -170,7 +170,12 @@ def _connect(path: str) -> Connection:
     try:
         # What is deleted is overwritten, a commit survives a power loss, and no text goes to
         # a temporary file elsewhere. The rollback journal suits a single connection.
-        for setting in ("secure_delete = ON", "synchronous = EXTRA", "temp_store = MEMORY"):
+        for setting in (
+            "secure_delete = ON",
+            "synchronous = EXTRA",
+            "fullfsync = ON",  # Without it macOS leaves a commit in the cache of the drive.
+            "temp_store = MEMORY",
+        ):
             connection.execute(f"PRAGMA {setting}")
         _transaction(connection, lambda: _migrate(connection))
     except Error as error:
@@ -186,6 +191,8 @@ def _migrate(connection: Connection) -> None:
     (version,) = connection.execute("PRAGMA user_version").fetchone()
     if version > len(MIGRATIONS):
         raise StorageError("SCHEMA")
+    if version == len(MIGRATIONS):
+        return  # A full disk does not stop a start.
     for statements in MIGRATIONS[version:]:
         for statement in statements:
             connection.execute(statement)

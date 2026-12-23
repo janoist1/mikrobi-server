@@ -31,6 +31,8 @@ from mikrobi.sessions.core.ports import Clock, Fence
 from mikrobi.sessions.core.session import Session
 from mikrobi.sessions.resume.ownership import Owner
 
+type Exchanges = tuple[tuple[str, str], ...]
+
 
 class Refused:
     """The turn of a device whose trial is over. It fails with the cancel(timeout) of its start."""
@@ -72,15 +74,25 @@ class Budgeted:
         return True
 
 
+def _before(earlier: Exchanges, resumed: Exchanges) -> Exchanges:
+    """What was said before `resumed`. Every conversation may begin with the same words."""
+    size = len(resumed)
+    for start in range(len(earlier) - size, -1, -1):
+        if earlier[start : start + size] == resumed:
+            return earlier[:start]
+    # The store keeps less than was resumed, or an answer went on after the device was gone.
+    return tuple(takewhile(lambda exchange: exchange not in resumed, earlier))
+
+
 def _recall(talk: Dialogue[Segment], owner: Owner) -> None:
     """A resumed conversation goes on with what the older session really said, at its true age.
 
     So the next voice may find that it is over, however often the device has reconnected.
     """
-    resumed = [(exchange.heard, exchange.spoken) for exchange in owner.context]
+    resumed = tuple((exchange.heard, exchange.spoken) for exchange in owner.context)
     if resumed:
         # The store has them too, and what the device did not see the end of (RES-3).
-        talk.history.earlier = tuple(takewhile(lambda e: e not in resumed, talk.history.earlier))
+        talk.history.earlier = _before(talk.history.earlier, resumed)
     for exchange in owner.context:
         spoken = talk.history.open(exchange.heard)
         spoken.say(0, exchange.spoken, True)

@@ -153,9 +153,8 @@ async def test_a_broken_compression_changes_nothing(
             raise MemoryError
 
         patch.setattr(module, "compress", broken)
-        with pytest.raises(MemoryError):
-            async with home.start():
-                pass
+        async with home.start() as (_, memory, _other):  # Nor does it stop the start.
+            assert await answers(memory, "2030-03-01") == [("a", "answer a")]
     async with home.start() as (_, memory, _other):
         assert await answers(memory, "2030-03-01") == [("a", "answer a")]
 

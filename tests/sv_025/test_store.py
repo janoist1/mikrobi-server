@@ -6,6 +6,7 @@ import sqlite3
 import threading
 from collections.abc import Callable
 from pathlib import Path
+from typing import cast
 
 import pytest
 
@@ -135,6 +136,24 @@ async def test_a_full_disk_costs_only_what_did_not_fit(
         await store.run(HOME, add("small"))
         assert await store.run(HOME, ids) == ["before", "small"]
     assert lost == ["SQLITE_FULL"]
+
+
+async def test_a_current_file_opens_without_a_write(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ran: list[str] = []
+
+    def connect(*args: object, **options: object) -> sqlite3.Connection:
+        connection = sqlite3.connect(*args, **options)  # type: ignore[call-overload]
+        connection.set_trace_callback(ran.append)
+        return cast(sqlite3.Connection, connection)
+
+    async with opened(str(folder), print) as store:
+        await store.run(HOME, add("before"))
+    monkeypatch.setattr(module, "connect", connect)
+    async with opened(str(folder), print) as store:
+        assert ran and not [sql for sql in ran if "user_version =" in sql or "CREATE" in sql]
+        assert await store.run(HOME, ids) == ["before"]
 
 
 async def test_the_loop_never_waits_and_the_end_waits_for_every_write(folder: Path) -> None:

@@ -9,6 +9,7 @@ import pytest
 from addon.v1 import memory
 from addon.v1.__main__ import options
 from addon.v1.providers import ANSWER, QUESTION
+from addon.v1.talk import _before
 from mikrobi.dialogue.prompt import Prompt
 from mikrobi.dialogue.turn.history import EARLIER, MAX_EXCHANGES, PRESENT, History, json_bytes
 from mikrobi.storage.store import FILE, StorageError
@@ -104,6 +105,13 @@ async def test_a_resumed_conversation_is_not_told_twice(
         await turn(room, robot)
     first, second = (f"Kérdés: {q}\nVálasz: {ANSWER}" for q in ("Egy?", "Kettő?"))
     assert prompts[2].context == f"{EARLIER}\n{first}\n{PRESENT}\n{second}"
+
+
+def test_a_repeated_exchange_hides_no_earlier_ones() -> None:
+    hello, old, new = ("Mikrobi!", "Igen?"), ("Egy?", "Egy."), ("Kettő?", "Kettő.")
+    assert _before((hello, old, hello, new), (hello, new)) == (hello, old)
+    assert _before((hello, old, hello, hello), (hello, hello)) == (hello, old)
+    assert _before((old, new), (hello, new)) == (old,), "more was resumed than is stored"
 
 
 @pytest.mark.asyncio

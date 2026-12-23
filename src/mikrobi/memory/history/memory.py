@@ -44,13 +44,17 @@ class Memory:
         self._today, limit = self._days(self._utc_ms())
 
         def work(rows: Rows) -> list[SpokenTurn]:
-            _archive(rows, limit)
             latest = rows.select(
-                "turns", COLUMNS, "answer != ''", tail=f"ORDER BY n DESC LIMIT {RECENT}"
+                "turns",
+                COLUMNS,
+                "answer != '' AND day >= ?",
+                limit,
+                tail=f"ORDER BY n DESC LIMIT {RECENT}",
             )
             return [_turn(*row) for row in reversed(latest)]
 
         self._recent = {turn.id: turn for turn in await self._store.run(self._place, work)}
+        self._store.post(self._place, lambda rows: _archive(rows, limit))
 
     def begin(self, id: str, question: str) -> None:
         now = self._utc_ms()
