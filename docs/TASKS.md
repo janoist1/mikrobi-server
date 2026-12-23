@@ -735,6 +735,8 @@ With approval run a sim client through an isolated candidate tunnel and Supervis
 
 **Own** `src/mikrobi/storage/`
 
+**Status** Implemented without the import interface, see [evidence](evidence/SV-025.md).
+
 Add schema versions, single SQLite writer, transaction journal, household and device queries, durable operation IDs and read-only import interface.
 
 - **Accept** Crash before or after commit gives one outcome. Reopening an uncertain HA or bag effect requires readback. Missing scope rejected.

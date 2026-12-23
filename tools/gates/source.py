@@ -15,12 +15,13 @@ COMPONENT_STDLIB = """
     __future__.annotations asyncio.AbstractEventLoop asyncio.CancelledError asyncio.Event
     asyncio.Lock asyncio.Queue asyncio.Task asyncio.TaskGroup asyncio.current_task asyncio.get_running_loop
     asyncio.run asyncio.sleep asyncio.timeout collections.deque collections.abc.AsyncIterator
-    concurrent.futures.ThreadPoolExecutor collections.abc.Callable collections.abc.Coroutine collections.abc.Iterable
+    concurrent.futures.Future concurrent.futures.ThreadPoolExecutor collections.abc.Callable collections.abc.Coroutine collections.abc.Iterable
     collections.abc.Mapping contextlib.asynccontextmanager dataclasses.dataclass enum.Enum
     enum.StrEnum faulthandler.dump_traceback_later hashlib.sha256 hmac.compare_digest json.dumps
     json.loads math.isfinite signal.SIGINT signal.SIGTERM signal.signal sys.argv time.monotonic
     threading.Lock time.monotonic_ns typing.Any typing.Protocol typing.TypedDict
-    unicodedata.normalize
+    unicodedata.normalize datetime.datetime datetime.timedelta datetime.tzinfo zlib.compress
+    zlib.decompress
 """.split()
 LOOP_NETWORK = """
     add_reader add_writer connect_accepted_socket create_connection create_datagram_endpoint
@@ -43,8 +44,9 @@ PROCESS_GRANTS.extend(f"asyncio.{name}" for name in LOOP_PROCESS)
 # Raw descriptors, and whole modules whose process-wide hooks one file replaces.
 PROCESS_STATE_GRANTS = """
     fcntl.LOCK_EX fcntl.LOCK_NB fcntl.flock os.O_CREAT os.O_DIRECTORY os.O_EXCL os.O_NOFOLLOW
-    os.O_NONBLOCK os.O_RDONLY os.fstat os.fsync os.geteuid os.replace os.unlink stat.S_ISREG
+    os.O_NONBLOCK os.O_RDONLY os.O_RDWR os.fstat os.fsync os.geteuid os.replace os.unlink stat.S_ISREG
     logging os.O_WRONLY os.close os.dup os.dup2 os.open os.write sys threading
+    sqlite3.Connection sqlite3.Error sqlite3.connect
 """.split()
 OPUS_ADAPTER = "src/mikrobi/media/codec/opus.py"
 SPEECH_ADAPTER = "src/mikrobi/providers/asr/azure.py"

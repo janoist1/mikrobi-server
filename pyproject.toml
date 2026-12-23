@@ -137,6 +137,8 @@ branch_modules = [
     "src/mikrobi/sessions/resume/ownership.py",
     "src/mikrobi/sessions/resume/records.py",
     "src/mikrobi/sessions/resume/telemetry.py",
+    "src/mikrobi/storage/operations.py",
+    "src/mikrobi/storage/store.py",
 ]
 critical_patterns = [
     "mikrobi.gate_smoke",
@@ -524,7 +526,13 @@ critical_patterns = [
     "mikrobi.__init__",
     "mikrobi.identity",
 ]
-"mikrobi.storage" = ["dataclasses.dataclass", "typing.Protocol"]
+"mikrobi.storage" = [
+    "asyncio.Event", "asyncio.get_running_loop", "collections.abc.AsyncIterator",
+    "collections.abc.Callable", "collections.deque", "concurrent.futures.Future",
+    "concurrent.futures.ThreadPoolExecutor", "contextlib.asynccontextmanager",
+    "dataclasses.dataclass", "enum.StrEnum", "hashlib.sha256", "mikrobi.__init__",
+    "mikrobi.identity",
+]
 "mikrobi.memory" = ["collections.abc.Iterable", "dataclasses.dataclass"]
 "mikrobi.voice" = ["dataclasses.dataclass", "typing.Protocol"]
 "mikrobi.jobs" = ["asyncio.Queue", "enum.Enum", "time.monotonic"]
@@ -578,23 +586,13 @@ critical_patterns = [
     "sys",
     "threading",
 ]
+"src/mikrobi/storage/store.py" = [
+    "fcntl.LOCK_EX", "fcntl.LOCK_NB", "fcntl.flock", "os.O_CREAT", "os.O_DIRECTORY",
+    "os.O_NOFOLLOW", "os.O_RDONLY", "os.O_RDWR", "os.close", "os.fstat", "os.geteuid", "os.open",
+    "sqlite3.Connection", "sqlite3.Error", "sqlite3.connect",
+]
 "src/mikrobi/identity_migration/file.py" = [
-    "fcntl.LOCK_EX",
-    "fcntl.LOCK_NB",
-    "fcntl.flock",
-    "os.O_CREAT",
-    "os.O_DIRECTORY",
-    "os.O_EXCL",
-    "os.O_NOFOLLOW",
-    "os.O_NONBLOCK",
-    "os.O_RDONLY",
-    "os.O_WRONLY",
-    "os.close",
-    "os.fstat",
-    "os.fsync",
-    "os.geteuid",
-    "os.open",
-    "os.replace",
-    "os.unlink",
-    "stat.S_ISREG",
+    "fcntl.LOCK_EX", "fcntl.LOCK_NB", "fcntl.flock", "os.O_CREAT", "os.O_DIRECTORY", "os.O_EXCL",
+    "os.O_NOFOLLOW", "os.O_NONBLOCK", "os.O_RDONLY", "os.O_WRONLY", "os.close", "os.fstat",
+    "os.fsync", "os.geteuid", "os.open", "os.replace", "os.unlink", "stat.S_ISREG",
 ]
