@@ -1,6 +1,6 @@
 # Server and shared work breakdown
 
-**62 server tasks and 24 shared tasks** · 53 h 05 min of agent effort (38 h 55 min SV and 14 h 10 min PR). Count each PR once here. [Calendar](SCHEDULE.md) · [Firmware tasks](../../mikrobi-firmware/docs/TASKS.md) · [Protocol](PROTOCOL.md) · [Measurement and rollback](MIGRATION.md).
+**63 server tasks and 24 shared tasks** · 53 h 35 min of agent effort (39 h 25 min SV and 14 h 10 min PR). Count each PR once here. [Calendar](SCHEDULE.md) · [Firmware tasks](../../mikrobi-firmware/docs/TASKS.md) · [Protocol](PROTOCOL.md) · [Measurement and rollback](MIGRATION.md).
 
 ## How to take one task
 
@@ -586,6 +586,22 @@ Date a resumed conversation from its last real activity instead of from the resu
 - **Accept** After 120 s without a voice or a reply the next turn starts with an empty context, across any number of reconnects. Inside the limit the context is kept. `resume_state` and the durable jobs do not change.
 - **Verify** Real second handshakes: idle and then cut, reconnects in a row, a turn cut in its upload and in its reply. Offers below the end of a conversation.
 - **Source** Open item of SV-063.
+
+### SV-070 · A network pause does not cancel the reply on the server
+
+**M · 30 min** · **SIM-only** · **Bench** 0 min · **Owner** 0 min · **Calendar** 0 min
+
+**Needs** SV-016, SV-068, FW-076 · **Lane** Media
+
+**Own** `src/mikrobi/media/output/stream.py`, `tests/sv_070/`, `tests/integration/interop/check_stalled_reply.py`
+
+**Status** Implemented in W1, see [evidence](evidence/SV-070.md).
+
+Tell a dead sound device from a quiet network by the playback reports, and cancel only the first after 1 s.
+
+- **Accept** A device that has media and reports the same position ends its turn after about 1 s. Without reports the turn waits up to 10 s and is then cancelled once. After a pause no sample is lost and the server adds nothing to what was under way. A cancel in a pause is immediate.
+- **Verify** Pauses from 0.5 to 9.5 s in virtual time. A pause of 3 s against the real sim robot, with and without its reports.
+- **Source** Open item of FW-076.
 
 ### SV-064 · Exercise cross-household simulation in CI
 

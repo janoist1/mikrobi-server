@@ -6,6 +6,7 @@ this file is a real-time check: run it alone on a slow machine.
 """
 
 import asyncio
+from time import monotonic
 
 import pytest
 
@@ -21,6 +22,7 @@ pytestmark = pytest.mark.asyncio
 SPOKEN = "tests.integration.interop.check_stalled_reply:spoken"
 STEPS = ["wait online", "talk c31", "wait playing", "wait idle", "quit"]
 STALLS_MS = (0, 250, 300, 400)  # One robot each. The first one shows the reply without a stall.
+PAUSE_MS = 3_000
 SAMPLES_MS = 24
 # The server keeps a robot one packet and one late timer ahead, and two packets start it.
 BUFFERED_MS = 120
@@ -30,23 +32,31 @@ spoken = script((question(31), (LONG,)))
 
 
 class Stall(Plan):
-    """Nothing passes to the robot for a while, from one media packet on. TCP keeps the rest."""
+    """Nothing passes to the robot for a while, from one media packet on. TCP keeps the rest.
 
-    def __init__(self, packet: int, stall_ms: int) -> None:
-        self.packet, self.stall_ms = packet, stall_ms
+    With `both` nothing of the robot passes either, so the server gets no reports.
+    """
+
+    def __init__(self, packet: int, stall_ms: int, both: bool = False) -> None:
+        self.packet, self.stall_ms, self.both = packet, stall_ms, both
         self.seen = 0
+        self.until = 0.0
 
     async def pass_on(self, call: Call, sender: str, m: Message, op: int, payload: bytes) -> Frames:
         if sender == "S" and m["type"] == "media":
             self.seen += 1
             if self.seen == self.packet:
-                await asyncio.sleep(self.stall_ms / 1000)
+                self.until = monotonic() + self.stall_ms / 1000
+        if sender == "S" or self.both:
+            await asyncio.sleep(max(0, self.until - monotonic()))
         return [(op, payload)]
 
 
-async def listen(sim: Build, server: Server, robot: int, packet: int, stall_ms: int) -> int:
+async def listen(
+    sim: Build, server: Server, robot: int, packet: int, stall_ms: int, both: bool = False
+) -> int:
     """The silence inside the reply in milliseconds, once the reply has proven to be complete."""
-    async with relaying(server, Stall(packet, stall_ms)) as relay:
+    async with relaying(server, Stall(packet, stall_ms, both)) as relay:
         run = await talk(sim.sim, relay, STEPS, *flags("20", "20"), robot=robot, clips=(31,))
         (call,) = relay.calls
     whole = played(LONG, OWN[robot])
@@ -69,3 +79,16 @@ async def test_a_stall_pauses_the_reply_and_loses_nothing(sim: Build, packet: in
     pauses = {ms: found - smooth for ms, found in zip(STALLS_MS[1:], stalled, strict=True)}
     wrong = {ms: pause for ms, pause in pauses.items() if not -BUFFERED_MS <= pause - ms <= LATE_MS}
     assert not wrong, pauses
+
+
+@pytest.mark.parametrize("packet", (3, 12, 20))  # A pause at packet 2 needs a pin with FW-076.
+async def test_a_pause_of_seconds_loses_nothing(sim: Build, packet: int) -> None:
+    """SV-070. Robot 1 still gets its reports through, robot 2 has no network at all."""
+    async with serving(SPOKEN) as server:
+        smooth, *paused = await asyncio.gather(
+            listen(sim, server, 0, packet, 0),
+            listen(sim, server, 1, packet, PAUSE_MS),
+            listen(sim, server, 2, packet, PAUSE_MS, both=True),
+        )
+    pauses = [found - smooth - PAUSE_MS for found in paused]
+    assert all(-BUFFERED_MS <= extra <= LATE_MS for extra in pauses), pauses

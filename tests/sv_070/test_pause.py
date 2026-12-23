@@ -154,6 +154,17 @@ async def test_only_the_downlink_is_quiet() -> None:
         await x.drain()
 
 
+async def test_a_packet_that_arrives_late_renews_the_limit() -> None:
+    """The robot holds a first packet for its prime, so the sound comes a little later."""
+    x = Exchange()
+    async with x.session.open():
+        await x.start(x.frames(200))
+        await x.clock.advance(QUIET_US - 1)
+        assert x.report(1, 0, 20)
+        await x.clock.advance(2 * REPORT_US)
+        assert x.report(2, 480, 20)
+
+
 async def test_a_pause_over_the_limit_cancels_once() -> None:
     x = Exchange()
     async with x.session.open():

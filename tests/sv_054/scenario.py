@@ -84,8 +84,7 @@ class Case:
 def cuts_itself(case: Case) -> bool:
     """These adapters abort their request in the step that fails the turn, so it is
     really gone in time even if their hook does nothing."""
-    own = case.trigger == "provider" and case.faulty in ("asr", "model")
-    return own and case.fault in (Fault.DEFERS, Fault.LIES)
+    return case.trigger == "provider" and case.fault in (Fault.DEFERS, Fault.LIES)
 
 
 @dataclass(frozen=True)
