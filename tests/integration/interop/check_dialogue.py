@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 
-from tests.integration.interop.delivery import check_underruns
+from tests.integration.interop.delivery import check_underruns, once_more
 from tests.integration.interop.firmware import Build
 from tests.integration.interop.relay import Call, relaying
 from tests.integration.interop.rig import Run, serving, talk
@@ -40,6 +40,7 @@ def check_counts(run: Run, call: Call) -> None:
     assert set(call.closes.values()) == {1000}
 
 
+@once_more
 async def test_dialogue_in_every_profile(sim: Build) -> None:
     """A greeting, a short, a long and an empty turn. Four households at the same time, and each
     robot shows and plays the texts of its own."""

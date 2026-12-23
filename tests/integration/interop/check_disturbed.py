@@ -11,7 +11,7 @@ from dataclasses import dataclass, replace
 import pytest
 
 from addon.v1.providers import ANSWER
-from tests.integration.interop.delivery import check_underruns
+from tests.integration.interop.delivery import check_underruns, once_more
 from tests.integration.interop.disturb import (
     Change,
     Once,
@@ -151,6 +151,7 @@ async def test_a_gap_cancels_the_turn_and_keeps_the_session(sim: Build, sender: 
         )
 
 
+@once_more
 async def test_retired_ids(sim: Build) -> None:
     """Late media of the first turn is dropped unheard. An old opener is no crossing but fatal."""
     late_up = Once("D", "listen_open", repeated("D", "media"), 1)
