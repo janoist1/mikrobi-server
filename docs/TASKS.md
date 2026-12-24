@@ -1016,6 +1016,10 @@ One reader for private files, faster and steadier test groups, documents that sa
 
 **Status** Done for `tools/talk`, `addon/supervisor` and their tests. The words of the owner's page are in `addon/supervisor/texts.py`.
 
+### SV-082 · Home, robot and spoken text in the language pack
+
+**Status** Done: the devices, the weather, volume and battery, the segments of speech, the locale, the hints of the v1 adapter and the notices of the add-on. No sentence and no rule changed.
+
 ### SV-032 · Apply allowlisted HA actions
 
 **M · 40 min** · **SIM-only** · **Bench** 0 min · **Owner** 0 min · **Calendar** 0 min

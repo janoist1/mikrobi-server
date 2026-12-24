@@ -55,9 +55,10 @@ The code is English. What the robot says, the words it listens for and the gramm
 - Use `from mikrobi.language import pack`, then `pack.<subject>.<NAME>`, for example `pack.replies.CALLED`. Read it where it is used, without a copy under another name.
 - One module per subject of the pack, imported in `hu/__init__.py`. Names are English and say the meaning. A sentence with a value in it, or a rule that only Hungarian has, is a function of the pack with plain arguments.
 - Whatever decides, counts or keeps state stays in its own package and asks the pack. The pack imports only `language/text.py`: folding of accents, clauses, runs of words. `language/request.py` needs words of the pack, so the pack cannot use it.
+- The names of the voices are configuration and stay outside. The process of the recognizer has an empty environment, so it always takes the locale of the default language. A second pack has to send it there.
 - The notices of all ported words are in `language/__init__.py`.
-- `tests/sv_079/` refuses an accented letter in `src/` outside the pack. Its list of files that still have some can only shrink. Hungarian without accents is for the reader to find.
-- Until the last file has moved, `dialogue/phrases.py`, `media/endpoint/hungarian.py`, three names in `dialogue/turn/again.py` and `weekday` in `dialogue/prompt/today.py` pass the old names on.
+- `tests/sv_079/` refuses an accented letter in `src/` and `addon/v1/` outside the pack. Its list of files that still have some can only shrink. Hungarian without accents is for the reader to find.
+- Until the last file has moved, `dialogue/phrases.py` and `media/endpoint/hungarian.py` pass the old names on.
 
 ## Concurrency and pressure
 

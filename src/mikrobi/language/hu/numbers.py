@@ -71,10 +71,12 @@ def half(word: str) -> str | None:
 
 def spelled() -> dict[str, tuple[float, bool]]:
     """The value of each word without accents, and whether it has one of CASES."""
-    found = {"masfel": (1.5, False), "masfelre": (1.5, True), "husszal": (20.0, True)}
+    found: dict[str, tuple[float, bool]] = {
+        "masfel": (1.5, False), "masfelre": (1.5, True), "husszal": (20, True),
+    }  # fmt: skip
     for number in range(101):
         for one in forms(number):
-            found[one] = float(number), False
+            found[one] = number, False
             if number != 1:  # "egyre" and "egyen" are other words.
-                found |= {one + case: (float(number), True) for case in CASES}
+                found |= {one + case: (number, True) for case in CASES}
     return found
