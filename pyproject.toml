@@ -307,6 +307,10 @@ critical_patterns = [
     "collections.abc.Iterable", "collections.abc.Sequence", "datetime.datetime",
     "mikrobi.__init__", "unicodedata.normalize",
 ]
+"mikrobi.play" = [
+    "collections.abc.Callable", "collections.abc.Sequence", "dataclasses.dataclass",
+    "enum.StrEnum", "mikrobi.__init__", "mikrobi.language", "typing.Any", "typing.Protocol",
+]
 "mikrobi.media.input" = [
     "collections.abc.Callable", "dataclasses.dataclass", "math.isfinite", "mikrobi.__init__",
     "mikrobi.media.codec", "typing.Protocol",

@@ -131,6 +131,70 @@ approval = "policy"
 distribution = ""
 
 [[candidate]]
+id = "kids-game-rules"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/core/kids/games.py"
+revision = "8829da6777df3da16b29e4b9e612287e2954be62"
+owner = "Copyright (c) 2025 xinnan-tech (root notice); fork contributors"
+license = "MIT"
+license_kind = "spdx"
+permitted_use = "Select the rules of tic-tac-toe and memory and the reading of a spoken move. No question, word or sentence of the old catalogs."
+notice_duty = "Retain the upstream copyright and complete MIT permission and warranty text in all copies or substantial portions, including distributed packages carrying a port."
+disposition = "port"
+consumers = ["SV-091"]
+evidence = ["server/xiaozhi-esp32-server@8829da6777df3da16b29e4b9e612287e2954be62:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/core/kids/games.py:182"]
+verified = true
+approval = "policy"
+distribution = ""
+
+[[candidate]]
+id = "kids-answer-rules"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/core/kids/quiz.py"
+revision = "8829da6777df3da16b29e4b9e612287e2954be62"
+owner = "Copyright (c) 2025 xinnan-tech (root notice); fork contributors"
+license = "MIT"
+license_kind = "spdx"
+permitted_use = "Select how a denial, a correction and a choice are read. No question of the old catalogs."
+notice_duty = "Retain the upstream copyright and complete MIT permission and warranty text in all copies or substantial portions, including distributed packages carrying a port."
+disposition = "port"
+consumers = ["SV-091"]
+evidence = ["server/xiaozhi-esp32-server@8829da6777df3da16b29e4b9e612287e2954be62:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/core/kids/quiz.py:238"]
+verified = true
+approval = "policy"
+distribution = ""
+
+[[candidate]]
+id = "kids-number-words"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/core/kids/listener.py"
+revision = "8829da6777df3da16b29e4b9e612287e2954be62"
+owner = "Copyright (c) 2025 xinnan-tech (root notice); fork contributors"
+license = "MIT"
+license_kind = "spdx"
+permitted_use = "Select the reading of Hungarian number words."
+notice_duty = "Retain the upstream copyright and complete MIT permission and warranty text in all copies or substantial portions, including distributed packages carrying a port."
+disposition = "port"
+consumers = ["SV-091"]
+evidence = ["server/xiaozhi-esp32-server@8829da6777df3da16b29e4b9e612287e2954be62:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/core/kids/listener.py:197"]
+verified = true
+approval = "policy"
+distribution = ""
+
+[[candidate]]
+id = "riddle-answer-rules"
+source = "server/xiaozhi-esp32-server/main/xiaozhi-server/core/utils/humor.py"
+revision = "8829da6777df3da16b29e4b9e612287e2954be62"
+owner = "Copyright (c) 2025 xinnan-tech (root notice); fork contributors"
+license = "MIT"
+license_kind = "spdx"
+permitted_use = "Select the comparison of a guess with an answer and its endings. No riddle of the old catalogs."
+notice_duty = "Retain the upstream copyright and complete MIT permission and warranty text in all copies or substantial portions, including distributed packages carrying a port."
+disposition = "port"
+consumers = ["SV-091"]
+evidence = ["server/xiaozhi-esp32-server@8829da6777df3da16b29e4b9e612287e2954be62:LICENSE:1-21", "server/xiaozhi-esp32-server/main/xiaozhi-server/core/utils/humor.py:368"]
+verified = true
+approval = "policy"
+distribution = ""
+
+[[candidate]]
 id = "home-control-formatting"
 source = "server/xiaozhi-esp32-server/main/xiaozhi-server/plugins_func/functions/home_control_core.py"
 revision = "d1aba69bfca30668470611f6495ef3b90a7ada32"
