@@ -155,6 +155,7 @@ branch_modules = [
     "src/mikrobi/tools/registry/registry.py",
     "src/mikrobi/tools/registry/wire.py",
     "src/mikrobi/tools/robot/control.py",
+    "src/mikrobi/tools/robot/hearing.py",
     "src/mikrobi/tools/robot/speech.py",
     "src/mikrobi/sessions/resume/ownership.py",
     "src/mikrobi/sessions/resume/records.py",
@@ -499,7 +500,7 @@ critical_patterns = [
     "enum.StrEnum", "json.dumps", "json.loads", "mikrobi.__init__", "mikrobi.identity",
 ]
 "mikrobi.tools.robot" = [
-    "collections.abc.Callable", "collections.abc.Coroutine", "dataclasses.dataclass",
+    "collections.abc.Callable", "collections.abc.Coroutine", "collections.abc.Mapping", "dataclasses.dataclass",
     "mikrobi.__init__", "mikrobi.dialogue.phrases", "mikrobi.dialogue.story", "mikrobi.dialogue.turn",
     "mikrobi.tools.home", "typing.Any", "typing.Protocol",
 ]

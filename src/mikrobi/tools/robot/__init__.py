@@ -1,5 +1,7 @@
 """What people ask the robot about itself: its volume and its battery. No model decides.
 
+hearing.py is for the owner's page only (SV-033).
+
     find(text)              # Volume, Battery, Level, or None for every other sentence
     commands(hands)         # a Dialogue.command for one connected robot
 

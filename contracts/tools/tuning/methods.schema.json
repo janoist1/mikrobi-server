@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$defs": {
+    "revision": {"type":"integer","minimum":0,"maximum":4294967295},
+    "amount": {"type":"integer","minimum":0,"maximum":65535},
+    "word": {"type":"string","pattern":"^[A-Za-z0-9_-]{1,64}(?![\\s\\S])"},
+    "knob": {
+      "type":"object",
+      "properties":{
+        "name":{"$ref":"#/$defs/word"},
+        "unit":{"$ref":"#/$defs/word"},
+        "value":{"$ref":"#/$defs/amount"},
+        "wanted":{"$ref":"#/$defs/amount"},
+        "default":{"$ref":"#/$defs/amount"},
+        "min":{"$ref":"#/$defs/amount"},
+        "max":{"$ref":"#/$defs/amount"},
+        "step":{"type":"integer","minimum":1,"maximum":65535}
+      },
+      "required":["name","unit","value","wanted","default","min","max","step"]
+    },
+    "audio.get.args": {"type":"object","additionalProperties":false},
+    "audio.get.ok": {
+      "type":"object",
+      "properties":{
+        "revision":{"$ref":"#/$defs/revision"},
+        "values":{"type":"array","maxItems":16,"items":{"$ref":"#/$defs/knob"}}
+      },
+      "required":["revision","values"]
+    },
+    "audio.set.args": {
+      "anyOf":[
+        {
+          "type":"object",
+          "properties":{
+            "revision":{"$ref":"#/$defs/revision"},
+            "name":{"$ref":"#/$defs/word"},
+            "value":{"$ref":"#/$defs/amount"}
+          },
+          "required":["revision","name","value"],"additionalProperties":false
+        },
+        {
+          "type":"object",
+          "properties":{"revision":{"$ref":"#/$defs/revision"},"factory":{"const":true}},
+          "required":["revision","factory"],"additionalProperties":false
+        }
+      ]
+    },
+    "audio.set.ok": {
+      "type":"object",
+      "properties":{
+        "revision":{"$ref":"#/$defs/revision"},
+        "waits":{"type":"boolean"},
+        "value":{"$ref":"#/$defs/amount"}
+      },
+      "required":["revision","waits"]
+    }
+  }
+}
