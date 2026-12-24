@@ -103,6 +103,13 @@ async def test_an_answer_about_speed_is_no_request() -> None:
         assert len(rig.brain.prompts) == 2 and rig.mouth.styles[-1].rate == 0
 
 
+async def test_a_house_without_a_store_forgets_its_solutions_too() -> None:
+    asked = Asked()
+    asked.add(Kind.RIDDLE, "sapka")
+    await asked.delete_all()
+    assert asked.latest(Kind.RIDDLE) == ()
+
+
 async def test_the_largest_note_fits_with_the_longest_persona() -> None:
     asked = Asked()
     for index in range(KEEP):
