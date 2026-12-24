@@ -90,13 +90,13 @@ def answer(text: str) -> Words:
         spoken = spoken[1:]
     while len(spoken) > 1 and spoken[-1:] in words.NAMES:
         spoken = spoken[:-1]
-    return numbers.in_digits(spoken)
+    return digits.in_digits(spoken)
 
 
 def may_go_on(text: str) -> bool:
     """It ends with a number that is not over yet."""
     spoken = _plain(text)[0]
-    return bool(spoken) and numbers.goes_on(spoken[-1])
+    return bool(spoken) and digits.goes_on(spoken[-1])
 
 
 _COLUMNS = frozenset(folded("b bé c cé d e f ef g gé h"))
@@ -141,7 +141,7 @@ _OPEN_QUESTION = frozenset(folded(" ".join(endpoint.QUESTION_WORDS))) | frozense
 
 
 def _number(word: str) -> str | None:
-    return numbers.value(word) or (numbers.value(word[:-4]) if word.endswith(_TIMES) else None)
+    return digits.value(word) or (digits.value(word[:-4]) if word.endswith(_TIMES) else None)
 
 
 def asks_riddle(question: str) -> bool:
