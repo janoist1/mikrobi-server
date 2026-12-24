@@ -158,7 +158,7 @@ class Memory:
 
     async def delete_turn(self, day: str, id: str) -> bool:
         """False if that day has no such turn."""
-        self._forget(lambda turn: turn.id == id)
+        self.forget(lambda turn: turn.id == id)
 
         def work(rows: Rows) -> bool:
             return _keep(rows, day, lambda turn: turn.id != id)
@@ -168,10 +168,10 @@ class Memory:
     async def saying(self, says: Callable[[SpokenTurn], bool]) -> list[str]:
         """The day of each such turn, oldest first. `says` runs on the thread of the store."""
 
-        def work(rows: Rows) -> list[str]:
-            return [day for day in stored_days(rows) for turn in read_day(rows, day) if says(turn)]
-
-        return await self._store.run(self._place, work)
+        found: list[str] = []
+        for day in await self.days():  # One by one, so that others get at the store in between.
+            found += [day for _ in await self.read(day, says)]
+        return found
 
     async def delete_saying(self, says: Callable[[SpokenTurn], bool]) -> bool:
         """False if there is no such turn. `says` runs on the thread of the store too."""
@@ -179,18 +179,19 @@ class Memory:
         def work(rows: Rows) -> bool:
             return any([_keep(rows, day, lambda turn: not says(turn)) for day in stored_days(rows)])
 
-        self._forget(says)
+        self.forget(says)
         return await self._store.run(self._place, work)
 
     async def delete_day(self, day: str) -> None:
-        self._forget(lambda turn: self._days(turn.at_ms)[0] == day)
+        self.forget(lambda turn: self._days(turn.at_ms)[0] == day)
         await self._delete("day = ?", day)
 
     async def delete_all(self) -> None:
-        self._forget(lambda turn: True)
+        self.forget(lambda turn: True)
         await self._delete("1")
 
-    def _forget(self, deleted: Callable[[SpokenTurn], bool]) -> None:
+    def forget(self, deleted: Callable[[SpokenTurn], bool]) -> None:
+        """Only here and at once. Each deletion begins with it, before it waits for the store."""
         self._older = [GAP if deleted(turn) else turn for turn in self._older]
         self._recent = {id: turn for id, turn in self._recent.items() if not deleted(turn)}
 

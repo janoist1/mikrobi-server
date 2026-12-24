@@ -9,18 +9,20 @@ from datetime import datetime
 from hashlib import sha256
 from html import unescape
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
 
 from addon.supervisor import status
 from addon.supervisor.family import FOUND
-from addon.supervisor.page import HEADERS, Html, joined, tag
+from addon.supervisor.page import CSS, HEADERS, Html, joined, tag
+from mikrobi.memory.history.memory import Memory, SpokenTurn
 from mikrobi.runtime import diagnostics
 from mikrobi.storage.store import Place, Rows, StorageError, Store
 from tests.integration.v1.rig import SECOND, Tls
 from tests.pr_030.private import until
-from tests.sv_026.ingress import Family, living
+from tests.sv_026.ingress import Family, Parent, living
 
 DAY_MS = 86_400_000
 EVIL = "<script>alert('x')</script><img src=x onerror=\"y\">&amp;"
@@ -174,6 +176,75 @@ async def test_search_finds_words_whatever_their_accents(
         await parent.post("conversations", words="hal")
         assert f"A legújabb {FOUND} találat" in parent.shown
         assert parent.text.count("<article>") == FOUND
+
+
+@pytest.mark.asyncio
+async def test_a_new_search_stops_the_one_before_it(
+    loopback_tls: Tls, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    async with living(loopback_tls, monkeypatch, tmp_path / "data") as home:
+        parent, now, read = home.parent, int(time.time() * 1_000), Memory.read
+        for day in range(20):
+            home.say(f"d{day}", "Hal?", at=now - day * DAY_MS)
+        await parent.get("conversations")
+        reads, hold = 0, asyncio.Event()
+
+        async def slow(self: Memory, *asked: Any) -> list[SpokenTurn]:
+            nonlocal reads
+            reads += 1
+            if reads <= 3:
+                await hold.wait()
+            return await read(self, *asked)
+
+        monkeypatch.setattr(Memory, "read", slow)
+        token = parent.token
+        older = []
+        for count in range(1, 4):
+            other = Parent(parent.client, parent.base)
+            older.append(asyncio.create_task(other.post("conversations", token=token, words="hal")))
+            await until(lambda count=count: reads == count)  # type: ignore[misc]
+        await parent.post("conversations", words="hal")
+        hold.set()
+        assert "20 találat" in parent.shown
+        for text in await asyncio.gather(*older):
+            assert "Újabb keresés indult" in text and "találat" not in text
+        assert reads == 3 + 20
+
+
+@pytest.mark.asyncio
+async def test_a_fact_said_meanwhile_waits_for_one_day_only(
+    loopback_tls: Tls, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The reach of a fact is counted over every day that is stored."""
+    async with living(loopback_tls, monkeypatch, tmp_path / "data") as home:
+        now, order = int(time.time() * 1_000), list[str]()
+        memory = home.room.listener.shared.memories[Place("h1", "h1d1")]
+        for day in range(4):
+            home.say(f"d{day}", "Hal?", at=now - day * DAY_MS)
+        await memory.days()
+
+        def says(turn: SpokenTurn) -> bool:
+            if not order:
+                memory._store.post(Place("h1", "*"), lambda rows: order.append("fact"))
+            order.append(turn.id)
+            return True
+
+        assert len(await memory.saying(says)) == 4
+        assert order[1:3] == ["fact", "d2"]
+
+
+def test_the_red_of_a_deletion_is_readable_on_light_and_on_dark() -> None:
+    def light(colour: str) -> float:
+        parts = [int(colour[at : at + 2], 16) / 255 for at in (0, 2, 4)]
+        linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in parts]
+        return sum(c * share for c, share in zip(linear, (0.2126, 0.7152, 0.0722), strict=True))
+
+    found = re.findall(r"\.danger\{color:#(\w+);", CSS)
+    # The lightest dark ground among the browsers is that of Safari.
+    for red, ground in zip(found, ("ffffff", "1e1e1e"), strict=True):
+        red = red if len(red) == 6 else "".join(2 * c for c in red)
+        high, low = sorted((light(red), light(ground)), reverse=True)
+        assert (high + 0.05) / (low + 0.05) >= 4.5, (red, ground)
 
 
 async def noted(home: Family, robot: str, day: str, text: str) -> None:

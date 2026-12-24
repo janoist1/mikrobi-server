@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 from aiohttp import ClientSession
 
-from addon.supervisor.status import MAX_BYTES, USER, State, showing
+from addon.supervisor.status import FORM, MAX_BYTES, USER, State, showing
 from tests.integration.v1.rig import Tls
 from tests.sv_026.ingress import LOOPBACK, PARENT, Parent, ingress, living, visiting
 
@@ -112,6 +112,8 @@ async def test_a_post_that_is_no_small_form_is_refused() -> None:
         sent: list[tuple[int, dict[str, Any]]] = [
             (415, {"json": {"token": "x"}}),
             (413, {"data": {"token": "x" * MAX_BYTES}}),
+            (400, {"data": b"token=x", "headers": {"Content-Type": f"{FORM}; charset=none"}}),
+            (400, {"data": b"token=\xff", "headers": {"Content-Type": FORM}}),
         ]
         for status, body in sent:
             async with client.post("/conversations", **body) as reply:

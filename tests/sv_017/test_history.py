@@ -5,7 +5,13 @@ import json
 import pytest
 
 from mikrobi.dialogue.prompt import PERSONA_BYTES, Prompt
-from mikrobi.dialogue.turn.history import INTERRUPTED, MAX_EXCHANGES, History, json_bytes
+from mikrobi.dialogue.turn.history import (
+    EARLIER,
+    INTERRUPTED,
+    MAX_EXCHANGES,
+    History,
+    json_bytes,
+)
 from mikrobi.dialogue.turn.turn import TEXT_BYTES
 from mikrobi.providers.gateway import client
 from mikrobi.sessions.core.ports import Fence
@@ -92,6 +98,20 @@ def test_an_unheard_question_pushes_out_none_of_a_full_history() -> None:
     history.open("Q")
     history.open("Q")
     assert len(history._replies) == MAX_EXCHANGES + 1, "the memory is bounded"
+
+
+def test_after_a_clear_the_next_context_recalls_what_was_said_until_then() -> None:
+    said = [("Q0", "Jó.")]
+    history = History(lambda: tuple(said))
+    history.open("Q1")
+    said.clear()
+    history.clear()  # While the reply to Q1 plays.
+    said.append(("Q1", "Jó."))
+    assert history.context(200) == f"{EARLIER}\nKérdés: Q1\nVálasz: Jó."
+    history.clear()
+    history.open("Q2").say(0, "Jó.", True)  # Without a context() before it.
+    said.append(("Q2", "Jó."))
+    assert history.context(200).count("Q2") == 1
 
 
 @pytest.mark.parametrize("char", ["a", '"', "\n", "ű"])

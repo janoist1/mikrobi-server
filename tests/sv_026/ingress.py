@@ -75,10 +75,14 @@ class Parent:
 
     async def post(self, path: str, **fields: str) -> str:
         """With the token of the last page, as its form would."""
-        found = re.search('name="token" value="([0-9a-f]+)"', self.text)
-        data = {"token": found[1] if found else ""} | fields
+        data = {"token": self.token} | fields
         async with self.client.post(self.base + path, data=data, headers=self.headers) as reply:
             return await self._took(reply)
+
+    @property
+    def token(self) -> str:
+        found = re.search('name="token" value="([0-9a-f]+)"', self.text)
+        return found[1] if found else ""
 
     @property
     def shown(self) -> str:

@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from mikrobi.dialogue.prompt import Prompt
-from mikrobi.memory.context.family import Context
+from mikrobi.memory.context.family import Context, Reach
 from mikrobi.memory.history.memory import Memory
 from mikrobi.runtime import diagnostics
 from mikrobi.storage.store import FILE, Place, Rows, StorageError, Store
@@ -109,6 +109,159 @@ async def test_a_turn_deleted_while_it_plays_stays_deleted(
         assert await again(room, robot) == "context"
         await turn(room, robot)
         assert prompts[1].context == ""
+
+
+@pytest.mark.parametrize("when", ["playing", "between"])
+async def test_deleting_an_old_turn_keeps_the_running_conversation(
+    when: str, loopback_tls: Tls, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    prompts: list[Prompt] = []
+    said, old = scripted(prompts, OTHER, "Mesélj a sárkányról!", "És aztán?"), 5 * DAY_MS
+    async with living(loopback_tls, monkeypatch, tmp_path / "data", providers=said) as home:
+        room, parent, robot = home.room, home.parent, home.room.robot()
+        home.say("old", SECRET, "Itt.", at=int(time.time() * 1_000) - old)
+        (day,) = await room.listener.shared.memories[Place("h1", "h1d1")].days()
+        await room.connect(robot)
+        await turn(room, robot)
+        await room.ask(robot, "manual")
+        if when == "playing":
+            await room.until(lambda: "media_begin" in robot.flow)
+        else:
+            await room.finish(robot)
+        await parent.get(f"conversations?robot=h1d1&day={day}")
+        await confirmed(parent, **buttons(parent)[0])
+        if when == "playing":
+            await room.finish(robot)
+        await turn(room, robot)
+        assert prompts[2].context.count("sárkány") == 1 and OTHER in prompts[2].context
+        assert "kunyhó" not in prompts[2].context
+
+
+async def test_no_more_goes_than_was_told(
+    loopback_tls: Tls, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    data = tmp_path / "data"
+
+    async def told(what: str) -> dict[str, str]:
+        await parent.get("memory" if what in ("fact", "note") else "conversations")
+        fields = next(fields for fields in buttons(parent) if fields["what"] == what)
+        await parent.post("delete", **fields)
+        (form,) = buttons(parent)
+        return form
+
+    async def asked_again(form: dict[str, str]) -> None:
+        await ours.reach("")  # All that was posted is in the file.
+        before = stored(data)
+        await parent.post("delete", **form)
+        assert "Biztosan törlöd?" in parent.shown and "Közben változott" in parent.shown
+        assert stored(data) == before
+        (new,) = buttons(parent)
+        assert new["confirmed"] != form["confirmed"]
+
+    async with living(loopback_tls, monkeypatch, data) as home:
+        parent, ours = home.parent, context(home)
+        home.say("a", SECRET, "Itt.")
+        form = await told("day")
+        await asked_again(form | {"confirmed": "yes"})
+        home.say("b", OTHER)
+        await asked_again(form)
+        assert "2 forduló" in parent.shown
+
+        form = await told("all")
+        home.say("c", OTHER)
+        await asked_again(form)
+        form = await told("all")
+        await ours.add("Zoé szereti a dínókat")
+        await asked_again(form)
+
+        form = await told("fact")
+        home.say("d", "Bence imádja a focilabdát?", "Igen.")
+        await ours.change(ours.facts[0].n, "Bence imádja a focilabdát")
+        await asked_again(form)
+        assert "Bence" in parent.shown and "1 forduló" in parent.shown
+
+        await noted(home, "h1d1", ours._today(), "Kunyhót építettek.")
+        form = await told("note")
+        (note,) = await ours.notes(Place("h1", "h1d1"))
+        await ours.change_note(Place("h1", "h1d1"), note.n, "Hajót építettek.")
+        await asked_again(form)
+
+        # A turn for a deleted one: as many as before, but not the same.
+        form = await told("day")
+        await ours.delete_turn(Place("h1", "h1d1"), ours._today(), "a")
+        home.say("e", OTHER)
+        await noted(home, "h1d1", ours._today(), "Hajót építettek.")
+        await asked_again(form)
+
+        (form,) = buttons(parent)
+        await parent.post("delete", **form)
+        assert "Törölve." in parent.shown and stored(data)["turns"] == 0
+
+
+async def test_a_fact_corrected_while_its_reach_is_counted_stays(
+    loopback_tls: Tls, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    async with living(loopback_tls, monkeypatch, tmp_path / "data") as home:
+        parent, ours, reach = home.parent, context(home), Context.reach
+        await ours.add("Zoé szereti a dínókat")
+        await parent.get("memory")
+        await parent.post("delete", **buttons(parent)[0])
+        (form,) = buttons(parent)
+
+        async def slow(self: Context, *statements: str) -> Reach:
+            await self.change(self.facts[0].n, "Bence imádja a focilabdát")
+            return await reach(self, *statements)
+
+        monkeypatch.setattr(Context, "reach", slow)
+        await parent.post("delete", **form)
+        assert "Közben változott" in parent.shown and len(ours.facts) == 1
+
+
+@pytest.mark.parametrize("what", ["fact", "turn", "all"])
+@pytest.mark.parametrize("fails", [False, True])
+async def test_the_next_turn_does_not_wait_for_the_store(
+    what: str, fails: bool, loopback_tls: Tls, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The deletion of a large store takes seconds. No prompt has the text meanwhile."""
+    prompts: list[Prompt] = []
+    begun, go_on, run = asyncio.Event(), asyncio.Event(), Store.run
+
+    async def slow[T](self: Store, place: Place, work: Callable[[Rows], T]) -> T:
+        if "delete" in work.__qualname__:
+            begun.set()
+            await go_on.wait()
+            if fails:
+                raise StorageError("SQLITE_FULL")
+        return await run(self, place, work)
+
+    said = scripted(prompts, "Zoé szereti a dínókat, tudod?", OTHER, "Miért?")
+    async with living(
+        loopback_tls, monkeypatch, tmp_path / "data", devices=2, providers=said
+    ) as home:
+        room, parent, ours = home.room, home.parent, context(home)
+        # The other robot is the last one that the deletion reaches.
+        index = 0 if what == "turn" else 1
+        robot = room.robot(index)
+        await ours.add("Zoé szereti a dínókat")
+        await noted(home, f"h1d{index + 1}", "2026-01-01", "Zoé dínót rajzolt.")
+        monkeypatch.setattr(Memory, "today", lambda self: "2026-01-02")
+        await ours.load()
+        await room.connect(robot)
+        await turn(room, robot)
+        await parent.get("memory" if what == "fact" else "conversations")
+        await parent.post("delete", **[f for f in buttons(parent) if f["what"] == what][0])
+        (form,) = buttons(parent)
+        with monkeypatch.context() as patch:
+            patch.setattr(Store, "run", slow)
+            deletion = asyncio.create_task(parent.post("delete", **form))
+            await begun.wait()
+            await turn(room, robot)
+            told = prompts[1].context.replace(ours.facts[0].text if what == "turn" else "-", "")
+            assert "dínó" not in told, "while the store works"
+            go_on.set()
+            await deletion
+        assert parent.status == (500 if fails else 200)
+        assert len(ours.facts) == (1 if fails or what == "turn" else 0), "it can be tried again"
 
 
 async def test_a_day_and_everything(
@@ -282,7 +435,7 @@ async def test_a_deletion_that_fails_keeps_no_text_in_a_conversation(
             patch.setattr(Store, "run", full)
             await home.parent.post("delete", **form)
         assert home.parent.status == 500 and "SQLITE" not in home.parent.text
-        assert gone == [Place("h1", "h1d1")]
+        assert gone == [Place("h1", "h1d1")] * 2, "at its start and at its end"
 
 
 async def test_nothing_of_it_is_logged(

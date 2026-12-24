@@ -23,6 +23,7 @@ input,select,button{font:inherit;min-height:2.75rem;padding:.3rem .8rem;box-sizi
 input[type=text],input[type=search]{width:100%}
 form{margin:.5rem 0}.row{display:flex;flex-wrap:wrap;gap:.5rem;align-items:end}
 .danger{color:#c22;border:1px solid #c22;background:none;border-radius:.3rem}
+@media(prefers-color-scheme:dark){.danger{color:#ff8a8a;border-color:#ff8a8a}}
 small{opacity:.75}.notice{border-left:.3rem solid #888;padding:.3rem .8rem}
 """
 STYLE = b64encode(sha256(CSS.encode()).digest()).decode()

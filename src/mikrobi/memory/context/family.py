@@ -95,9 +95,14 @@ class Context:
         self._notes: dict[Place, list[Note]] = {}
         self._running: dict[Event, Task[Any]] = {}
         self._deletions = 0
+        self._leaving: set[int] = set()
+        """The facts that are being deleted. They are listed until the store has done it."""
         self.facts: list[Fact] = []
         self.gone: Callable[[Place], None] = lambda place: None
-        """Called after each deletion for every robot whose turns or notes it may have reached."""
+        """Called for every robot whose turns or notes a deletion may reach.
+
+        First when no prompt has them any more, before the store is asked, and again at the end.
+        """
 
     @property
     def places(self) -> tuple[Place, ...]:
@@ -237,7 +242,14 @@ class Context:
             return _facts(rows)
 
         self._deletions += 1
-        gone()  # At once, so that no reconnect in between brings it back.
+        facts = list(facts)
+        leaving = {fact.n for fact in facts}
+        # At once and everywhere, because the store may need seconds.
+        self._leaving |= leaving
+        for memory in self._memories.values():
+            memory.forget(told)
+        self._drop(self.places)
+        gone()
         try:
             for place, memory in self._memories.items():
                 try:
@@ -247,9 +259,16 @@ class Context:
                     await self._load_notes(place)
             self.facts = await self._store.run(self._house, last)
         finally:
+            self._leaving -= leaving
             for place in self._memories:
                 self.gone(place)
             gone()  # Again, for what was said or read meanwhile.
+
+    def _drop(self, places: Iterable[Place]) -> None:
+        """Until they are read again, no note of these robots is told."""
+        for place in places:
+            self._notes[place] = []
+            self.gone(place)
 
     # Turns and notes
 
@@ -265,10 +284,14 @@ class Context:
         return found > 0
 
     async def _delete[T](self, places: Iterable[Place], work: Coroutine[Any, Any, T]) -> T:
-        """Pre: the places are ours. Post: no prompt has what `work` deleted there."""
+        """Pre: the places are ours. `work` drops the turns from memory before it first waits.
+
+        Post: no prompt has what it deleted there, also none that begins before it is over.
+        """
         self._deletions += 1
 
         async def run() -> T:
+            self._drop(places)
             try:
                 return await work
             finally:
@@ -295,11 +318,18 @@ class Context:
         await self._delete(self.places, self._delete_everything())
 
     async def _delete_everything(self) -> None:
+        leaving = {fact.n for fact in self.facts}
+        self._leaving |= leaving
         for memory in self._memories.values():
-            await memory.delete_all()
-        await self._asked.delete_all()
-        await self._store.run(self._house, lambda rows: rows.delete("facts"))
-        self.facts = []
+            memory.forget(lambda turn: True)
+        try:
+            for memory in self._memories.values():
+                await memory.delete_all()
+            await self._asked.delete_all()
+            await self._store.run(self._house, lambda rows: rows.delete("facts"))
+            self.facts = []
+        finally:
+            self._leaving -= leaving
 
     # Digests
 
@@ -338,7 +368,8 @@ class Context:
     def block(self, place: Place, room: int = 2 * BLOCK_BYTES) -> str:
         """At most `room` bytes of JSON. Notes leave half of it to what was said just now."""
         today = self._today()
-        lines = [f"- {_ago(fact.day, today)}: {fact.text}" for fact in self.facts]
+        facts = [fact for fact in self.facts if fact.n not in self._leaving]
+        lines = [f"- {_ago(fact.day, today)}: {fact.text}" for fact in facts]
         lines = [FACTS, *lines] if lines else []
         if _size(lines) > room:
             return ""

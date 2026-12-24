@@ -4,7 +4,7 @@
     GET  /conversations  what was said on one day          POST: the turns with some words
     GET  /memory         what Mikrobi remembers
     POST /change         correct one fact or note
-    POST /delete         what would be gone, and with `confirmed` its deletion
+    POST /delete         what would be gone, and once that is confirmed its deletion
     GET  /livez          the event loop answers
     GET  /readyz         200 while robots may connect, else 503
 
@@ -21,6 +21,7 @@ family gets into an address or a log.
 """
 
 import hmac
+from asyncio import CancelledError, Future, ensure_future
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -185,7 +186,10 @@ async def showing(
             if request.method == "POST":
                 if request.content_type != FORM:
                     raise web.HTTPUnsupportedMediaType
-                form = await request.post()
+                try:
+                    form = await request.post()
+                except (LookupError, ValueError):  # No such charset, or bytes that are not of it.
+                    return answer(here, _notice("Ez az űrlap olvashatatlan."), status=400)
                 fields = {name: value for name, value in form.items() if isinstance(value, str)}
                 sent = fields.get("token", "").encode(errors="replace")
                 site = request.headers.get("Sec-Fetch-Site", "same-origin")
@@ -226,7 +230,7 @@ async def showing(
     app = web.Application(middlewares=[guard], client_max_size=MAX_BYTES)
     app.add_routes([web.get("/", first), web.get("/livez", live), web.get("/readyz", ready)])
     app.router.add_get("/conversations", private("conversations", family.conversations))
-    app.router.add_post("/conversations", private("conversations", family.search))
+    app.router.add_post("/conversations", private("conversations", latest(family.search)))
     app.router.add_get("/memory", private("memory", family.memory))
     app.router.add_post("/change", private("memory", family.change))
     app.router.add_post("/delete", private("conversations", family.delete))
@@ -237,6 +241,28 @@ async def showing(
         yield runner.addresses[0][1]
     finally:
         await runner.cleanup()
+
+
+def latest(work: Work) -> Work:
+    """Of one user only the newest runs. A browser that has gone on does not stop an old one."""
+    running: dict[str, Future[Html | str]] = {}
+
+    async def one(view: View, fields: Fields) -> Html | str:
+        user = view.token
+        if older := running.get(user):
+            older.cancel()
+        task = running[user] = ensure_future(work(view, fields))
+        try:
+            return await task
+        except CancelledError:
+            if running.get(user) is task:
+                raise  # Not by a newer one. The page itself stops.
+            return _notice("Újabb keresés indult, ez megállt.")
+        finally:
+            if running.get(user) is task:
+                del running[user]
+
+    return one
 
 
 def _notice(text: str) -> Html:

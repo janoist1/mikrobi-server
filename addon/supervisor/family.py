@@ -1,8 +1,9 @@
 """The pages with what the family said and what Mikrobi remembers of it (SV-030).
 
-A deletion comes twice. The first POST shows what will be gone and changes nothing, the second one
-has `confirmed`. Context of SV-060 then does it, so the notes, the running conversation and a later
-reconnect lose the text too. A correction changes one fact or one note and nothing that was said.
+A deletion comes twice. The first POST shows what will be gone and changes nothing. The second one
+has the digest of that in `confirmed`, and if something else would go by then, it is shown again.
+Context of SV-060 does the rest, so the notes, the running conversation and a later reconnect lose
+the text too. A correction changes one fact or one note and nothing that was said.
 
 Each function gets a View, which is made for one request and has the robots of one household only,
 and the fields of the request. A robot, a day or a number that is not of that household is Missing.
@@ -14,6 +15,7 @@ from collections.abc import Callable, Coroutine, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
+from hashlib import sha256
 from typing import Any
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
@@ -27,6 +29,7 @@ from mikrobi.memory.history.memory import Memory, SpokenTurn
 from mikrobi.storage.store import Place
 
 FOUND = 50  # Turns that a search shows.
+CHANGED = "Közben változott, ami törlődne. Nézd meg még egyszer."
 DONE = {"deleted": "Törölve.", "changed": "Kijavítva."}
 type Fields = Mapping[str, str]
 type Deletion = Callable[[], Coroutine[Any, Any, object]]
@@ -249,33 +252,41 @@ async def change(view: View, fields: Fields) -> str:
 
 
 async def delete(view: View, fields: Fields) -> Html | str:
-    told, back, work = await _deletion(view, fields)
-    if fields.get("confirmed") == "yes":
+    told, exactly, back, work = await _deletion(view, fields)
+    seen = sha256(repr((told, exactly)).encode()).hexdigest()
+    confirmed = fields.get("confirmed")
+    if confirmed == seen:
         await work()
         return f"{back}{'&' if '?' in back else '?'}done=deleted"
     kept = {name: fields[name] for name in ("what", "robot", "day", "id", "n") if name in fields}
     return joined(
         tag("h2", "Biztosan törlöd?"),
+        *([tag("p", CHANGED, class_="notice")] if confirmed else []),
         *(tag("p", line) for line in told),
         tag("p", "Ezt nem lehet visszavonni."),
-        _delete(view, "Igen, végleg törlöm", confirmed="yes", **kept),
+        _delete(view, "Igen, végleg törlöm", confirmed=seen, **kept),
         tag("p", tag("a", "Mégsem", href=back)),
     )
 
 
-async def _deletion(view: View, fields: Fields) -> tuple[list[str], str, Deletion]:
-    """What will be gone, the page to go on with, and the work. Missing if there is no such thing."""
+async def _deletion(view: View, fields: Fields) -> tuple[list[str], object, str, Deletion]:
+    """What will be gone in words and exactly, the page to go on with, and the work.
+
+    Missing if there is no such thing.
+    """
     context, day = view.context, fields.get("day", "")
     match fields.get("what"):
         case "all":
-            count = 0
+            ids: list[str] = []
             for memory in (view.memories[place] for place in context.places):
-                count += sum([len(await memory.read(day)) for day in await memory.days()])
+                for day in await memory.days():
+                    ids += [turn.id for turn in await memory.read(day)]
             told = [
-                f"Minden beszélgetés ({count} forduló), minden rövid emlék és mind a "
+                f"Minden beszélgetés ({len(ids)} forduló), minden rövid emlék és mind a "
                 f"{len(context.facts)} megjegyzett dolog, a család összes robotjánál."
             ]
-            return told, "conversations", context.delete_everything
+            exactly = ids, [fact.n for fact in context.facts]
+            return told, exactly, "conversations", context.delete_everything
         case "fact":
             number = _number(fields)
             facts = [fact.text for fact in context.facts if fact.n == number]
@@ -287,7 +298,9 @@ async def _deletion(view: View, fields: Fields) -> tuple[list[str], str, Deletio
                 f"Vele törlődik minden, ami ugyanezt mondja: {reach.turns} forduló és "
                 f"{reach.notes} rövid emlék.",
             ]
-            return told, "memory", partial(context.delete_fact, number)
+            # Once more, because it may have been corrected during the count.
+            now = [fact.text for fact in context.facts if fact.n == number]
+            return told, (now, reach), "memory", partial(context.delete_fact, number)
     place = view.place(fields)
     notes = await context.notes(place)
     if fields.get("what") == "note":
@@ -295,7 +308,7 @@ async def _deletion(view: View, fields: Fields) -> tuple[list[str], str, Deletio
         texts = [note.text for note in notes if note.n == number]
         if not texts:
             raise Missing
-        return [f"„{texts[0]}”"], "memory", partial(context.delete_note, place, number)
+        return [f"„{texts[0]}”"], number, "memory", partial(context.delete_note, place, number)
     turns = await view.memories[place].read(day)
     work: Deletion
     match fields.get("what"):
@@ -313,4 +326,4 @@ async def _deletion(view: View, fields: Fields) -> tuple[list[str], str, Deletio
         raise Missing
     beside = f"A nap rövid emlékei is törlődnek: {sum(note.day == day for note in notes)}."
     back = f"conversations?{urlencode({'robot': place.device, 'day': day})}"
-    return [*told, beside], back, work
+    return [*told, beside], [turn.id for turn in turns], back, work

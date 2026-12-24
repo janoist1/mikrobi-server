@@ -9,7 +9,7 @@
     await context.digest(ask)            # make the notes of one finished day, if one is due
     await context.again(place, day)      # have the notes of that day made anew
     await context.change_note(place, n, text)   # delete_note, delete_turn, delete_day, delete_everything
-    context.gone = forget                # told of each robot after a deletion, for its conversation
+    context.gone = forget                # told of each robot as a deletion begins and ends
 
     command = commands(context, forgot)  # "jegyezd meg, hogy ...", "felejtsd el, hogy ..."
     command(text)                        # None, or the work that ends with what to say
@@ -51,5 +51,7 @@ Deletion
     Every deletion of turns also reaches the last tale that SV-027 keeps in memory. Deleting
     everything also deletes the solutions of the riddles that the household had.
     A fact is corrected with change() and a note with change_note(). They delete nothing else.
+    From its first moment no prompt has what a deletion takes, however long the store needs. No
+    note of the robots that it may reach is told until it is over.
     A deletion that has begun ends, also if its caller is cancelled. settled() waits for it.
 """

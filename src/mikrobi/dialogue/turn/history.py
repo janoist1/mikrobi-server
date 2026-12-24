@@ -94,8 +94,8 @@ class Activity:
 class History:
     """One conversation. A reply of which no sentence was played leaves no trace.
 
-    `earlier` is what `recall` told at its beginning. It gets only the room and the number of
-    exchanges that the conversation itself does not need.
+    `earlier` is what `recall` told at its beginning, or at the first turn after a clear(). It
+    gets only the room and the number of exchanges that the conversation itself does not need.
     """
 
     def __init__(self, recall: Recall = tuple) -> None:
@@ -105,12 +105,14 @@ class History:
         self.about: Callable[[int], str] = lambda room: ""
         """What stands in front of all that was said, SV-060, in this many bytes of JSON."""
         self.earlier = recall()
+        self._stale = False
         self._replies: list[Spoken] = []
         self.started = False
         """Something was asked, even if the answer was cut off before its first sentence."""
 
     def open(self, question: str) -> Spoken:
         self.started = True
+        self._refresh()
         spoken = Spoken(question)
         heard = [reply for reply in self._replies if reply.text]
         # The new one counts only once it is heard, so it pushes nothing out yet.
@@ -126,12 +128,20 @@ class History:
         return self.own() or tuple((r.question, r.own) for r in self._replies if r.text)
 
     def clear(self) -> None:
+        """Also what is playing now. The next turn recalls it, if it is still stored then."""
         self.started = False
         self._replies = []
-        self.earlier = self._recall()
+        self.earlier = ()
+        self._stale = True
+
+    def _refresh(self) -> None:
+        if self._stale:
+            self._stale = False
+            self.earlier = self._recall()
 
     def context(self, room: int) -> str:
         """`about` and the latest exchanges, oldest first, in at most `room` bytes of JSON."""
+        self._refresh()
         if not (about := self.about(room)):
             return self._said(room)
         return "\n".join(filter(None, (about, self._said(room - json_bytes(about)))))
