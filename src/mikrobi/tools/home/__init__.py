@@ -11,8 +11,8 @@ Invariants
     Only a device of the household's own list can be reached, and only a light, a thermostat or a
     sensor. The bounds of its kind hold whatever the list says.
     The model only proposes. A change needs a readable state and heard words that agree with it:
-    "fel/le/be/ki" for the power, "feljebb/lejjebb/..." for a level. Otherwise the robot asks back.
-    The same if the device is already as asked. A plain "igen" in the next question of the
+    "fel/le/be/ki" for the power, "feljebb/lejjebb/..." or the number itself for a level. If they
+    name exactly one device of the list, it is that one. Otherwise the robot asks back. The same if the device is already as asked. A plain "igen" in the next question of the
     conversation then does it, if the robot has played our question to its end.
     At most one change per turn. Its id is on the disk as uncertain before the request leaves,
     and nothing ever sends it again, also not after a reconnect or a restart.

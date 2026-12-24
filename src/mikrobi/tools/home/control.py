@@ -10,7 +10,7 @@ from mikrobi.providers.gateway.stream import ToolCall
 from mikrobi.storage.operations import Outcome, begin, settle
 from mikrobi.storage.store import Place, Rows, StorageError, Store
 from mikrobi.tools.home import speech
-from mikrobi.tools.home.devices import Device, DevicesError, Kind, find
+from mikrobi.tools.home.devices import Device, DevicesError, Kind, find, named
 from mikrobi.tools.home.ports import Assistant, Sent
 from mikrobi.tools.home.speech import State, Step, Way
 
@@ -188,7 +188,9 @@ class Hand(Redacted):
         step = _step(request, state)
         if isinstance(step, str):
             return step
-        if _doubtful(heard, request, step, state):
+        meant = named(self._known, heard)
+        strayed = len(meant) == 1 and meant[0] is not device
+        if strayed or _doubtful(heard, request, step, state):
             self._posed = step
             return f"{speech.DOUBT} {speech.question(step)}"
         if step.holds(state):
@@ -262,8 +264,10 @@ def _doubtful(heard: str, request: _Request, step: Step, state: State) -> bool:
     ways = speech.ways(heard, power=step.level is None)
     if request.action is Action.SET:
         now = speech.level(request.device, state)
-        if not ways or now is None or now == step.level:
-            return len(ways) > 1
         assert step.level is not None
+        if not ways:  # Then the number has to be theirs, and not from a tale or a note.
+            return not speech.names_level(heard, step.level)
+        if now is None or now == step.level:
+            return len(ways) > 1
         return ways != {Way.UP if step.level > now else Way.DOWN}
     return ways != {Way.UP if request.action in (Action.ON, Action.RAISE) else Way.DOWN}

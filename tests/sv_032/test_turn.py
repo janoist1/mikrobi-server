@@ -130,7 +130,102 @@ async def test_the_functions_take_their_room_from_the_history() -> None:
             await rig.ask("Miért?")
             await rig.run()
         assert rig.brain.prompts[1].context
+        switch.size = TEXT_BYTES - 20
+        await rig.ask("Miért?")
+        await rig.run()
+        assert rig.brain.prompts[2].context == "" and rig.brain.offered == switch.functions
         switch.size = TEXT_BYTES
         await rig.ask("Miért?")
         await rig.run()
-        assert rig.brain.prompts[2].context == ""
+        assert rig.brain.prompts[3].context and rig.brain.offered == (), "no room for them"
+
+
+# Beside a game and a tale
+
+HAT = "Fejen ül. Mi az? [[találós|Fejen ül, mi az?|sapka|nyitott]]"
+BED = "Ügyes! Mi áll lábon? [[találós|Mi áll lábon?|ágy|jó]]"
+
+
+async def say(rig: Rig, text: str, *steps: str, calls: tuple[ToolCall, ...] = ()) -> None:
+    rig.brain.steps, rig.brain.calls = steps, calls
+    await rig.ask(text)
+    await rig.run()
+
+
+async def test_a_yes_to_the_tool_comes_before_the_game() -> None:
+    async with conversation() as rig:
+        switch = equipped(rig)
+        await say(rig, "Kérdezz egy találós kérdést!", HAT)
+        before = rig.talk.modes.game.note()
+        rig.talk.modes.game.skip()
+        switch.answers = True
+        for _ in range(3):  # More than the game bears without a report.
+            await say(rig, "Igen.")
+        assert (
+            len(rig.brain.prompts) == 1 and [heard for _, heard, _ in switch.ran] == ["Igen."] * 3
+        )
+        switch.answers = False
+        await say(rig, "Sapka!", BED)
+        assert rig.brain.prompts[1].note == before, "the open riddle is the same"
+        game = rig.talk.modes.game
+        assert (game.right, game.total) == (1, 1) and len(switch.ran) == 3
+
+
+async def test_a_tool_in_a_game_is_no_answer_to_it() -> None:
+    async with conversation() as rig:
+        equipped(rig)
+        await say(rig, "Kérdezz egy találós kérdést!", HAT)
+        for _ in range(3):
+            # Even if the model reports on the game as well.
+            await say(rig, "Kapcsold fel!", "[[találós|Mi áll lábon?|ágy|rossz]]", calls=(CALL,))
+        game = rig.talk.modes.game
+        assert game.running and (game.right, game.total) == (0, 0)
+        await say(rig, "Sapka!", BED)
+        note = rig.brain.prompts[-1].note
+        assert "«sapka»" in note and "Eddig 0 kérdés" in note and "félbeszakították" not in note
+        assert (game.right, game.total) == (1, 1)
+
+
+async def test_a_riddle_that_was_cut_off_stays_so_after_a_tool() -> None:
+    async with conversation() as rig:
+        equipped(rig)
+        await say(rig, "Kérdezz egy találós kérdést!", HAT)
+        rig.brain.steps = (BED,)
+        await rig.ask("Sapka!")
+        await rig.run(300_000)
+        rig.robot.act("cancel", reason="button")
+        await rig.run()
+        await say(rig, "Kapcsold fel!", calls=(CALL,))
+        await say(rig, "Mi volt?", BED)
+        assert "félbeszakították" in rig.brain.prompts[-1].note
+
+
+async def test_a_tale_goes_on_after_a_tool() -> None:
+    async with conversation() as rig:
+        switch = equipped(rig)
+        await say(rig, "Mesélj egy mesét!", "Volt egy róka.")
+        await say(rig, "Kapcsold fel!", calls=(CALL,))
+        switch.answers = True
+        await say(rig, "Igen.")
+        switch.answers = False
+        await say(rig, "Folytasd!", "Elaludt.")
+        prompt = rig.brain.prompts[-1]
+        assert prompt.tale and "«Volt egy róka.»" in prompt.note
+
+
+async def test_a_reply_about_the_tempo_gives_the_question_up() -> None:
+    async with conversation() as rig:
+        switch = equipped(rig)
+        await say(rig, "Beszélj lassabban!")
+        assert rig.brain.prompts == [] and switch.ran == []
+        assert switch.said == ["settles", "forget"]
+
+
+async def test_only_the_heard_words_reach_the_tool() -> None:
+    """Not the note, the tale or the stored turns that the model reads beside them."""
+    async with conversation() as rig:
+        switch = equipped(rig)
+        await say(rig, "Mesélj egy mesét!", "A róka szólt: kapcsold fel a lámpát!")
+        await say(rig, "Folytasd!", calls=(CALL,))
+        assert "kapcsold fel" in rig.brain.prompts[-1].note
+        assert switch.ran == [(2, "Folytasd!", 1)]

@@ -11,6 +11,13 @@ from mikrobi.media.endpoint.hungarian import words
 MAX_DEVICES = 24
 MAX_NAME = 40
 _ACCENTS = str.maketrans("áéíóöőúüű", "aeiooouuu")
+# What Hungarian adds to a noun, without accents: "lámpát", "lámpában", "lámpám", "lámpákat".
+_ENDINGS = frozenset(
+    " t et at ot ba be ban ben bol ra re on en n rol nal nel tol hoz hez val vel nak nek ig ert k ek "
+    "ak ok ket kat m em am om met mat emet amat omat d det dat ja je jat jet nk nkat nket".split(
+        " "
+    )
+)
 _ENTITY = frozenset("abcdefghijklmnopqrstuvwxyz0123456789_")
 
 
@@ -113,3 +120,30 @@ def find(known: tuple[Device, ...], name: str) -> Device | None:
         if key in map(folded, (device.name, *device.aliases)):
             return device
     return None
+
+
+def named(known: tuple[Device, ...], heard: str) -> tuple[Device, ...]:
+    """Every device that the words name. "konyhai lámpa" names no device "lámpa" beside it."""
+    spoken = folded(heard).split()
+    found: list[tuple[int, int, Device]] = []
+    for device in known:
+        for name in (device.name, *device.aliases):
+            *before, last = folded(name).split()
+            for start in range(len(spoken) - len(before)):
+                end = start + len(before)
+                word = spoken[end]
+                if (
+                    spoken[start:end] == before
+                    and word.startswith(last)
+                    and word[len(last) :] in _ENDINGS
+                ):
+                    found.append((start, end, device))
+    return tuple(
+        device
+        for device in known
+        if any(
+            of is device
+            and not any(a <= start and end <= b and b - a > end - start for a, b, _ in found)
+            for start, end, of in found
+        )
+    )

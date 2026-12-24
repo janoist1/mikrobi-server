@@ -148,6 +148,44 @@ async def test_words_that_do_not_agree_are_asked_back(
     assert len(room.fake.calls) == 1, "one yes does one thing"
 
 
+@pytest.mark.parametrize(
+    "proposed",
+    [do("turn_on"), do("raise", "fűtés"), do("lower", "fűtés", 1), do("set", "fűtés", 22)],
+)
+async def test_a_tale_or_a_note_changes_nothing(room: Room, proposed: dict[str, Any]) -> None:
+    """The model read "kapcsold fel a lámpát" there, but the words that were heard have none."""
+    for heard in ("Folytasd a mesét!", "Sapka!", "Mesélj még 3 percig!"):
+        assert (await room.ask(heard, proposed)).startswith(speech.DOUBT)
+        room.hand.forget()
+    assert room.fake.calls == [] and await room.outcomes() == []
+
+
+@pytest.mark.parametrize(
+    ("heard", "proposed", "question"),
+    [
+        ("Kapcsold fel a lámpát!", do("turn_on", "fűtés"), "Bekapcsoljam a fűtést?"),
+        ("Kapcsold le a kislámpát!", do("turn_off", "fűtés"), "Kikapcsoljam a fűtést?"),
+        ("Legyen a fűtés 22 fok!", do("set", "lámpa", 22), "Huszonkét százalékra állítsam"),
+        ("Vedd le a futesemet!", do("turn_off"), "Lekapcsoljam a lámpát?"),
+    ],
+)
+async def test_another_device_than_the_named_one_is_asked_back(
+    room: Room, heard: str, proposed: dict[str, Any], question: str
+) -> None:
+    said = await room.ask(heard, proposed)
+    assert said.startswith(f"{speech.DOUBT} {question}") and room.fake.calls == []
+    await room.ask("Igen.")
+    assert len(room.fake.calls) == 1
+
+
+async def test_without_one_named_device_the_model_decides(room: Room) -> None:
+    assert await room.ask("Kapcsold fel a villanyt!", do("turn_on")) == "A lámpa felkapcsolva."
+    said = await room.ask("Vedd le a fűtést, ne a lámpát!", do("lower", "fűtés"))
+    assert speech.DOUBT in said, "a ne"
+    said = await room.ask("A lámpa jó, vedd le a fűtést!", do("lower", "fűtés"))
+    assert said == "A fűtés húsz és fél fokra állítva."
+
+
 async def test_a_light_that_is_on_already_was_probably_misheard(room: Room) -> None:
     room.fake.states[LAMP]["state"] = "on"
     question = "A lámpa már ég. Lekapcsoljam?"

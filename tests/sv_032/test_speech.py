@@ -3,7 +3,7 @@
 import pytest
 
 from mikrobi.tools.home import speech
-from mikrobi.tools.home.devices import Device, Kind, devices
+from mikrobi.tools.home.devices import Device, Kind, devices, named
 from mikrobi.tools.home.speech import State, Step, Way
 
 UP, DOWN = Way.UP, Way.DOWN
@@ -134,3 +134,42 @@ def test_the_recognizer_hears_each_direction_as_often() -> None:
     )
     assert "vedd lejjebb a fűtést" in speech.examples(HEAT)
     assert speech.examples(SENSOR) == ("páratartalom",)
+
+
+NAMES = ("lámpa", "konyhai lámpa", "fűtés", "TV")
+
+
+@pytest.mark.parametrize(
+    ("heard", "names"),
+    [
+        ("Kapcsold fel a lámpát!", {"lámpa"}),
+        ("A lampaban nincs fény", {"lámpa"}),
+        ("Kapcsold fel a konyhai lámpámat!", {"konyhai lámpa"}),
+        ("A konyhai lámpát és a lámpát", {"konyhai lámpa", "lámpa"}),
+        ("Kapcsold ki a TV-t!", {"TV"}),
+        ("A konyhai világítást", set()),
+        ("Lámpaernyő, fűtésszerelő", set()),
+        ("", set()),
+    ],
+)
+def test_the_devices_that_the_words_name(heard: str, names: set[str]) -> None:
+    raw = [{"name": n, "kind": "light", "entity": f"light.x{i}"} for i, n in enumerate(NAMES)]
+    assert {found.name for found in named(devices(raw), heard)} == names
+
+
+@pytest.mark.parametrize(
+    ("heard", "level", "there"),
+    [
+        ("Legyen 22 fok", 22, True),
+        ("Legyen huszonkettő", 22, True),
+        ("Legyen huszonkét fok", 22, True),
+        ("Legyen 21,5 fok", 21.5, True),
+        ("Legyen 21 és fél fok", 21.5, True),
+        ("Legyen huszonegy és fél fok", 21.5, True),
+        ("40%-ra", 40, True),
+        ("Legyen 22 fok", 2, False),
+        ("Legyen meleg", 22, False),
+    ],
+)
+def test_the_number_that_was_heard(heard: str, level: float, there: bool) -> None:
+    assert speech.names_level(heard, level) is there

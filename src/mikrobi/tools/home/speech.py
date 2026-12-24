@@ -148,6 +148,17 @@ def forbids(heard: str) -> bool:
     return not _NOT.isdisjoint(folded(heard).split())
 
 
+def names_level(heard: str, level: float) -> bool:
+    """Whether the words have this number, in digits or spelled out."""
+    spoken = folded(spoken_number(level))
+    forms = [spoken, f"{level:g}".replace(".", " ")]
+    if spoken.endswith("ket"):
+        forms.append(f"{spoken}to")
+    if level % 1 == 0.5:
+        forms.append(f"{int(level)} es fel")
+    return any(f" {form} " in f" {folded(heard)} " for form in forms)
+
+
 _POLITE = frozenset("koszi koszonom kerlek legyszi mikrobi robi robot".split())
 _YES = frozenset("igen ja aha persze jo oke rendben nana".split())
 _NO = frozenset("nem ne megse megsem hagyd".split())
