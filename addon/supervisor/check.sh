@@ -6,11 +6,10 @@ cd "$(dirname "$0")/../.."
 
 platform=linux/arm64
 scratch=$(mktemp -d)
-image= container= network= volume= config=
+image= container= network= volume=
 cleanup() {
     [[ -z "$container" ]] || docker rm --force "$container" >/dev/null
     [[ -z "$volume" ]] || docker volume rm "$volume" >/dev/null
-    [[ -z "$config" ]] || docker volume rm "$config" >/dev/null
     [[ -z "$network" ]] || docker network rm "$network" >/dev/null
     rm -rf "$scratch"
 }
@@ -21,7 +20,7 @@ python3.12 -E -s -m addon.supervisor.bundle | DOCKER_BUILDKIT=1 docker build \
 image=$(<"$scratch/image")
 printf 'Image size: %s bytes\n' "$(docker image inspect "$image" --format '{{.Size}}')"
 
-# The files of an owner.
+# The files of an owner, readable for all as on a network share.
 mkdir "$scratch/config"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=synthetic \
     -addext subjectAltName=DNS:robot-server.test \
@@ -37,12 +36,6 @@ bearer = "invented-token-of-no-robot"
 TOML
 chmod -R a+rX "$scratch"
 
-# In the container they belong to root and nobody else can read them.
-config=$(docker volume create)
-docker run --rm --network none --mount "type=volume,src=$config,dst=/config" \
-    --mount "type=bind,src=$scratch/config,dst=/from,readonly" \
-    "$image" sh -c 'umask 077 && cp /from/* /config/'
-
 # The options belong to root and nobody else can read them.
 volume=$(docker volume create)
 docker run --rm --network none --mount "type=volume,src=$volume,dst=/data" "$image" python -c '
@@ -57,7 +50,7 @@ network=$(docker network create --internal --subnet 172.30.32.0/23 "mikrobi-chec
 container=$(docker create --platform "$platform" --network "$network" --ip 172.30.33.7 \
     --security-opt no-new-privileges \
     --mount "type=volume,src=$volume,dst=/data" \
-    --mount "type=volume,src=$config,dst=/config,readonly" "$image")
+    --mount "type=bind,src=$scratch/config,dst=/config,readonly" "$image")
 
 probe() { # address of the client, name of the check
     docker run --rm --network "$network" --ip "$1" --cap-drop ALL --read-only \

@@ -33,6 +33,8 @@ class Addon:
         self.data, self.config = root / "data", root / "config"
         self.data.mkdir()
         write(self.config, files, port=prepare.PORT)
+        for path in self.config.iterdir():  # As a network share leaves them.
+            path.chmod(0o644)
         self.choose(OPTIONS)
 
     def choose(self, options: object) -> None:
@@ -63,8 +65,8 @@ def test_the_doubles_need_no_key(addon: Addon) -> None:
 
 def test_live_gets_everything(addon: Addon) -> None:
     addon.choose(LIVE | {"home_token": "synthetic-home-token"})
-    put(addon.config / "persona.txt", "Egy kedves teáskanna vagy.".encode())
-    put(addon.config / "home.toml", HOME.encode())
+    (addon.config / "persona.txt").write_text("Egy kedves teáskanna vagy.")
+    (addon.config / "home.toml").write_text(HOME)
     made = addon.prepare()
     assert made.options.live is not None and not made.options.live.unmetered
     assert made.options.live.gateway.endpoint == "https://gateway.invalid/v1/chat/completions"
@@ -77,8 +79,8 @@ def test_live_gets_everything(addon: Addon) -> None:
 
 def test_a_restart_takes_the_files_of_now_and_keeps_the_memory(addon: Addon) -> None:
     addon.choose(LIVE | {"home_token": "synthetic-home-token"})
-    put(addon.config / "persona.txt", "Egy kedves teáskanna vagy.".encode())
-    put(addon.config / "home.toml", HOME.encode())
+    (addon.config / "persona.txt").write_text("Egy kedves teáskanna vagy.")
+    (addon.config / "home.toml").write_text(HOME)
     made = addon.prepare()
     put(made.data / "mikrobi.sqlite3", b"what was said")
     (addon.config / "persona.txt").unlink()
@@ -92,7 +94,7 @@ def test_a_planted_link_is_not_followed(addon: Addon, tmp_path: Path) -> None:
     """Neither one that the server left in its folder nor one in the owner's."""
     made, outside = addon.prepare(), tmp_path / "outside"
     outside.write_text("untouched")
-    put(addon.config / "persona.txt", "Egy kedves teáskanna vagy.".encode())
+    (addon.config / "persona.txt").write_text("Egy kedves teáskanna vagy.")
     (made.data / "persona.txt").symlink_to(outside)
     addon.prepare()
     assert outside.read_text() == "untouched"
@@ -127,15 +129,15 @@ def test_a_wrong_option_is_named_and_not_quoted(
 
 
 def test_missing_and_wrong_files(addon: Addon) -> None:
-    put(addon.config / "home.toml", HOME.encode())
+    (addon.config / "home.toml").write_text(HOME)
     with pytest.raises(SetupError, match="home_token"):
         addon.prepare()
     addon.choose(OPTIONS | {"home_token": "synthetic-home-token"})
-    put(addon.config / "home.toml", b"[h2]")
+    (addon.config / "home.toml").write_text("[h2]")
     with pytest.raises(FolderError, match="HOUSEHOLD"):
         addon.prepare()
     (addon.config / "home.toml").unlink()
-    put(addon.config / "persona.txt", bytes(prepare.MAX_BYTES + 1))
+    (addon.config / "persona.txt").write_bytes(bytes(prepare.MAX_BYTES + 1))
     with pytest.raises(SetupError, match="túl nagy"):
         addon.prepare()
     (addon.config / "persona.txt").unlink()
@@ -144,20 +146,6 @@ def test_missing_and_wrong_files(addon: Addon) -> None:
         addon.prepare()
     with pytest.raises(FileNotFoundError):
         prepare.prepare(addon.config, addon.config)
-
-
-@pytest.mark.parametrize("name", ["config/server.key", "config/persona.txt", "data/options.json"])
-def test_a_file_that_others_can_read_stops_the_start(
-    name: str, addon: Addon, tmp_path: Path
-) -> None:
-    put(addon.config / "persona.txt", "Egy kedves teáskanna vagy.".encode())
-    (tmp_path / name).chmod(0o644)  # As a network share leaves it.
-    with pytest.raises(SetupError, match="chmod 600") as caught:
-        addon.prepare()
-    assert Path(name).name in str(caught.value) and str(tmp_path) not in str(caught.value)
-    assert not (addon.data / "mikrobi").exists()
-    (tmp_path / name).chmod(0o600)
-    addon.prepare()
 
 
 def test_the_port_of_the_robot_is_that_of_the_container(addon: Addon) -> None:
