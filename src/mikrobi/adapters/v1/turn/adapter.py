@@ -52,7 +52,7 @@ class Talk(Protocol):
     @property
     def conversation(self) -> int: ...
 
-    def listen(self, wire: TurnWire, *, manual: bool) -> Turn: ...
+    def listen(self, wire: TurnWire, *, manual: bool, called: int = 0) -> Turn: ...
 
     def greet(self, wire: TurnWire) -> TurnWork: ...
 
@@ -477,7 +477,8 @@ class Adapter:
         self._streams.open_upload(m["stream"], m["pre_samples"], manual=manual)
         self._uploads = wire.upload = m["stream"]
         wire.used.add(m["stream"])
-        state.turn = self._talk.listen(wire, manual=manual)
+        called = m["pre_samples"] if m["origin"] == "wake" else 0
+        state.turn = self._talk.listen(wire, manual=manual, called=called)
         return state.turn
 
     # Cancellation

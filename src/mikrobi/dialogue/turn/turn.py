@@ -116,8 +116,10 @@ class Dialogue[S: Segment]:
         """Of the present conversation. Each end puts a new one in its place."""
         self._used: dict[tuple[str, ...], int] = {}
 
-    def listen(self, wire: Wire, *, manual: bool) -> "Turn[S]":
-        return Turn(self, wire, Capture(self.clock, self.listener(manual), manual=manual))
+    def listen(self, wire: Wire, *, manual: bool, called: int = 0) -> "Turn[S]":
+        """`called` samples of the upload are from before a wake phrase was recognized."""
+        capture = Capture(self.clock, self.listener(manual), manual=manual, called=called)
+        return Turn(self, wire, capture)
 
     def greet(self, wire: Wire) -> "Turn[S]":
         return Turn(self, wire, None)

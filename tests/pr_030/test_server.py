@@ -112,6 +112,22 @@ async def test_the_t25s_talks_and_its_turns_are_told(
 
 
 @pytest.mark.asyncio
+async def test_a_question_after_the_wake_phrase_is_answered(open_room: Callable[[], Any]) -> None:
+    async with open_room() as room:
+        robot = room.robot()
+        assert await robot.dial() == 101
+        robot.hello()
+        await until(lambda: robot.device.state == "open")
+        robot.act("listen", mode="auto", pre=6_400, work=0, origin="wake")
+        for packet in range(200):  # The server ends it long before.
+            if not robot.speak(voiced=packet < 50):
+                break
+            await asyncio.sleep(TICK_S)
+        await until(lambda: room.names()[-1] == "turn_finished", robot)
+        assert robot.last("turn_end")["outcome"] == "ok"
+
+
+@pytest.mark.asyncio
 async def test_a_turn_that_runs_at_the_stop_is_told_too(open_room: Callable[[], Any]) -> None:
     async with open_room() as room:
         robot = room.robot()

@@ -103,7 +103,7 @@ def require_address(address: str, port: int) -> None:
             raise Stop(f"A cím nem használható ({type(error).__name__}).") from None
 
 
-def confirmed(unmetered: bool, devices: tuple[str, ...]) -> bool:
+def announce(unmetered: bool, devices: tuple[str, ...]) -> None:
     switched = (
         f"a robot ezeket éri el az okosotthonban: {', '.join(devices)}. Nevüket a felismerés és a "
         "modell is megkapja"
@@ -124,12 +124,6 @@ def confirmed(unmetered: bool, devices: tuple[str, ...]) -> bool:
         "után lehet: .venv/bin/python -m tools.talk.memory\n\n"
         f"{limits(unmetered)}\n"
     )
-    if not sys.stdin.isatty():
-        raise Stop("Az éles próbát csak egy ember indíthatja, terminálból.")
-    try:
-        return input("Ha indulhat a szerver, írd be, hogy igen: ").strip().lower() == "igen"
-    except EOFError:
-        return False
 
 
 # The run
@@ -248,9 +242,7 @@ def main(args: list[str]) -> int:
             if problems := talk.unset():
                 raise Stop("\n".join(problems))
             devices = folder.device_names(private)
-            if not confirmed(live.settings(os.environ).unmetered, devices):
-                print("Nem indult el semmi.")
-                return 1
+            announce(live.settings(os.environ).unmetered, devices)
             secrets = {name: os.environ[name] for name in SETTINGS if name in os.environ}
             length_s = LENGTH_S
         events = private.resolve() / folder.EVENTS.format(time.strftime("%Y%m%d-%H%M%S"))

@@ -2,7 +2,7 @@
 
 import pytest
 
-from mikrobi.dialogue.turn.capture import EARLY_BYTES, NO_SPEECH_SAMPLES, Capture
+from mikrobi.dialogue.turn.capture import EARLY_BYTES, NO_SPEECH_SAMPLES, RATE, Capture
 from mikrobi.media.endpoint.decide import Endpoint, Endpointer, Heard, Reason
 from mikrobi.media.endpoint.hungarian import Kind
 from mikrobi.media.input.stream import Audio, Decision
@@ -144,3 +144,38 @@ async def test_a_cut_off_reply_counts_as_our_own_sound() -> None:
         rig.robot.act("cancel", reason="button")
         await rig.run(0)
         assert rig.talk.quiet_at == rig.clock.now
+
+
+async def test_the_end_of_the_wake_phrase_is_no_speech() -> None:
+    capture = Capture(Clock(), Undecided(), manual=False, called=6_560)
+    capture.connect(Deaf())
+    end = None
+    for index in range(NO_SPEECH_SAMPLES // 512):
+        at = index * 512
+        window = Decision(at, at + 512, index < 12)
+        end = capture.hear(Audio(at, bytes(1024), (window,)))
+    assert not capture.speech and capture.voiced_samples == 0
+    assert end is not None and end.speech_end is None
+
+
+async def test_a_question_in_one_breath_with_the_wake_phrase_is_speech() -> None:
+    capture = Capture(Clock(), Undecided(), manual=False, called=6_560)
+    capture.connect(Deaf())
+    for index in range(20):
+        at = index * 512
+        capture.hear(Audio(at, bytes(1024), (Decision(at, at + 512, True),)))
+    assert capture.speech and capture.voiced_samples == 7 * 512
+
+
+@pytest.mark.parametrize(("called", "ended"), [(0, True), (6_560, False)])
+async def test_only_the_wake_phrase_may_be_followed_by_a_long_pause(
+    called: int, ended: bool
+) -> None:
+    capture = Capture(Clock(), Endpointer(), manual=False, called=called)
+    capture.connect(Deaf())
+    end = None
+    for index in range(2 * RATE // 512):  # The first 128 ms sound, as on the robot.
+        at = index * 512
+        window = Decision(at, at + 512, index < 4)
+        end = end or capture.hear(Audio(at, bytes(1024), (window,)))
+    assert (end is not None) is ended

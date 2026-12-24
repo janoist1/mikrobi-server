@@ -115,7 +115,7 @@ class Subject:
         class Talk:
             conversation = 0
 
-            def listen(self, wire: TurnWire, *, manual: bool) -> Reply:
+            def listen(self, wire: TurnWire, *, manual: bool, called: int = 0) -> Reply:
                 return Reply(wire, services, clock)
 
             def greet(self, wire: TurnWire) -> Reply:

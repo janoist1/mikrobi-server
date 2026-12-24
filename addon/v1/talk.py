@@ -20,6 +20,7 @@ from datetime import datetime
 from itertools import takewhile
 
 from addon.speech.trial import Allowance, MeteredRecognizer, MeteredSynthesizer
+from addon.v1.hints import HINTS
 from addon.v1.notice import Notice
 from addon.v1.providers import Chosen
 from mikrobi.dialogue.prompt import PERSONA
@@ -76,9 +77,9 @@ class Budgeted:
     def forget(self) -> None:
         self._talk.forget()
 
-    def listen(self, wire: Wire, *, manual: bool) -> Turn[Segment] | Refused:
+    def listen(self, wire: Wire, *, manual: bool, called: int = 0) -> Turn[Segment] | Refused:
         if self._charged():
-            return self._talk.listen(wire, manual=manual)
+            return self._talk.listen(wire, manual=manual, called=called)
         words = self._trial.notice()
         return Refused() if words is None else Notice.of_upload(self._talk, wire, words, manual)
 
@@ -160,7 +161,7 @@ def open_talk(
     """
     providers, trial = chosen.providers, chosen.trial
     devices = (Source(0, hand.phrases, scope),) if hand else ()
-    phrases = rank(scope, (*providers.phrases, *devices))
+    phrases = rank(scope, (HINTS, *providers.phrases, *devices))
 
     def recognize(session: Session, fence: Fence) -> Recognition:
         recognizer = providers.recognizer(session, clock, fence)
