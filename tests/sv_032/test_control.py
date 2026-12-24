@@ -166,7 +166,7 @@ async def test_a_tale_or_a_note_changes_nothing(room: Room, proposed: dict[str, 
         ("Kapcsold fel a lámpát!", do("turn_on", "fűtés"), "Bekapcsoljam a fűtést?"),
         ("Kapcsold le a kislámpát!", do("turn_off", "fűtés"), "Kikapcsoljam a fűtést?"),
         ("Legyen a fűtés 22 fok!", do("set", "lámpa", 22), "Huszonkét százalékra állítsam"),
-        ("Vedd le a futesemet!", do("turn_off"), "Lekapcsoljam a lámpát?"),
+        ("Oltsd le a futesemet!", do("turn_off"), "Lekapcsoljam a lámpát?"),
     ],
 )
 async def test_another_device_than_the_named_one_is_asked_back(

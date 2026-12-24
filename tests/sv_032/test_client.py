@@ -3,13 +3,12 @@
 import pytest
 from aiohttp import web
 
-from mikrobi.tools.home.client import STATE_BYTES, RestAssistant, open_pool
+from mikrobi.tools.home.client import STATE_BYTES, RestAssistant, _allowed, open_pool
 from mikrobi.tools.home.ports import Sent
 from tests.sv_032.house import LAMP, TOKEN
 
-pytestmark = pytest.mark.asyncio
 
-
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("answer", "word"),
     [
@@ -45,3 +44,22 @@ async def test_no_state_is_made_up(answer: bytes | None, word: str) -> None:
         await runner.cleanup()
     assert set(words) == {word}
     assert "/elsewhere" not in asked, "the token follows no redirect"
+
+
+@pytest.mark.parametrize(
+    ("host", "plain"),
+    [
+        *((host, True) for host in (
+            "127.0.0.1", "10.1.2.3", "172.16.0.1", "172.31.0.1", "192.168.0.1", "localhost",
+            "homeassistant", "homeassistant.local", "HA.Home.Arpa",
+        )),
+        *((host, False) for host in (
+            "8.8.8.8", "172.32.0.1", "192.169.0.1", "100.64.0.1", "example.com", "local.example",
+            "xlocal.com", "134744072", "0x8080808", "8.8.2056", "010.0.0.1", "10.0.0.256",
+            "example.com.",
+        )),
+    ],
+)  # fmt: skip
+def test_the_token_is_plain_text_only_at_home(host: str, plain: bool) -> None:
+    assert _allowed(f"http://{host}:8123") is plain
+    assert _allowed(f"https://{host}")

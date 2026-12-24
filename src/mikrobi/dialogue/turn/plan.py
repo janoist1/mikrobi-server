@@ -74,9 +74,13 @@ class Modes:
         self._beside.add(question)
         return Plan(self.tempo.style(tale=False))
 
-    def tooled(self, question: str) -> None:
-        """The model used a tool for the latest plan(), so its reply answers no riddle."""
-        self._beside.add(question)
+    def tooled(self, question: str, *, tale: bool) -> None:
+        """The model used a tool for the latest plan(), so its reply answers no riddle.
+
+        `tale` says that a tale was told as well, which can go on later.
+        """
+        if not tale:
+            self._beside.add(question)
         self.game.skip()
 
     def plan(self, question: str, exchanges: Exchanges) -> Plan:

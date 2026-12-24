@@ -30,8 +30,29 @@ STATE_BYTES = 65_536
 NOTHING_DONE = frozenset({400, 401, 403, 404, 405})
 
 
+def _at_home(host: str) -> bool:
+    """Private or loopback, by its address or by a name that no public server has."""
+    labels = host.lower().split(".")
+    if labels[-1].isdecimal() or labels[-1].startswith("0x"):
+        # Only four plain numbers. "134744072" is an address as well.
+        if len(labels) != 4 or not all(
+            label.isdecimal() and str(int(label)) == label and int(label) < 256 for label in labels
+        ):
+            return False
+        first, second = int(labels[0]), int(labels[1])
+        return (
+            first in (10, 127)
+            or (first == 172 and 16 <= second < 32)
+            or (first == 192 and second == 168)
+        )
+    return len(labels) == 1 or labels[-1] == "local" or labels[-2:] == ["home", "arpa"]
+
+
 def _allowed(url: str) -> bool:
-    """Only scheme, host and port. So a URL has no place for a credential."""
+    """Only scheme, host and port. So a URL has no place for a credential.
+
+    The token goes in plain text with http, so that is only for the own network.
+    """
     scheme, _, authority = url.partition("://")
     host, colon, port = authority.rpartition(":") if ":" in authority else (authority, "", "")
     return (
@@ -39,6 +60,7 @@ def _allowed(url: str) -> bool:
         and host != ""
         and host.isascii()
         and all(letter.isalnum() or letter in ".-_" for letter in host)
+        and (scheme == "https" or _at_home(host))
         and (not colon or (port.isdecimal() and len(port) < 6 and 0 < int(port) < 65_536))
     )
 

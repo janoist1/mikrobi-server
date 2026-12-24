@@ -11,7 +11,7 @@ Without these two files the robot reaches no device and the model is offered no 
 
 ```toml
 [h1]
-url = "http://homeassistant.example:8123"
+url = "http://homeassistant.local:8123"
 
 [[h1.devices]]
 name = "olvasólámpa"          # as people say it, and as the robot says it
@@ -35,7 +35,9 @@ entity = "sensor.example_temperature"
 area = "kuckó"
 ```
 
-The names, areas and aliases go to the speech recognizer and to the model. The token goes only to `url`, in plain text if that is `http`, so use `http` only inside the own network.
+The names, areas and aliases go to the speech recognizer and to the model. The token goes only to `url`, in plain text if that is `http`. So `http` is accepted only for a private or loopback address, a name without a dot, `.local` and `.home.arpa`. Anything else is `URL` and needs `https`.
+
+A name or alias is a promise: who says it means exactly that device. So with several lamps give none of them the alias `lámpa` or `villany`, or "kapcsold fel a lámpát" always means that one. Give each device its `area`. A request with a room ("a konyhában") that does not fit the lamp is asked back.
 
 Both files are read once at the start. A wrong one stops the start with `home_rejected` and a fixed word: `UNSAFE` for the mode or owner, `TOKEN`, `URL`, `TOML`, `FIELDS`, `HOUSEHOLD`, `NAME`, `KIND`, `ENTITY`, `LIMITS`, `AMBIGUOUS` for a name that two devices share, `DEVICES` for none or more than 24, `SIZE` if the names are too long for a request to the model.
 

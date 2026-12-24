@@ -213,6 +213,18 @@ async def test_a_tale_goes_on_after_a_tool() -> None:
         assert prompt.tale and "«Volt egy róka.»" in prompt.note
 
 
+@pytest.mark.parametrize("tale", ["Volt egy róka.", ""])
+async def test_a_tale_with_a_tool_in_the_same_request(tale: str) -> None:
+    async with conversation() as rig:
+        equipped(rig)
+        steps = (tale,) if tale else ()
+        await say(rig, "Mesélj egy mesét és kapcsold le a lámpát!", *steps, calls=(CALL,))
+        await say(rig, "Folytasd!", "Elaludt.")
+        prompt = rig.brain.prompts[-1]
+        assert prompt.tale is bool(tale), "without a tale there is nothing to go on with"
+        assert "Volt egy róka." in prompt.note or not tale
+
+
 async def test_a_reply_about_the_tempo_gives_the_question_up() -> None:
     async with conversation() as rig:
         switch = equipped(rig)

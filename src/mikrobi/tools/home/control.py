@@ -10,9 +10,10 @@ from mikrobi.providers.gateway.stream import ToolCall
 from mikrobi.storage.operations import Outcome, begin, settle
 from mikrobi.storage.store import Place, Rows, StorageError, Store
 from mikrobi.tools.home import speech
-from mikrobi.tools.home.devices import Device, DevicesError, Kind, find, named
+from mikrobi.tools.home.devices import Device, DevicesError, Kind, find
+from mikrobi.tools.home.heard import Heard, Way, understand, verdict
 from mikrobi.tools.home.ports import Assistant, Sent
-from mikrobi.tools.home.speech import State, Step, Way
+from mikrobi.tools.home.speech import State, Step
 
 NAME = "home_control"
 FUNCTION_BYTES = 2_560
@@ -26,6 +27,10 @@ class Action(StrEnum):
     SET = "set"
     RAISE = "raise"
     LOWER = "lower"
+
+
+_POWER = (Action.ON, Action.OFF)
+_WAYS = {Action.ON: Way.UP, Action.RAISE: Way.UP, Action.OFF: Way.DOWN, Action.LOWER: Way.DOWN}
 
 
 _KINDS = {Kind.LIGHT: "light, %", Kind.CLIMATE: "thermostat, °C", Kind.SENSOR: "sensor"}
@@ -105,6 +110,8 @@ class Hand(Redacted):
         """In a question of ours that the robot has not played to its end yet."""
         self._asked: Step | None = None
         self._agreed: Step | None = None
+        self._repeated: Step | None = None
+        self._times = 0
         store.post(place, _trim)
 
     # The question that we asked back
@@ -113,14 +120,16 @@ class Hand(Redacted):
         self._asked, self._posed = self._posed, None
 
     def forget(self) -> None:
-        self._asked = self._posed = self._agreed = None
+        self._asked = self._posed = self._agreed = self._repeated = None
 
     def settles(self, heard: str) -> bool:
-        asked = self._asked
+        asked, repeated = self._asked, self._repeated
         self.forget()
-        verdict = speech.verdict(heard) if asked else None
-        self._agreed = asked if verdict else None
-        return verdict is not None
+        answer = verdict(heard) if asked else None
+        self._agreed = asked if answer else None
+        if asked and answer is None:
+            self._repeated = repeated
+        return answer is not None
 
     # The effect
 
@@ -185,19 +194,29 @@ class Hand(Redacted):
             return speech.UNAVAILABLE
         if not state.known:
             return speech.status(device, state)
-        step = _step(request, state)
+        words = understand(heard, self._known, device)
+        if device.kind is Kind.CLIMATE and not state.on and request.action not in _POWER:
+            return self._ask(Step(device), speech.off(device))
+        step = _step(request, state, words)
         if isinstance(step, str):
             return step
-        meant = named(self._known, heard)
-        strayed = len(meant) == 1 and meant[0] is not device
-        if strayed or _doubtful(heard, request, step, state):
-            self._posed = step
-            return f"{speech.DOUBT} {speech.question(step)}"
-        if step.holds(state):
-            if step.level is None:
-                self._posed = Step(device, not step.on)
-            return speech.already(step)
-        return await self._act(turn, live, step)
+        if _doubtful(words, request, step, state):
+            return self._ask(step, f"{speech.DOUBT} {speech.question(step)}")
+        if not step.holds(state):
+            return await self._act(turn, live, step)
+        if step.level is None:
+            return self._ask(Step(device, not step.on), speech.already(step))
+        return speech.already(step)
+
+    def _ask(self, step: Step, question: str) -> str:
+        """The same question a third time in a row would only go round in circles."""
+        times = self._times + 1 if step == self._repeated else 1
+        if times > 2:
+            self._repeated = None
+            return speech.GIVEN_UP
+        self._posed = self._repeated = step
+        self._times = times
+        return question
 
     async def _act(self, turn: int, live: Callable[[], bool], step: Step) -> str:
         """The one place with an effect. It is begun once for each turn, on disk, before it starts."""
@@ -235,10 +254,10 @@ class Hand(Redacted):
             pass  # It stays uncertain, which is safe. What is said is true all the same.
 
 
-def _step(request: _Request, state: State) -> Step | str:
+def _step(request: _Request, state: State, words: Heard) -> Step | str:
     """The absolute change that is asked for, or why there is none."""
     device, action, value = request.device, request.action, request.value
-    if action in (Action.ON, Action.OFF):
+    if action in _POWER:
         return Step(device, action is Action.ON)
     if action is Action.SET:
         assert value is not None
@@ -247,27 +266,43 @@ def _step(request: _Request, state: State) -> Step | str:
         now = speech.level(device, state) if state.on else None
         if now is None:
             return speech.status(device, state)
-        by = device.kind.move if value is None else value
+        by = _by(request)
         if by <= 0:
             return speech.CONFUSED
         wanted = now + by if action is Action.RAISE else now - by
+        if by <= device.kind.move and not words.levels:  # "A bit more" goes as far as it can.
+            wanted = min(max(wanted, device.low), device.high)
+    if words.limit and _WAYS.get(action, words.limit) is words.limit:
+        wanted = device.high if words.limit is Way.UP else device.low
     wanted = round(wanted * 2) / 2 if device.kind is Kind.CLIMATE else round(wanted)
     if not device.low <= wanted <= device.high:
         return speech.out_of_bounds(device)
     return Step(device, level=wanted)
 
 
-def _doubtful(heard: str, request: _Request, step: Step, state: State) -> bool:
+def _by(request: _Request) -> float:
+    return request.device.kind.move if request.value is None else request.value
+
+
+def _doubtful(words: Heard, request: _Request, step: Step, state: State) -> bool:
     """The recognizer takes "le" for "fel" and back. Do the words agree with the change?"""
-    if speech.forbids(heard):
+    if words.refused or words.astray:
         return True
-    ways = speech.ways(heard, power=step.level is None)
-    if request.action is Action.SET:
-        now = speech.level(request.device, state)
-        assert step.level is not None
-        if not ways:  # Then the number has to be theirs, and not from a tale or a note.
-            return not speech.names_level(heard, step.level)
-        if now is None or now == step.level:
-            return len(ways) > 1
-        return ways != {Way.UP if step.level > now else Way.DOWN}
-    return ways != {Way.UP if request.action in (Action.ON, Action.RAISE) else Way.DOWN}
+    if step.level is None:
+        return words.power != {_WAYS[request.action]}
+    if request.action is not Action.SET:
+        if words.move != {_WAYS[request.action]} or words.limit not in (None, *words.move):
+            return True
+        return bool(words.levels) and words.levels.isdisjoint({_by(request), step.level})
+    if words.limit:
+        return not words.move <= {words.limit}
+    now = speech.level(request.device, state)
+    if now is None or now == step.level:
+        return step.level not in words.levels or len(words.move) > 1
+    agrees = words.move == {Way.UP if step.level > now else Way.DOWN}
+    if step.level in words.levels:
+        return bool(words.move) and not agrees
+    # "vedd lejjebb két fokkal", which the model has worked out, or no number at all.
+    return not agrees or (
+        bool(words.levels) and round(abs(step.level - now), 1) not in words.levels
+    )

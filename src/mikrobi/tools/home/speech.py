@@ -1,10 +1,10 @@
-"""What the robot says about a device, and what the words of a request ask for.
+"""What the robot says about a device.
 
 Numbers, article, accusative, sentences and the command examples are ported from
 main/xiaozhi-server/plugins_func/functions/home_control_core.py of xiaozhi-esp32-server at
 d1aba69bfca30668470611f6495ef3b90a7ada32 (provenance record home-control-formatting).
-Modified for Mikrobi: types, a question for each step, and "up/down" beside "on/off". The check
-of the heard words is new. That source is under these terms:
+Modified for Mikrobi: types, a question for each step, and "up/down" beside "on/off".
+That source is under these terms:
 
 MIT License
 
@@ -31,11 +31,9 @@ SOFTWARE.
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from enum import Enum
 
 from mikrobi.identity.principals import Redacted
-from mikrobi.media.endpoint.hungarian import words
-from mikrobi.tools.home.devices import Device, Kind, folded
+from mikrobi.tools.home.devices import Device, Kind
 
 UNAVAILABLE = "Az okosotthon most nem érhető el, próbáld újra kicsit később."
 UNKNOWN = "Ilyen eszközt nem találok az otthoni listában."
@@ -43,6 +41,7 @@ CONFUSED = "Ezt nem értettem pontosan. Mondd még egyszer, légyszi!"
 ONE_AT_A_TIME = "Egyszerre csak egy dolgot tudok átállítani. Kérd őket külön, légyszi!"
 LEFT = "Rendben, így hagyom."
 UNSURE = "Nem tudom biztosan, hogy sikerült-e."
+GIVEN_UP = "Akkor most nem változtatok semmin. Kérd újra egy mondatban, légyszi!"
 DOUBT = "Nem vagyok benne biztos, hogy jól értettem."
 
 _VOWELS = "aáeéiíoóöőuúüű"
@@ -92,6 +91,8 @@ class Step(Redacted):
             return False
         if self.level is None:
             return state.on == self.on
+        if not state.on:  # A thermostat keeps its target while it is off.
+            return False
         now = level(self.device, state)
         return now is not None and abs(now - self.level) <= self.device.kind.tolerance
 
@@ -102,74 +103,6 @@ def level(device: Device, state: State) -> float | None:
         return state.number("temperature")
     raw = state.number("brightness") if state.on else None
     return None if raw is None else max(1, round(raw * 100 / 255))
-
-
-# What was heard
-
-
-class Way(Enum):
-    UP = "up"
-    DOWN = "down"
-
-
-# Without accents, because recognizers are not consistent about them. "fél" is told apart below.
-_NOT = frozenset({"ne", "nehogy", "megse", "megsem"})
-_UP = frozenset({"fel", "fol", "tobb"})
-_DOWN = frozenset({"le", "kevesebb"})
-_UP_STEMS = (
-    "feljebb", "foljebb", "felvesz", "felvenn", "emeld", "emelj", "emeln", "megemel", "felemel",
-    "novel", "melegebb", "magasabb", "vilagosabb", "fenyesebb", "erosebb",
-)  # fmt: skip
-_DOWN_STEMS = (
-    "lejjebb", "lejebb", "levesz", "levenn", "csokkent", "hidegebb", "huvosebb", "alacsonyabb",
-    "sotetebb", "halvanyabb", "gyengebb",
-)  # fmt: skip
-_ON_STEMS = ("felkapcs", "folkapcs", "bekapcs", "gyujts", "felgyujt", "meggyujt")
-_OFF_STEMS = ("lekapcs", "kikapcs", "olts", "leolt", "elolt")
-
-
-def ways(heard: str, *, power: bool) -> frozenset[Way]:
-    """Every direction that the words name. "be" and "ki" name one only for the power."""
-    found = set()
-    spoken = words(heard)
-    for word, following in zip(spoken, (*spoken[1:], ""), strict=True):
-        plain = folded(word)
-        if plain == "fel" and (word == "fél" or following.startswith("fok")):
-            continue  # Half a degree.
-        up, down = (_ON_STEMS, _OFF_STEMS) if power else (_UP_STEMS, _DOWN_STEMS)
-        if plain in _UP or plain.startswith(up) or (power and plain == "be"):
-            found.add(Way.UP)
-        if plain in _DOWN or plain.startswith(down) or (power and plain == "ki"):
-            found.add(Way.DOWN)
-    return frozenset(found)
-
-
-def forbids(heard: str) -> bool:
-    return not _NOT.isdisjoint(folded(heard).split())
-
-
-def names_level(heard: str, level: float) -> bool:
-    """Whether the words have this number, in digits or spelled out."""
-    spoken = folded(spoken_number(level))
-    forms = [spoken, f"{level:g}".replace(".", " ")]
-    if spoken.endswith("ket"):
-        forms.append(f"{spoken}to")
-    if level % 1 == 0.5:
-        forms.append(f"{int(level)} es fel")
-    return any(f" {form} " in f" {folded(heard)} " for form in forms)
-
-
-_POLITE = frozenset("koszi koszonom kerlek legyszi mikrobi robi robot".split())
-_YES = frozenset("igen ja aha persze jo oke rendben nana".split())
-_NO = frozenset("nem ne megse megsem hagyd".split())
-
-
-def verdict(heard: str) -> bool | None:
-    """A plain yes or no to a question of ours. Anything else is a new request."""
-    spoken = frozenset(folded(heard).split()) - _POLITE
-    if spoken and spoken <= _YES:
-        return True
-    return False if spoken and spoken <= _NO else None
 
 
 # What is said
@@ -211,7 +144,7 @@ _TENS = (
 )  # fmt: skip
 
 
-def _whole(number: int) -> str:
+def numeral(number: int) -> str:
     if number < 10:
         return _ONES[number]
     if number < 100:
@@ -220,7 +153,7 @@ def _whole(number: int) -> str:
     if number < 1000:
         hundreds, rest = divmod(number, 100)
         head = "száz" if hundreds == 1 else _ONES[hundreds] + "száz"
-        return head + _whole(rest) if rest else head
+        return head + numeral(rest) if rest else head
     return str(number)
 
 
@@ -229,10 +162,10 @@ def spoken_number(value: float) -> str:
     whole, tenth = divmod(round(abs(value) * 10), 10)
     sign = "mínusz " if value < 0 and (whole or tenth) else ""
     if tenth == 0:
-        return sign + _whole(whole)
+        return sign + numeral(whole)
     if tenth == 5:
-        return sign + (f"{_whole(whole)} és fél" if whole else "fél")
-    return f"{sign}{_whole(whole)} egész {_ONES[tenth]} tized"
+        return sign + (f"{numeral(whole)} és fél" if whole else "fél")
+    return f"{sign}{numeral(whole)} egész {_ONES[tenth]} tized"
 
 
 def _number(value: object) -> float | None:
@@ -281,6 +214,10 @@ def already(step: Step) -> str:
     if step.device.kind is Kind.LIGHT:
         return f"{the} már {'ég' if step.on else 'nem ég'}. {opposite}"
     return f"{the} már {'be' if step.on else 'ki'} van kapcsolva. {opposite}"
+
+
+def off(device: Device) -> str:
+    return f"{_cap(_the(device))} ki van kapcsolva. Bekapcsoljam?"
 
 
 def refused(device: Device) -> str:

@@ -122,6 +122,10 @@ def find(known: tuple[Device, ...], name: str) -> Device | None:
     return None
 
 
+def inflects(word: str, stem: str) -> bool:
+    return word.startswith(stem) and word[len(stem) :] in _ENDINGS
+
+
 def named(known: tuple[Device, ...], heard: str) -> tuple[Device, ...]:
     """Every device that the words name. "konyhai lámpa" names no device "lámpa" beside it."""
     spoken = folded(heard).split()
@@ -131,12 +135,7 @@ def named(known: tuple[Device, ...], heard: str) -> tuple[Device, ...]:
             *before, last = folded(name).split()
             for start in range(len(spoken) - len(before)):
                 end = start + len(before)
-                word = spoken[end]
-                if (
-                    spoken[start:end] == before
-                    and word.startswith(last)
-                    and word[len(last) :] in _ENDINGS
-                ):
+                if spoken[start:end] == before and inflects(spoken[end], last):
                     found.append((start, end, device))
     return tuple(
         device

@@ -392,7 +392,7 @@ class Turn[S: Segment]:
         if tools is not None and (settled or calls):
             self._tooled = True
             if calls:
-                self._talk.modes.tooled(prompt.text)
+                self._talk.modes.tooled(prompt.text, tale=prompt.tale and answer.begun)
             said = await tools.run(
                 fence.turn, lambda: self._session.live(fence), prompt.text, calls
             )

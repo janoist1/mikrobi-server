@@ -4,9 +4,7 @@ import pytest
 
 from mikrobi.tools.home import speech
 from mikrobi.tools.home.devices import Device, Kind, devices, named
-from mikrobi.tools.home.speech import State, Step, Way
-
-UP, DOWN = Way.UP, Way.DOWN
+from mikrobi.tools.home.speech import State, Step
 
 
 def device(kind: Kind, name: str) -> Device:
@@ -16,47 +14,6 @@ def device(kind: Kind, name: str) -> Device:
 
 LAMP, HEAT = device(Kind.LIGHT, "állólámpa"), device(Kind.CLIMATE, "fűtés")
 SENSOR = device(Kind.SENSOR, "páratartalom")
-
-
-@pytest.mark.parametrize(
-    ("heard", "power", "level"),
-    [
-        ("Kapcsold fel a lámpát!", {UP}, {UP}),
-        ("Kapcsold le a lámpát!", {DOWN}, {DOWN}),
-        ("Kapcsold be!", {UP}, set()),
-        ("Kapcsold ki!", {DOWN}, set()),
-        ("Felkapcsolnád a lámpát?", {UP}, set()),
-        ("oltsd el", {DOWN}, set()),
-        ("Vedd le fél fokkal!", {DOWN}, {DOWN}),
-        ("Vedd le fel fokkal!", {DOWN}, {DOWN}),
-        ("Vedd feljebb fél fokkal!", set(), {UP}),
-        ("Vedd följebb!", set(), {UP}),
-        ("Csökkentsd a fűtést!", set(), {DOWN}),
-        ("Kapcsold fél a lámpát!", set(), set()),
-        ("Az emeleten ég a lámpa?", set(), set()),
-        ("Kapcsold fel, vagyis le!", {UP, DOWN}, {UP, DOWN}),
-    ],
-)
-def test_the_directions_that_were_heard(heard: str, power: set[Way], level: set[Way]) -> None:
-    assert speech.ways(heard, power=True) == power
-    assert speech.ways(heard, power=False) == level
-
-
-@pytest.mark.parametrize(
-    ("heard", "verdict"),
-    [
-        ("Igen!", True),
-        ("Jó, kérlek.", True),
-        ("Nem, köszönöm.", False),
-        ("Mégse", False),
-        ("Igen, de a másikat", None),
-        ("igen nem", None),
-        ("Robi", None),
-        ("", None),
-    ],
-)
-def test_a_plain_answer(heard: str, verdict: bool | None) -> None:
-    assert speech.verdict(heard) is verdict
 
 
 @pytest.mark.parametrize(
@@ -125,6 +82,7 @@ def test_already_and_done() -> None:
     assert speech.done(Step(HEAT, False)) == "A fűtés kikapcsolva."
     assert not Step(LAMP).holds(State("unknown", {}))
     assert not Step(LAMP, level=30).holds(State("off", {}))
+    assert not Step(HEAT, level=20).holds(State("off", {"temperature": 20}))
 
 
 def test_the_recognizer_hears_each_direction_as_often() -> None:
@@ -155,21 +113,3 @@ NAMES = ("lámpa", "konyhai lámpa", "fűtés", "TV")
 def test_the_devices_that_the_words_name(heard: str, names: set[str]) -> None:
     raw = [{"name": n, "kind": "light", "entity": f"light.x{i}"} for i, n in enumerate(NAMES)]
     assert {found.name for found in named(devices(raw), heard)} == names
-
-
-@pytest.mark.parametrize(
-    ("heard", "level", "there"),
-    [
-        ("Legyen 22 fok", 22, True),
-        ("Legyen huszonkettő", 22, True),
-        ("Legyen huszonkét fok", 22, True),
-        ("Legyen 21,5 fok", 21.5, True),
-        ("Legyen 21 és fél fok", 21.5, True),
-        ("Legyen huszonegy és fél fok", 21.5, True),
-        ("40%-ra", 40, True),
-        ("Legyen 22 fok", 2, False),
-        ("Legyen meleg", 22, False),
-    ],
-)
-def test_the_number_that_was_heard(heard: str, level: float, there: bool) -> None:
-    assert speech.names_level(heard, level) is there
