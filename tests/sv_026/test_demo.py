@@ -23,10 +23,12 @@ async def test_the_demo_opens(
     async with demo.shown() as address, ClientSession() as client:
         parent = Parent(client, address)
         await parent.get()
-        assert "kapcsolódva Változat alpha-6 Hangerő 40% Akkumulátor 82%" in parent.shown
+        assert "kapcsolódva Változat alpha-7 Hangerő 40% Akkumulátor 82%" in parent.shown
         assert "alszik" in parent.shown and "Beszélgethet igen" in parent.shown
         await parent.get("conversations")
         assert "<script" not in parent.text and "Mi az a Hold?" in parent.shown
         assert len(re.findall(r"<option value=\"\d", parent.text)) == 6
+        await parent.get("hearing")
+        assert parent.text.count("<article>") == 3 and "Most: 300%" in parent.shown
         await parent.get("memory")
         assert parent.text.count("<article>") == 3 + 2 * 5 * 2

@@ -12,7 +12,7 @@ from tests.sv_026.ingress import LOOPBACK, PARENT, Parent, ingress, living, visi
 
 pytestmark = pytest.mark.asyncio
 SECRET = "Van egy titkos kunyhónk"
-READS = ("conversations", "memory")
+READS = ("conversations", "memory", "hearing")
 
 
 async def test_nobody_but_the_supervisor_gets_any_page() -> None:
@@ -23,7 +23,7 @@ async def test_nobody_but_the_supervisor_gets_any_page() -> None:
         showing(state, address=LOOPBACK, port=0) as port,
         ClientSession(f"http://{LOOPBACK}:{port}", headers=forged) as client,
     ):
-        for path in ("/", "/conversations", "/memory", "/livez", "/none"):
+        for path in ("/", "/conversations", "/memory", "/hearing", "/livez", "/none"):
             for method in ("GET", "POST"):
                 async with client.request(method, path) as reply:
                     assert reply.status == 403 and "Mikrobi" not in await reply.text()
