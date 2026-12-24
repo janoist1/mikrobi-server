@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from mikrobi.language.hu import play as lang
 from mikrobi.language.request import is_request
-from mikrobi.language.text import folded
+from mikrobi.language.text import folded, words
 from mikrobi.play.answer import Answer, Verdict, begins, check
 from mikrobi.play.mode import Ask, Note, Outcome, View, Waiting
 from mikrobi.play.speech import finished
@@ -71,7 +71,9 @@ class Clues:
         return self, None if verdict is None else Note(Ask.JUDGE)
 
     def complete(self, text: str) -> bool:
-        return self._known(text) and finished(text)
+        """A wrong number may still grow, as thirty into thirty-five."""
+        grows = any(lang.number(word) is not None for word in words(text)[-1:])
+        return self._known(text) and finished(text) and (not grows or self.right(text))
 
     def right(self, text: str) -> bool:
         return not self.over and check(text, self.answer) is Verdict.RIGHT
