@@ -59,17 +59,18 @@ def _numbers() -> tuple[dict[str, int], dict[str, int]]:
     """
     levels: dict[str, int] = {}
     steps: dict[str, int] = {}
-    for number in (*range(2, 6), *range(7, 101)):
+    for number in (0, *range(2, 6), *range(7, 101)):
         (form,) = folded(numeral(number))
         for one in (form, f"{form}to") if form.endswith("ket") else (form,):
             levels |= {one + case: number for case in ("", "ra", "re", "on", "en", "os", "es")}
-            steps |= {_with(one) + case: number for case in ("al", "el")}
+            if number:
+                steps |= {_with(one) + case: number for case in ("al", "el")}
     return levels, steps
 
 
 _LEVELS, _STEPS = _numbers()
 _TO = _set("ra re on en os es as ös")  # "20%-ra" comes as "20 ra".
-_BY = _set("szal zal zel tel nel nal cal val vel mal mel gyel tal")
+_BY = _set("kal szal zal zel tel nel nal cal val vel mal mel gyel tal")
 
 # Taken out first.
 _SAID = phrases(
@@ -86,12 +87,18 @@ _SMALL = _set("kicsit kicsikét picit picikét valamivel kissé kicsivel")
 _LARGE = _set("sokkal jóval nagyon")
 _DO = _set(
     "beszélj beszéljél beszélnél beszélni mesélj meséljél meséld mesélnél mesélni mondd mondjad "
-    "mondjál mondanád mondani folytasd folytathatod tovább szólj szóljál tudnál tudsz tudod "
-    "lehet lehetne lehetnél lennél lenne legyen legyél vedd vegyed vennéd venni vegyél tekerd "
+    "mondjál mondanád mondani ismételd egyszer mégegyszer szólj szóljál tudnál tudnád tudsz tudod "
+    "lenni légy lehet lehetne lehetnél lennél lenne legyen legyél vedd vegyed vennéd venni vegyél tekerd "
     "állítsd állítsad állítanád állítani tedd tegyed rakd csináld húzd told kapcsold kapcsolj "
     "válts kérek kérem kérnék szeretnék adj magad magadat magadon"
 )
-_BE = _set("legyen legyél lehetne lehetnél lennél lenne kérek kérnék szeretnék")
+_BE = _set("legyen legyél légy lenni lehetne lehetnél lennél lenne kérek kérnék szeretnék")
+_CAN = _set("tudnál tudnád tudsz tudod lehet lehetne lehetnél szeretnék")
+# "Halkabban beszélni nehéz" asks for nothing, so these need one of the words above.
+_INFINITIVES = _set("beszélni mesélni mondani venni állítani lenni hangosítani halkítani")
+_GO_ON = _set("folytasd folytassad folytassuk folytathatod folytatnád tovább")
+_TALE = _set("mesét meséd mesédet történetet sztorit")  # Only beside one of these.
+_FLY = phrases("a légy", "egy légy")  # No "légy halkabb".
 
 _VOLUME = _set(
     "hangerő hangerőt hangerőd hangerődet hangereje hangerejét hangerőn hangerővel hangerőre "
@@ -100,39 +107,57 @@ _VOLUME = _set(
 _VOICE = _set("hang hangot hangod hangodat")  # "Vedd fel a hangot" records it.
 _LOUDER = _set("hangosabban hangosabbra hangosíts hangosítsd hangosítsál hangosítanál hangosítani")
 _SOFTER = _set("halkabban halkabbra halkíts halkítsd halkítsál halkítanál halkítani")
-# These two may also be an answer or a remark, so they need a verb, a degree or the volume.
+_TURN = _set("hangosíts hangosítsd hangosítsál halkíts halkítsd halkítsál")
+_TURN |= _set("hangosítanál hangosítani halkítanál halkítani")
+# These two may also be an answer or a remark, so they need a verb or the volume.
 _LOUD, _SOFT = _set("hangosabb"), _set("halkabb")
-_UP = _set(
-    "feljebb följebb nagyobb nagyobbra magasabb magasabbra több növeld növeljed emeld erősebb"
-)
+_ALOUD, _HUSHED = _set("hangosan"), _set("halkan")  # Only with one of these, or "tudnál".
+_SPEAK = _set("beszélj beszéljél beszélnél mesélj meséljél mesélnél") | _GO_ON
+_UP = _set("feljebb följebb nagyobb nagyobbra több növeld növeljed emeld erősebb")
 _DOWN = _set(
-    "le lejjebb lejebb kisebb kisebbre alacsonyabb alacsonyabbra kevesebb csökkentsd csökkentsed "
-    "csökkents mérsékeld gyengébb"
+    "le lejjebb lejebb kisebb kisebbre kevesebb csökkentsd csökkentsed csökkents mérsékeld gyengébb"
 )
+_HIGHER, _LOWER = _set("magasabb magasabbra"), _set("alacsonyabb alacsonyabbra")  # Or the pitch.
 _FULL = _set("fel föl")
 _MOST = _set("leghangosabban leghangosabbra")
 _LEAST = _set("leghalkabban leghalkabbra")
 _TOP = _set("maximális maximum maximumra maximálisra maximumon max teljes leghangosabb legnagyobb")
 _TOP |= _set("legnagyobbra")
 _BOTTOM = _set("minimális minimum minimumra minimálisra minimumon leghalkabb legkisebb legkisebbre")
-_MIDDLE = _set("közepes közepesre középre")
+_MIDDLE = _set("közepes közepesre középre félig")
 _HALF = _set("fele felére feleakkora feleakkorára felezd")
 _PERCENT = _set("százalék százalékra százalékon százalékos százalékosra")
 _PERCENTS = _set("százalékkal százalékot")
-_AS = _set("lehető akkora")
+_OF_IT = phrases("hangerő", "hangerőre", "hangerőn", "hangerővel")
+_UP_WITH_IT = phrases("a hangerőt", "a hangerőd", "a hangerődet", "a hangod", "a hangodat")
+_AS = _set("lehető akkora be")
 
 _COMPLAINTS = {
-    **dict.fromkeys(phrases("túl hangos vagy", "túl hangosan beszélsz", "ne kiabálj"), -STEP),
-    **dict.fromkeys(phrases("túl halk vagy", "túl halkan beszélsz"), STEP),
+    **dict.fromkeys(phrases("ne kiabálj", "túl nagy a hangerő"), -STEP),
+    **dict.fromkeys(phrases("túl kicsi a hangerő"), STEP),
 }
+for _loud, _loudly, _by in (("hangos", "hangosan", -1), ("halk", "halkan", 1)):
+    for _how, _size in (("túl", STEP), ("nagyon", STEP), ("kicsit", SMALL)):
+        _said = phrases(
+            f"{_how} {_loud} vagy", f"{_how} {_loudly} beszélsz", f"{_how} {_loud} a hangod"
+        )
+        _COMPLAINTS |= dict.fromkeys(_said, _by * _size)
+    for _how in ("", "ilyen", "olyan", "ennyire", "annyira", "túl", "nagyon"):
+        _said = phrases(
+            f"ne beszélj {_how} {_loudly}", f"ne mesélj {_how} {_loudly}",
+            f"ne legyél {_how} {_loud}", f"ne légy {_how} {_loud}",
+        )  # fmt: skip
+        _COMPLAINTS |= dict.fromkeys(_said, _by * STEP)
 
 _HOW_MUCH = _set("hány mennyi mekkora milyen százalék százalékon százalékos százaléka")
 _ASK = _HOW_MUCH | _set("mennyire hogy hogyan áll állsz vagy van")
 _LEVEL_ASK = _HOW_MUCH | _set("van most áll beszélsz")
 _BATTERY = _set(
     "akku akkud akkuja akkudon akkudban akkuban akkumulátor akkumulátorod akkumulátorodban "
-    "akkumulátorodon akksi akksid töltöttség töltöttséged töltöttségi szinted elem elemed"
+    "akkumulátorodon akksi akksid töltöttség töltöttséged töltöttségi szinted elemed"
 )
+_CELL = _set("elem")  # Of anything, unless one of these is said.
+_YOURS = _set("benned nálad százalék százalékon százalékos")
 _BATTERY_ASK = _ASK | _set("benned nálad sok tele fel fogy fogyóban merül lemerült lemerülőben")
 # Without the battery itself.
 _STATES = phrases(
@@ -144,8 +169,12 @@ _STATES = phrases(
 )  # fmt: skip
 
 
-def _measure(spoken: Words) -> tuple[Words, int | None, int | None] | None:
-    """The other words, a level, and a step. None if there is more than one number."""
+def _measure(spoken: Words) -> tuple[Words, int | None, int | None, bool] | None:
+    """The other words, a level, a step, and whether the number says "to" or "by".
+
+    None if there is more than one number.
+    """
+    aimed = False
     left: list[str] = []
     levels: list[int] = []
     steps: list[int] = []
@@ -154,19 +183,22 @@ def _measure(spoken: Words) -> tuple[Words, int | None, int | None] | None:
         if word.isdecimal():
             following = spoken[at + 1] if at + 1 < len(spoken) else ""
             (steps if following in _BY else levels).append(min(int(word[:4]), LOUDEST))
+            aimed = following in _BY or following in ("ra", "re")
         elif before.isdecimal() and word in _TO | _BY:
             pass
         elif word in _LEVELS:
             levels.append(_LEVELS[word])
+            aimed = word.endswith(("ra", "re"))
         elif word in _STEPS:
             steps.append(_STEPS[word])
+            aimed = True
         else:
             left.append(word)
     if len(levels) + len(steps) > 1:
         return None
     if levels and _PERCENTS & set(left):  # "húsz százalékkal"
         levels, steps = [], levels
-    return tuple(left), next(iter(levels), None), next(iter(steps), None)
+    return tuple(left), next(iter(levels), None), next(iter(steps), None), aimed
 
 
 def _volume(spoken: Words) -> Volume | None:
@@ -174,18 +206,31 @@ def _volume(spoken: Words) -> Volume | None:
         return Volume(by=_COMPLAINTS[spoken])
     if (measured := _measure(spoken)) is None:
         return None
-    left, level, step = measured
+    left, level, step, aimed = measured
     said = set(left) - _AROUND
     degrees, about, voice = said & (_SMALL | _LARGE), said & _VOLUME, said & _VOICE
-    firm = bool(about or degrees or said & _BE)
+    if said & _INFINITIVES and not said & _CAN:
+        return None
+    if any(pair in _FLY for pair in zip(spoken, spoken[1:], strict=False)):
+        return None
+    firm = bool(about or said & _BE)
     up, down = bool(said & _LOUDER), bool(said & _SOFTER)
     itself = up or down or bool(about)  # It is about the volume, whatever else is said.
-    known = _DO | _SMALL | _LARGE | _VOLUME | _VOICE | _LOUDER | _SOFTER
+    known = _DO | _GO_ON | _SMALL | _LARGE | _VOLUME | _VOICE | _LOUDER | _SOFTER
+    if said & _GO_ON:
+        known |= _TALE
+    if said & _SPEAK or {"tudnal", "lehetne"} & said and {"beszelni", "meselni"} & said:
+        up, down = up or bool(said & _ALOUD), down or bool(said & _HUSHED)
+        known |= _ALOUD | _HUSHED
+        itself = up or down or itself
     if firm or itself:
         up, down = up or bool(said & _LOUD), down or bool(said & _SOFT)
         known |= _LOUD | _SOFT
         itself = itself or up or down
-    if itself or voice:
+    if about:
+        up, down = up or bool(said & _HIGHER), down or bool(said & _LOWER)
+        known |= _HIGHER | _LOWER
+    if itself or (voice and said & _DO):
         up, down = up or bool(said & _UP), down or bool(said & _DOWN)
         known |= _UP | _DOWN | _PERCENT | _PERCENTS
     if itself:
@@ -194,8 +239,11 @@ def _volume(spoken: Words) -> Volume | None:
     known |= _MOST | _LEAST | _AS
     if not said <= known or up and down:
         return None
-    if not (itself or up or down) and (level is not None or step):
-        return None  # A bare "húsz" may answer anything.
+    if level is not None or step:
+        # A bare "húsz" may answer anything, and "hangosabban négyen" tells how many they are.
+        clear = about or voice and (up or down) or itself and said & (_PERCENT | _PERCENTS)
+        if not clear and not (aimed and said & _TURN):
+            return None
     ends = [
         to
         for words, to in (
@@ -219,6 +267,10 @@ def _asks(spoken: Words) -> Request | None:
     if spoken in _STATES:
         return Battery()
     said = set(spoken) - _AROUND
+    if said & _YOURS:
+        said = {"elemed" if word in _CELL else word for word in said}
+    if "hogyan" in said and "all" not in said:
+        return None  # "Hogyan fogy az akkumulátor?" is about all of them.
     if said & _BATTERY and said & _BATTERY_ASK and said <= _BATTERY | _BATTERY_ASK:
         return Battery()
     if said & _VOLUME and said & _HOW_MUCH and said <= _VOLUME | _LEVEL_ASK:
@@ -228,22 +280,58 @@ def _asks(spoken: Words) -> Request | None:
 
 def find(text: str) -> Request | None:
     """The one thing that `text` asks of the robot itself, with nothing else beside it."""
-    parts = clauses(text)
-    for whole in (parts, [folded(text)]):  # A comma may also stand inside of it.
-        asked: list[Request] = []
-        for part in whole:
-            spoken = without(part, _SAID)
-            # The words of a state or a complaint are looked up as they are said.
-            bare = tuple(word for word in spoken if word not in _AROUND)
-            exact = next((s for s in (*_COMPLAINTS, *_STATES) if _core(s) == bare), spoken)
-            if (one := _volume(exact) or _asks(exact)) is not None:
-                asked.append(one)
-            elif bare:
-                break
-        else:
-            if len(asked) == 1:
-                return asked[0]
-    return None
+    text = _halved(text)
+    parts, whole = clauses(text), folded(text)
+    plain = [_plain(part) for part in parts]
+    # A comma may also stand inside of it, or inside of its reason.
+    ways = (parts, [whole], plain, [_plain(whole)])
+    return next((one for way in ways if (one := _only(way)) is not None), None)
+
+
+def _halved(text: str) -> str:
+    """ "Fél" as "félig", because without its accent it is "fel".
+
+    A recognizer may write "fel hangerőre". "Vedd fél a hangerőt" can only mean "fel".
+    """
+    spoken = text.split()
+    for at, word in enumerate(spoken):
+        after = folded(" ".join(spoken[at + 1 : at + 3]))
+        if folded(word)[:1] != ("fel",):
+            if folded(word[:9]) == ("felhanger",):  # "félhangerőn"
+                spoken[at] = f"félig {word[3:]}"
+        elif after[:1] in _OF_IT or ("é" in word.lower() and after not in _UP_WITH_IT):
+            spoken[at] = "félig" + "".join(mark for mark in word if not mark.isalnum())
+    return " ".join(spoken)
+
+
+def goes_on(text: str) -> str:
+    """The request for the next part of a tale that stands beside an order, or nothing."""
+    said = {word for part in clauses(text) for word in _plain(part)}
+    if not said & _GO_ON:
+        return ""
+    return "Folytasd a mesét!" if said & _TALE else "Folytasd!"
+
+
+def _plain(spoken: Words) -> Words:
+    """Without its reason: "mert alszik a baba" or "hogy ne ébredjen fel"."""
+    for at, word in enumerate(spoken):
+        if word == "mert" or spoken[at : at + 2] == ("hogy", "ne"):
+            return spoken[:at]
+    return spoken
+
+
+def _only(parts: list[Words]) -> Request | None:
+    asked: list[Request] = []
+    for part in parts:
+        spoken = without(part, _SAID)
+        # The words of a state or a complaint are looked up as they are said.
+        bare = _core(spoken)
+        exact = next((s for s in (*_COMPLAINTS, *_STATES) if _core(s) == bare), spoken)
+        if (one := _volume(exact) or _asks(exact)) is not None:
+            asked.append(one)
+        elif bare:
+            return None
+    return asked[0] if len(asked) == 1 else None
 
 
 def _core(phrase: Words) -> Words:
