@@ -1,6 +1,7 @@
 """Who the robot is: the built-in persona, or the private one of the owner."""
 
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -8,6 +9,7 @@ import pytest
 
 from addon.v1 import persona as module
 from addon.v1.persona import FILE, PersonaError, persona
+from mikrobi.adapters.v1.turn.wire import EMOTIONS
 from mikrobi.dialogue.prompt import PERSONA, PERSONA_BYTES, RULES, Prompt
 from mikrobi.identity.principals import Scope
 from mikrobi.providers.tts.text import Segmenter
@@ -98,7 +100,9 @@ def test_the_first_message_is_the_same_for_every_turn() -> None:
 
 
 def test_the_persona_keeps_its_own_rules_for_speech() -> None:
-    text = f"{PERSONA}\n{RULES}"
+    moods = re.search(r"közül: ([^.]+)\.", RULES)
+    assert moods and set(moods[1].split()) <= set(EMOTIONS), "the eyes know every offered mood"
+    text = f"{PERSONA}\n{RULES}".replace(moods[1], "")
     segmenter = Segmenter()
     segments = [*segmenter.feed(text), *segmenter.finish()]
     assert not any(segment.emoji for segment in segments)

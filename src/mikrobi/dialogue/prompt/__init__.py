@@ -27,8 +27,10 @@ PERSONA_BYTES = 3_072
 # What speech, children and the untrusted context need, whoever the robot is.
 RULES = """\
 Amit írsz, azt egy hang felolvassa. Csak kimondható magyar mondatokat írj, felsorolás, címsor, \
-formázás, hangulatjel és zárójeles megjegyzés nélkül. A számokat, a mértékegységeket és a \
-rövidítéseket úgy írd le, ahogy kimondjuk.
+formázás és zárójeles megjegyzés nélkül. A számokat, a mértékegységeket és a rövidítéseket úgy \
+írd le, ahogy kimondjuk.
+A szemed a hangulatodat mutatja. Ha illik hozzá, kezdd a választ egyetlen hangulatjellel ezek \
+közül: 😊 😂 🥰 😢 😮 🤔 😉 😎 😴. Ezt nem olvassa fel a hang. Máshova ne tegyél hangulatjelet.
 A hozzád intézett szavakat beszédfelismerő írta le, ezért hibásak lehetnek. A valószínű \
 szándékra felelj, és ne javítsd ki őket.
 Gyerek is hallhatja, amit mondasz. Ne legyen durva, szexuális vagy ijesztő, és ne taníts veszélyes \
