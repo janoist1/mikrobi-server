@@ -265,7 +265,7 @@ class Turn[S: Segment]:
         intent = classify(text, first=not talk.history.started)
         if intent is Intent.CALL:
             return await self._canned(Role.ANSWER, CALLED, following)
-        if intent is Intent.FAREWELL and not talk.modes.stops(text):
+        if intent is Intent.FAREWELL and not talk.modes.takes(text):
             self._leaving = True
             frame = await self._canned(Role.ANSWER, FAREWELLS, Next.SLEEP)
             self.drained()  # Nobody else tells if there was nothing to play.

@@ -20,8 +20,10 @@ _STOPS = phrases(
     "ennyi elég", "befejeztük", "fejezzük be", "hagyjuk abba", "hagyd abba", "abbahagyom",
     "abbahagyjuk", "vége", "vége a játéknak", "nem játszom tovább", "nem játszunk tovább",
     "nem akarok tovább játszani", "nem akarok többet játszani", "ne játsszunk tovább",
-    "nem kérek többet", "nem kérek több kérdést",
+    "nem kérek többet", "nem kérek több kérdést", "stop", "állj",
 )  # fmt: skip
+# "What breaks when you name it?" has this answer, so in a game the model decides what is meant.
+_ANSWERS = phrases("csend")
 
 _FORMAT = (
     "A válaszod legvégére ilyenkor írj egy jelentést, amelyet a program kivesz, így senki sem "
@@ -66,6 +68,11 @@ def _names_game(text: str) -> bool:
 
 def stops(text: str) -> bool:
     return "?" not in text and is_request(folded(text), _STOPS)
+
+
+def answers(text: str) -> bool:
+    """It would end a conversation, but may solve a riddle."""
+    return is_request(folded(text), _ANSWERS)
 
 
 class Game:

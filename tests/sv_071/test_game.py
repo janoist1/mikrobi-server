@@ -112,14 +112,34 @@ def test_a_yes_counts_only_after_an_offer() -> None:
 
 
 @pytest.mark.parametrize(
-    "text", ["Elég!", "Elég volt, köszönöm!", "Ennyi.", "Hagyjuk abba!", "Vége.", "Mikrobi, elég!"]
+    "text",
+    [
+        "Elég!",
+        "Elég volt, köszönöm!",
+        "Ennyi.",
+        "Hagyjuk abba!",
+        "Vége.",
+        "Mikrobi, elég!",
+        "Stop!",
+        "Állj!",
+    ],
 )
 def test_the_end_of_a_game(text: str) -> None:
     assert stops(text)
 
 
 @pytest.mark.parametrize(
-    "text", ["Az elefánt elég nagy.", "Elég nagy?", "Elég?", "A mese vége.", "Ennyi alma van."]
+    "text",
+    [
+        "Az elefánt elég nagy.",
+        "Elég nagy?",
+        "Elég?",
+        "A mese vége.",
+        "Ennyi alma van.",
+        "Csend!",
+        "A csend.",
+        "Állj meg!",
+    ],
 )
 def test_answers_that_only_look_like_the_end(text: str) -> None:
     assert not stops(text)

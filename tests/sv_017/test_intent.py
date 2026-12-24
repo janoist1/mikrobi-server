@@ -7,6 +7,7 @@ import pytest
 from mikrobi.dialogue.turn import intent
 from mikrobi.dialogue.turn.intent import Intent, classify
 from mikrobi.dialogue.turn.turn import APOLOGIES, CALLED, FAREWELLS, FILLERS
+from mikrobi.media.endpoint.hungarian import QUICK_PHRASES
 from mikrobi.providers.tts.text import Segmenter
 
 
@@ -22,6 +23,8 @@ from mikrobi.providers.tts.text import Segmenter
         "Jó éjszakát, szia!", "Szia, jó éjszakát!", "Köszönöm, ennyi volt, szia!", "Szia szia!",
         "Jól van, szia!", "Rendben, viszlát.", "Hé Robi, menj aludni!", "Te Robi, aludj!",
         "Figyelj, Mikrobi, menj aludni!", "Robi, figyelj, menj aludni!", "Viszlát, szia Robi!",
+        "Csend!", "Stop!", "Robi, stop!", "stop stop", "Hagyd abba!", "Hagyd abba, légyszi!",
+        "Elég volt!", "Jó, elég volt, köszönöm.", "Állj!", "allj", "Állj, elég!",
     ],
 )  # fmt: skip
 def test_farewells(text: str) -> None:
@@ -37,6 +40,9 @@ def test_farewells(text: str) -> None:
         "Figyelj Robi mesélj", "", "Na", "Robi mesélj", "Halló!", "A robot mit eszik?",
         "Jól van!", "Figyelj, menj aludni, mondta anya.", "Jó éjszakát, szia, holnap mesélsz?",
         "Hé, aludj!", "Szia, elég jó volt!",
+        "Elég volt a meséből!", "Elég volt a mai nap.", "Állj fel!", "Állj meg a sarkon!",
+        "Hagyd abba a rajzolást!", "Csend van.", "A csend.", "Stop?", "Mi az a stop?",
+        "Stop, mesélj mást!", "Nem elég volt?", "Volt elég.",
     ],
 )  # fmt: skip
 def test_questions(text: str) -> None:
@@ -52,6 +58,12 @@ def test_calls(text: str) -> None:
 def test_hello_opens_a_conversation(text: str) -> None:
     assert classify(text, first=True) is Intent.QUESTION
     assert classify(text, first=False) is Intent.FAREWELL
+
+
+def test_every_quick_phrase_ends_the_conversation() -> None:
+    """The endpoint rules give them the shortest wait, so no model may make them long."""
+    for phrase in QUICK_PHRASES:
+        assert classify(phrase, first=False) is classify(phrase, first=True) is Intent.FAREWELL
 
 
 def test_other_farewells_are_never_a_hello() -> None:

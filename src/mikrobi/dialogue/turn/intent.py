@@ -50,6 +50,7 @@ FAREWELLS = HELLO_OR_BYE | phrases(
     "elég", "elég lesz", "ennyi", "ennyi volt", "befejeztük",
     "viszlát", "jó éjt", "jó éjszakát",
     "kapcsolj ki", "kapcsold ki magad", "hagyj békén", "ne zavarj",
+    "csend", "stop", "állj", "hagyd abba", "elég volt",
     "lépj ki", "lépjél ki", "lépj ki figyelő üzemmódból", "lépjél ki figyelő üzemmódból",
 )  # fmt: skip
 _CALLS = NAMES | ADDRESSES

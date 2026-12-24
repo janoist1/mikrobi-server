@@ -49,6 +49,29 @@ async def test_a_game_from_the_first_riddle_to_enough() -> None:
         assert rig.mouth.said[-1] in FAREWELLS
 
 
+QUIET = "Ha kimondod, eltörik. Mi az? [[találós|Ha kimondod, eltörik, mi az?|csend|nyitott]]"
+
+
+@pytest.mark.parametrize("stop", ["Stop!", "Állj!", "Hagyd abba!", "Elég volt!"])
+async def test_a_stop_ends_the_game_first_and_then_the_conversation(stop: str) -> None:
+    async with conversation() as rig:
+        await say(rig, PLAY, HAT)
+        await say(rig, stop)
+        assert "a játék vége" in "".join(rig.mouth.said) and not rig.talk.modes.game.running
+        assert rig.robot.flow[-1] == "turn_end:ok:listen"
+        await say(rig, stop)
+        assert rig.mouth.said[-1] in FAREWELLS and rig.robot.flow[-1] == "turn_end:ok:sleep"
+        assert len(rig.brain.prompts) == 1
+
+
+async def test_silence_can_be_the_answer_to_a_riddle() -> None:
+    async with conversation() as rig:
+        await say(rig, PLAY, QUIET)
+        await say(rig, "Csend!", BED)
+        assert len(rig.brain.prompts) == 2 and "«csend»" in rig.brain.prompts[1].note
+        assert rig.talk.modes.game.running and rig.robot.flow[-1] == "turn_end:ok:listen"
+
+
 async def test_the_last_sentence_does_not_wait_for_the_report() -> None:
     async with conversation() as rig:
         rig.brain.steps = ("Mi az, ami repül [[", 2 * SECOND, "találós|a|b|nyitott]]")

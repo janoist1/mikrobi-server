@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from mikrobi.dialogue.game.state import Asked, Game, about, stops
+from mikrobi.dialogue.game.state import Asked, Game, about, answers, stops
 from mikrobi.dialogue.game.tags import Kind, Tag
 from mikrobi.dialogue.story.tale import GO_ON, TALE, Exchanges, asks_tale, chain, excerpt, told
 from mikrobi.dialogue.story.tempo import Tempo, only_tempo
@@ -66,6 +66,10 @@ class Modes:
         """It ends a game. Without one the same words may be a farewell."""
         return self.game.running and stops(question)
 
+    def takes(self, question: str) -> bool:
+        """A farewell that belongs to the running game."""
+        return self.stops(question) or self.game.running and answers(question)
+
     def silent(self, plan: Plan, report: Tag | None) -> tuple[str, ...]:
         """What to say for a reply that was nothing but its report. Empty if it was not even that."""
         if not plan.game or report is None:
@@ -86,7 +90,7 @@ class Modes:
         return Plan(self.tempo.style(tale=False))
 
     def plan(self, question: str, exchanges: Exchanges) -> Plan:
-        """Pre: `question` is no call, and a farewell only if it stops()."""
+        """Pre: `question` is no call, and a farewell only if the game takes() it."""
         if self.stops(question):
             return Plan(self.tempo.style(tale=False), say=self.game.result())
         changed = self.tempo.adjust(question, playing=self.game.running)
