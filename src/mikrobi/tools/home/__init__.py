@@ -4,6 +4,8 @@
         home = Home(devices(raw), RestAssistant(pool, url, token, failed))   # one per household
         hand = Hand(home, store, place, sid)                # one per connection, SV-017's Tools
 
+The weather is apart from this (weather.py, SV-075): it is only read, and the model words it.
+
 Preconditions
     `home` belongs to the household of `place`, and `sid` never repeats. The owner looks both up
     by the admitted scope and never by anything that a device or a model said.

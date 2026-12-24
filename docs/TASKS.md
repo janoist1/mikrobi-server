@@ -945,6 +945,22 @@ Understand half of the scale, reasons, complaints and polite forms, and go on wi
 - **Verify** The sentence table of SV-072 in both directions, the whole server with a tale and a reconnect, and the C++ sim robot.
 - **Source** Own work, after the review of SV-072.
 
+### SV-075 · Everyday questions
+
+**M · 70 min** · **SIM-only** · **Bench** 0 min · **Owner** 0 min · **Calendar** 0 min
+
+**Needs** SV-032, SV-071, SV-074 · **Lane** Dialogue
+
+**Own** `src/mikrobi/dialogue/turn/again.py`, `src/mikrobi/dialogue/prompt/today.py`, `src/mikrobi/tools/home/weather.py`, `tests/sv_075/`
+
+**Status** Implemented with doubles, see [evidence](evidence/SV-075.md). A real Home Assistant, model and robot are open.
+
+Say the last answer again, tell the date, the time and the weather, and end with a goodbye.
+
+- **Accept** A repetition is word for word, asks no model and leaves no trace. The time is right over midnight and the clock change. No forecast is invented. A child's sentence in a tale or a quiz is not swallowed.
+- **Verify** Sentence tables in both directions, cancel, reconnect, two households, and a fake Home Assistant that fails, hangs and is old.
+- **Source** Own work. The documented Home Assistant REST API is the other side.
+
 ### SV-032 · Apply allowlisted HA actions
 
 **M · 40 min** · **SIM-only** · **Bench** 0 min · **Owner** 0 min · **Calendar** 0 min
