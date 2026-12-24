@@ -14,6 +14,7 @@ from mikrobi.dialogue.turn.ports import (
     Cancel,
     Close,
     Command,
+    Functions,
     Gateway,
     GatewayError,
     Listener,
@@ -22,6 +23,8 @@ from mikrobi.dialogue.turn.ports import (
     Recognize,
     Role,
     Segment,
+    ToolCall,
+    Tools,
     Voice,
     Wire,
 )
@@ -72,11 +75,13 @@ class Dialogue[S: Segment]:
         recall: Recall = tuple,
         persona: str = PERSONA,
         modes: Modes | None = None,
+        tools: Tools | None = None,
     ) -> None:
         """`listener` makes the endpoint decision of one upload. True means manual.
 
         `recall` tells what was said before, at the start of each conversation.
         `modes` has what a conversation agreed on that began on an older session.
+        `tools` are offered to the model with each question.
         """
         self.session = session
         self.clock = clock
@@ -89,6 +94,7 @@ class Dialogue[S: Segment]:
         self.history = History(recall)
         self.persona = persona
         self.modes = modes or Modes()
+        self.tools = tools
         self.command: Command = lambda _: None
         self.quiet_at: int | None = None
         self.conversation = 0
@@ -122,8 +128,14 @@ class Dialogue[S: Segment]:
     def end(self) -> None:
         self.forget()
         self.modes.end()
+        self.drop_question()
         self.wordless = 0
         self.activity = Activity(self.clock, self.activity.at)
+
+    def drop_question(self) -> None:
+        """No later word answers what a tool has asked back."""
+        if self.tools is not None:
+            self.tools.forget()
 
     def voiced(self, capture: Capture) -> None:
         """At each input, so that the voice counts however the turn ends."""
@@ -159,6 +171,7 @@ class Turn[S: Segment]:
         self._hurried = False
         self._audible = False
         self._leaving = False  # The farewell is being said.
+        self._tooled = False  # The reply is about a tool, so it is no part of a game.
         self._filler: Filler[S] | None = None
 
     def hear(self, audio: Audio) -> None:
@@ -247,14 +260,20 @@ class Turn[S: Segment]:
             self.drained()  # Nobody else tells if there was nothing to play.
             return frame
         if (work := talk.command(text)) is not None:
+            talk.drop_question()
             answer = await work
             talk.history.started = True
             return await self._canned(Role.ANSWER, (answer,), following)
-        plan = talk.modes.plan(text, talk.history.exchanges())
+        # Our question was the latest thing said, so a yes or no is for it and not for a game.
+        settled = talk.tools is not None and talk.tools.settles(text)
+        if settled:
+            plan = talk.modes.aside(text)
+        else:
+            plan = talk.modes.plan(text, talk.history.exchanges())
         self._speaker.style = plan.style
         if plan.say:
             return await self._canned(Role.ANSWER, plan.say, following)
-        return await self._answer(text, plan, hurry, following)
+        return await self._answer(text, plan, hurry, following, settled=settled)
 
     def _after_empty(self, capture: Capture) -> Next:
         """Noise may not end the listening before the time that silence would get."""
@@ -279,15 +298,22 @@ class Turn[S: Segment]:
     # Replies
 
     async def _canned(self, kind: Role, choices: tuple[str, ...], following: Next) -> str:
+        self._talk.drop_question()
         self._wire.reply_begin(kind)
         spoken = await self._say(kind, choices)
         return self._wire.turn_end(Outcome.OK if spoken else Outcome.FAILED, following)
 
-    async def _answer(self, question: str, plan: Plan, hurry: int, following: Next) -> str:
+    async def _answer(
+        self, question: str, plan: Plan, hurry: int, following: Next, *, settled: bool
+    ) -> str:
         talk, kind = self._talk, Role.STORY if plan.tale else Role.ANSWER
         room = TEXT_BYTES - json_bytes(question) - json_bytes(plan.note)
         # A question that leaves no room for a note is a long one of its own.
         note = plan.note if room >= 0 else ""
+        functions: Functions = ()
+        if talk.tools is not None and talk.tools.size <= room:
+            functions = talk.tools.functions
+            room -= talk.tools.size
         context = talk.history.context(room)
         prompt = Prompt(talk.scope, self._fence, question, context, talk.persona, note, plan.tale)
         self._wire.reply_begin(kind)
@@ -295,7 +321,7 @@ class Turn[S: Segment]:
         answer, tags = self._script(spoken), Tags()
 
         async def think(fence: Fence) -> None:
-            await self._think(fence, prompt, answer, tags)
+            await self._think(fence, prompt, answer, tags, functions, settled=settled)
 
         self._session.spawn(self._fence, think)
         self._at(hurry, self._hurry)
@@ -303,17 +329,30 @@ class Turn[S: Segment]:
         if not (answer.begun or answer.complete):
             await self._fill(answer)
         if not await answer.start():
-            if words := talk.modes.silent(plan, tags.latest):
+            if not self._tooled and (words := talk.modes.silent(plan, tags.latest)):
                 if await self._say(kind, words):
                     talk.modes.played(plan, tags.latest)
                     return self._wire.turn_end(Outcome.OK, following)
             await self._say(kind, APOLOGIES)
             return self._wire.turn_end(Outcome.FAILED, Next.IDLE)
         spoken.progress(await self._reply(kind, answer, spoken.progress))
-        talk.modes.played(plan, tags.latest)
+        if talk.tools is not None:
+            talk.tools.asked()
+        if not self._tooled:
+            talk.modes.played(plan, tags.latest)
         return self._wire.turn_end(Outcome.OK, following)
 
-    async def _think(self, fence: Fence, prompt: Prompt, answer: Script[S], tags: Tags) -> None:
+    async def _think(
+        self,
+        fence: Fence,
+        prompt: Prompt,
+        answer: Script[S],
+        tags: Tags,
+        functions: Functions,
+        *,
+        settled: bool,
+    ) -> None:
+        tools = self._talk.tools
         segmenter = self._talk.voice.segmenter()
 
         def add(segments: Iterable[S]) -> None:
@@ -335,10 +374,13 @@ class Turn[S: Segment]:
             return True
 
         patience = Patience(self._clock)
-        asking = True
+        calls: tuple[ToolCall, ...] = ()
+        asking = not settled
         while asking:
             try:
-                await self._talk.gateway.stream(self._session, fence, prompt, emit)
+                calls = await self._talk.gateway.stream(
+                    self._session, fence, prompt, emit, functions
+                )
                 asking = False
             except GatewayError:
                 asking = await patience.again()
@@ -347,6 +389,17 @@ class Turn[S: Segment]:
             return
         add(segmenter.feed(tags.finish()))
         add(segmenter.finish())
+        if tools is not None and (settled or calls):
+            self._tooled = True
+            if calls:
+                self._talk.modes.tooled(prompt.text)
+            said = await tools.run(
+                fence.turn, lambda: self._session.live(fence), prompt.text, calls
+            )
+            if not self._session.live(fence):
+                return
+            for segment in self._talk.voice.segments(said):
+                answer.add(segment)
         answer.finish()
         self._withdraw_filler()
 

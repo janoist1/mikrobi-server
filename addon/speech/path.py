@@ -21,7 +21,7 @@ Preconditions
     admission's quotas bound the model usage, with at most one request per turn.
 
 Invariants
-    No tool exists here, so the model is offered none and no effect can start.
+    No tool exists here, so the model is offered none and no effect can start. addon/v1 has them.
     A session shares nothing with another one but the trial and the Providers, which
     are service owned and keep the limits of their own contracts.
     A turn is charged before it asks a provider. Once the trial is over, listen and
@@ -47,7 +47,7 @@ from dataclasses import dataclass
 from addon.speech.trial import MeteredRecognizer, MeteredSynthesizer
 from addon.speech.trial import Trial as Trial
 from mikrobi.dialogue.prompt import Prompt
-from mikrobi.dialogue.turn.ports import Cancel, Gateway, Voice, Wire
+from mikrobi.dialogue.turn.ports import Cancel, Functions, Gateway, ToolCall, Voice, Wire
 from mikrobi.dialogue.turn.turn import Dialogue, Turn
 from mikrobi.identity.principals import DemoPrincipal
 from mikrobi.media.endpoint.decide import DEFAULT_POLICY, Endpointer, Policy
@@ -93,10 +93,15 @@ class _Gateway:
         self._gateway = gateway
 
     async def stream(
-        self, session: Session, fence: Fence, prompt: Prompt, emit: Callable[[Fence, str], bool]
-    ) -> object:
+        self,
+        session: Session,
+        fence: Fence,
+        prompt: Prompt,
+        emit: Callable[[Fence, str], bool],
+        functions: Functions = (),
+    ) -> tuple[ToolCall, ...]:
         session.trace.expect((*MODEL, *OUTPUT))
-        return await self._gateway.stream(session, fence, prompt, emit)
+        return await self._gateway.stream(session, fence, prompt, emit, functions)
 
 
 class _Synthesizer:

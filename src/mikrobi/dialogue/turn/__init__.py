@@ -32,19 +32,28 @@ code is its state, and each step runs only after the one before it returned:
     command  -> what it answers    -> turn_end(ok, listen)    no model
     question -> [filler] -> answer -> turn_end(ok, listen)
     tempo    -> "Jó, lassítok."   -> turn_end(ok, listen)    no model
+    a yes or no to what a tool asked back is a question that needs no model
 
 A question gets a Plan first (plan.py): a tale is a reply of the kind `story` with its own style,
 length and note to the model. Tempo changes end with the conversation (SV-031).
+A yes or no to a tool comes before the plan. Such an answer, and a reply in which the model used
+a tool, change neither the game nor the tale that they come between (SV-032).
 
 `next` is idle instead of listen after a manual upload.
 
 Invariants
     Only the session decides who is live. Nothing here keeps a second copy.
     The model gets at most one attempt, and none for greeting, empty, call,
-    farewell or a command. `talk.command` judges each question first. Its work runs
-    inside the turn, so a cancel can come before or after its effect. Neither the
-    command nor its answer enters the history, and no Plan is made for it: an open
-    riddle stays open, and a tale can go on after it. It is offered no tools.
+    farewell or a command. It is offered the functions of `tools` (SV-032), if there are
+    any and they fit beside the question and the note of the Plan. The history, and what
+    stands in front of it (SV-060), get the room that is left. What the model proposes
+    goes to tools.run() once, after its text, and the result is spoken as it is.
+    `talk.command` judges each question first. Its work runs inside the turn, so a cancel
+    can come before or after its effect. Neither the command nor its answer enters the
+    history, and no Plan is made for it: an open riddle stays open, and a tale can go on
+    after it.
+    A tool gives its question up unless the device has played it and the next reply that
+    is not one of our phrases answers it. So a command gives it up as well.
     At most one filler per turn, only while no segment of the answer exists
     2.5 s after the upload closed. Its stream has its own role and drains
     before the answer opens. A filler alone never makes a turn `ok`.

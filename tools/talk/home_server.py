@@ -2,7 +2,8 @@
 
 As `python -m addon.v1`, with the identity, address, port and token of the private folder and
 for one T25S. What is said stays in a folder of its own in the private one, see folder.py.
-It ends in the same ways. stdout has one JSON object per line, numbers and fixed
+With the live providers it also
+uses the devices that the folder's home.toml allows (addon/v1/homes.py). It ends in the same ways. stdout has one JSON object per line, numbers and fixed
 words only. Beside the events of the server and of the provider set:
 
     ready            the robot may connect
@@ -123,7 +124,9 @@ class Watch:
                 del self._seen[connection]
 
 
-async def serve(home: Home, providers: Open, stop: Event, data: Path) -> None:
+async def serve(
+    home: Home, providers: Open, stop: Event, data: Path, devices: Path | None = None
+) -> None:
     house = House(1, 1, board=Board.T25S, secret=home.bearer)
     async with listening(
         house,
@@ -134,6 +137,7 @@ async def serve(home: Home, providers: Open, stop: Event, data: Path) -> None:
         port=home.port,
         boards=frozenset({Board.T25S}),
         data=data,
+        home=devices,
     ) as listener:
         watch = Watch(listener)
         looking = get_running_loop().create_task(watch.run())
@@ -145,7 +149,9 @@ async def serve(home: Home, providers: Open, stop: Event, data: Path) -> None:
     report("stopped", failures=listener.failures)
 
 
-async def supervised(home: Home, providers: Open, relay: StopRelay, data: Path) -> None:
+async def supervised(
+    home: Home, providers: Open, relay: StopRelay, data: Path, devices: Path | None
+) -> None:
     loop, stop = get_running_loop(), Event()
 
     def closed() -> None:
@@ -155,7 +161,7 @@ async def supervised(home: Home, providers: Open, relay: StopRelay, data: Path) 
 
     relay.connect(lambda _: stop.set())
     watch_stdin(closed)
-    await serve(home, providers, stop, data)
+    await serve(home, providers, stop, data, devices)
 
 
 def main(args: list[str], *, loopback: bool = False) -> int:
@@ -166,12 +172,14 @@ def main(args: list[str], *, loopback: bool = False) -> int:
     try:
         folder, providers = args
         home, chosen = load(Path(folder), loopback=loopback), find(providers)
-        data = Path(folder) / (REHEARSAL if providers == "doubles" else MEMORY)
+        rehearsal = providers == "doubles"
+        data = Path(folder) / (REHEARSAL if rehearsal else MEMORY)
+        devices = None if rehearsal else Path(folder)
     except ValueError:
         report("options_rejected")
         return EXIT_CONFIG
     try:
-        run(supervised(home, chosen, relay, data))
+        run(supervised(home, chosen, relay, data, devices))
         return EXIT_CLEAN
     except BaseException as error:  # Python would print the text of anything that escapes.
         report("failed", error=error_name(type(error)))

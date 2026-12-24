@@ -44,10 +44,13 @@ class Modes:
         """`asked` belongs to the household of the robot. Without it riddles may repeat."""
         self.tempo = Tempo()
         self.game = Game(asked)
+        self._beside: set[str] = set()
+        """Questions about a tool. They come between the parts of a tale and do not end it."""
 
     def end(self) -> None:
         self.tempo.end()
         self.game.end()
+        self._beside.clear()
 
     def stops(self, question: str) -> bool:
         """It ends a game. Without one the same words may be a farewell."""
@@ -66,12 +69,24 @@ class Modes:
         if plan.game:
             self.game.commit(report)
 
+    def aside(self, question: str) -> Plan:
+        """For a yes or no to a tool. A game keeps its open question."""
+        self._beside.add(question)
+        return Plan(self.tempo.style(tale=False))
+
+    def tooled(self, question: str) -> None:
+        """The model used a tool for the latest plan(), so its reply answers no riddle."""
+        self._beside.add(question)
+        self.game.skip()
+
     def plan(self, question: str, exchanges: Exchanges) -> Plan:
         """Pre: `question` is no call, and a farewell only if it stops()."""
         if self.stops(question):
             return Plan(self.tempo.style(tale=False), say=self.game.result())
         changed = self.tempo.adjust(question, playing=self.game.running)
-        talked = [exchanges[at] for at in _talked(exchanges)]
+        talked = [
+            exchanges[at] for at in _talked(exchanges) if exchanges[at][0] not in self._beside
+        ]
         if tale := told(question, talked):
             return self._tale(GO_ON.format(told=excerpt(tale)))
         if asks_tale(question):

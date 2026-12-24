@@ -77,7 +77,7 @@ class Game:
         self._open: Tag | None = None
         self.right = self.total = 0
         self._silent = 0
-        self._cut = False
+        self._cut = self._cut_before = False
 
     @property
     def running(self) -> bool:
@@ -86,7 +86,7 @@ class Game:
     def note(self) -> str:
         """For the reply that starts now. Until commit() it counts as cut off."""
         said = [self._state(), self._used()]
-        self._cut = self.running
+        self._cut_before, self._cut = self._cut, self.running
         return " ".join(part for part in said if part)
 
     def _state(self) -> str:
@@ -121,6 +121,10 @@ class Game:
         if not lists:
             return ""
         return "Ezek a megfejtések már voltak, ilyet ne kérdezz újra. " + " ".join(lists)
+
+    def skip(self) -> None:
+        """The reply that note() was for is about something else. All stays as it was."""
+        self._cut = self._cut_before
 
     def commit(self, tag: Tag | None) -> None:
         """Pre: the reply that note() was for was played to its end. `tag` is its report."""

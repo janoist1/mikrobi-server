@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 
 from mikrobi.dialogue.prompt import Prompt
-from mikrobi.dialogue.turn.ports import GatewayError
+from mikrobi.dialogue.turn.ports import Functions, GatewayError, ToolCall
 from mikrobi.providers.tts.text import Style
 from mikrobi.sessions.core.ports import Clock, Fence
 from mikrobi.sessions.core.session import Session
@@ -97,19 +97,27 @@ class Brain:
     failure: str = ""
     """After the fence `error` raises, `cancelled` leaves only the cancellation, and
     `returns` ends as if nothing had happened."""
+    calls: tuple[ToolCall, ...] = ()
     prompts: list[Prompt] = field(default_factory=list)
+    offered: Functions = ()
     refused: int = 0
     emit: Callable[[Fence, str], bool] | None = None
 
     async def stream(
-        self, session: Session, fence: Fence, prompt: Prompt, emit: Callable[[Fence, str], bool]
-    ) -> tuple[object, ...]:
+        self,
+        session: Session,
+        fence: Fence,
+        prompt: Prompt,
+        emit: Callable[[Fence, str], bool],
+        functions: Functions = (),
+    ) -> tuple[ToolCall, ...]:
         assert session.live(fence) and prompt.fence is fence
         if self.refused < self.refusals:
             self.refused += 1
             raise GatewayError("gateway busy")
         self.prompts.append(prompt)
         self.emit = emit
+        self.offered = functions
         hook = session.on_cancel(fence, "model", lambda _: None)
         assert hook, "one attempt per turn"
         session.mark(fence, "server_reply_dispatched")
@@ -126,7 +134,7 @@ class Brain:
                 return ()
             raise GatewayError("gateway failed")
         hook.release()
-        return ()
+        return self.calls
 
 
 @dataclass(frozen=True)

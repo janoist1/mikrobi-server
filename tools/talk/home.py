@@ -103,7 +103,13 @@ def require_address(address: str, port: int) -> None:
             raise Stop(f"A cím nem használható ({type(error).__name__}).") from None
 
 
-def confirmed(unmetered: bool) -> bool:
+def confirmed(unmetered: bool, devices: tuple[str, ...]) -> bool:
+    switched = (
+        f"a robot ezeket éri el az okosotthonban: {', '.join(devices)}. Nevüket a felismerés és a "
+        "modell is megkapja"
+        if devices
+        else "a robot semmit nem kapcsol a házban"
+    )
     print(
         "ÉLES PRÓBA az igazi robottal. Ezek a szolgáltatók kapnak adatot:\n"
         "  Azure Speech, felismerés      a robot mikrofonjának hangja, amíg a robot figyel\n"
@@ -112,7 +118,7 @@ def confirmed(unmetered: bool) -> bool:
         "                                megjegyezni, és a már véget ért napok beszélgetései,\n"
         "                                hogy rövid emlékek készüljenek belőlük\n"
         "  Azure Speech, szintézis       a válasz szövege\n"
-        "Hangot ez a program nem ment el, és a robot semmit nem kapcsol a házban.\n"
+        f"Hangot ez a program nem ment el, és {switched}.\n"
         "A beszélgetések szövegét megjegyzi, hogy a robot emlékezzen rájuk. Csak ezen a Macen,\n"
         f"a privát mappa „{folder.MEMORY}” almappájában. Megnézni és törölni a szerver leállítása "
         "után lehet: .venv/bin/python -m tools.talk.memory\n\n"
@@ -207,6 +213,8 @@ def summary(run: Run, live_run: bool) -> str:
     if events["storage_failed"]:
         lines.append(f"  Szöveg, amit nem sikerült megjegyezni: {events['storage_failed']}")
     faults = events["connection_failed"] + events["uncaught"] + events["library_log"]
+    if events["home_failed"]:
+        lines.append(f"  Sikertelen kérés az okosotthonhoz: {events['home_failed']}")
     if faults:
         lines.append(f"  Hibajelzés a szerverben: {faults}")
     if live_run and not run.trial:
@@ -239,7 +247,8 @@ def main(args: list[str]) -> int:
         if chosen == "live":
             if problems := talk.unset():
                 raise Stop("\n".join(problems))
-            if not confirmed(live.settings(os.environ).unmetered):
+            devices = folder.device_names(private)
+            if not confirmed(live.settings(os.environ).unmetered, devices):
                 print("Nem indult el semmi.")
                 return 1
             secrets = {name: os.environ[name] for name in SETTINGS if name in os.environ}

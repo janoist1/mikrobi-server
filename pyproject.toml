@@ -143,6 +143,10 @@ branch_modules = [
     "src/mikrobi/sessions/core/session.py",
     "src/mikrobi/sessions/core/stamps.py",
     "src/mikrobi/sessions/core/writer.py",
+    "src/mikrobi/tools/home/client.py",
+    "src/mikrobi/tools/home/control.py",
+    "src/mikrobi/tools/home/devices.py",
+    "src/mikrobi/tools/home/speech.py",
     "src/mikrobi/tools/registry/methods.py",
     "src/mikrobi/tools/registry/registry.py",
     "src/mikrobi/tools/registry/wire.py",
@@ -179,6 +183,10 @@ critical_patterns = [
     "mikrobi.providers.cancel",
     "mikrobi.providers.tts.azure",
     "mikrobi.providers.tts.resolver",
+    "mikrobi.tools.home.client",
+    "mikrobi.tools.home.control",
+    "mikrobi.tools.home.devices",
+    "mikrobi.tools.home.speech",
     "mikrobi.tools.registry",
     "mikrobi.providers.gateway.client",
     "mikrobi.providers.gateway.resolver",
@@ -188,29 +196,12 @@ critical_patterns = [
 "mikrobi.__init__" = []
 "mikrobi.gate_smoke" = []
 "mikrobi.runtime" = [
-    "asyncio.AbstractEventLoop",
-    "asyncio.CancelledError",
-    "asyncio.Event",
-    "asyncio.Task",
-    "asyncio.get_running_loop",
-    "asyncio.run",
-    "collections.abc.Callable",
-    "collections.abc.Coroutine",
-    "collections.abc.Mapping",
-    "collections.deque",
-    "dataclasses.dataclass",
-    "enum.StrEnum",
-    "faulthandler.dump_traceback_later",
-    "json.dumps",
-    "json.loads",
-    "mikrobi.__init__",
-    "mikrobi.runtime.health",
-    "signal.SIGINT",
-    "signal.SIGTERM",
-    "signal.signal",
-    "sys.argv",
-    "time.monotonic",
-    "typing.Any",
+    "asyncio.AbstractEventLoop", "asyncio.CancelledError", "asyncio.Event", "asyncio.Task",
+    "asyncio.get_running_loop", "asyncio.run", "collections.abc.Callable",
+    "collections.abc.Coroutine", "collections.abc.Mapping", "collections.deque",
+    "dataclasses.dataclass", "enum.StrEnum", "faulthandler.dump_traceback_later", "json.dumps",
+    "json.loads", "mikrobi.__init__", "mikrobi.runtime.health", "signal.SIGINT", "signal.SIGTERM",
+    "signal.signal", "sys.argv", "time.monotonic", "typing.Any",
 ]
 # Its own component, so that the rest of the runtime cannot open a listener.
 "mikrobi.runtime.health" = [
@@ -243,25 +234,12 @@ critical_patterns = [
 "mikrobi.adapters.__init__" = []
 "mikrobi.adapters.v1" = ["dataclasses.dataclass", "enum.Enum", "json.dumps", "json.loads"]
 "mikrobi.runtime_workers" = [
-    "asyncio.CancelledError",
-    "asyncio.Event",
-    "asyncio.Lock",
-    "asyncio.Task",
-    "asyncio.current_task",
-    "asyncio.get_running_loop",
-    "asyncio.sleep",
-    "asyncio.timeout",
-    "collections.abc.Callable",
-    "collections.abc.Coroutine",
-    "concurrent.futures.ThreadPoolExecutor",
-    "mikrobi.__init__",
-    "mikrobi.identity",
-    "mikrobi.metrics",
-    "mikrobi.metrics.trace",
-    "mikrobi.sessions",
-    "mikrobi.sessions.core",
-    "threading.Lock",
-    "typing.Protocol",
+    "asyncio.CancelledError", "asyncio.Event", "asyncio.Lock", "asyncio.Task",
+    "asyncio.current_task", "asyncio.get_running_loop", "asyncio.sleep", "asyncio.timeout",
+    "collections.abc.Callable", "collections.abc.Coroutine",
+    "concurrent.futures.ThreadPoolExecutor", "mikrobi.__init__", "mikrobi.identity",
+    "mikrobi.metrics", "mikrobi.metrics.trace", "mikrobi.sessions", "mikrobi.sessions.core",
+    "threading.Lock", "typing.Protocol",
 ]
 "mikrobi.adapters.v1.turn" = [
     "asyncio.Event",
@@ -512,6 +490,20 @@ critical_patterns = [
     "collections.abc.Callable", "collections.abc.Iterable", "dataclasses.dataclass",
     "enum.StrEnum", "json.dumps", "json.loads", "mikrobi.__init__", "mikrobi.identity",
 ]
+"mikrobi.tools.home" = [
+    "collections.abc.Callable", "collections.abc.Mapping",
+    "dataclasses.dataclass", "enum.Enum", "enum.StrEnum", "json.dumps",
+    "mikrobi.__init__", "mikrobi.identity", "mikrobi.media.endpoint",
+    "mikrobi.providers.gateway", "mikrobi.storage", "typing.Protocol",
+    "unicodedata.normalize",
+]
+"mikrobi.tools.home.client" = [
+    "aiohttp.ClientConnectorError", "aiohttp.ClientError", "aiohttp.ClientSession",
+    "aiohttp.ClientTimeout", "aiohttp.ConnectionTimeoutError", "aiohttp.DummyCookieJar",
+    "aiohttp.TCPConnector", "collections.abc.AsyncIterator", "collections.abc.Callable",
+    "collections.abc.Mapping", "contextlib.asynccontextmanager", "json.loads",
+    "mikrobi.__init__", "mikrobi.identity", "mikrobi.tools.home",
+]
 "mikrobi.storage" = [
     "asyncio.Event", "asyncio.get_running_loop", "collections.abc.AsyncIterator",
     "collections.abc.Callable", "collections.deque", "concurrent.futures.Future",
@@ -567,6 +559,7 @@ critical_patterns = [
 # With this grant the test guard lets the file load the one verified SDK library.
 "src/mikrobi/providers/asr/azure.py" = ["importlib.import_module", "threading"]
 "src/mikrobi/providers/gateway/client.py" = ["asyncio.create_connection"]
+"src/mikrobi/tools/home/client.py" = ["asyncio.create_connection"]
 "src/mikrobi/media/codec/opus.py" = [
     "ctypes.c_int16",
     "opuslib_next.APPLICATION_AUDIO",

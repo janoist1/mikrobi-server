@@ -4,6 +4,7 @@
     ca.crt                       the authority that the robot trusts, its `anchor`
     server.crt  server.key       what this server shows, issued by it for `host`
     events-<time>.jsonl          written by home.py, one for each run
+    home.toml  home-h1.token     only for devices in Home Assistant, see docs/ops/home-assistant.md
     memory/                      what was said with the live providers (addon/v1/memory.py)
     memory/persona.txt           optional, who the robot is (addon/v1/persona.py)
     memory-doubles/              the same of the fixed answers, so that they never mix
@@ -27,6 +28,7 @@ from pathlib import Path
 from stat import S_ISDIR, S_ISREG
 from typing import Any
 
+from addon.v1 import homes
 from addon.v1.persona import FILE as PERSONA
 from mikrobi.identity.principals import Redacted
 from mikrobi.storage.store import FILE
@@ -36,6 +38,8 @@ SETTINGS, ANCHOR, CERTIFICATE, KEY = "server.toml", "ca.crt", "server.crt", "ser
 FILES = (SETTINGS, ANCHOR, CERTIFICATE, KEY)
 EVENTS = "events-{}.jsonl"
 MEMORY, REHEARSAL = "memory", "memory-doubles"
+HOUSEHOLD = "h1"  # The one that home_server.py makes.
+DEVICES = (homes.FILE, homes.TOKEN.format(HOUSEHOLD))
 FIELDS = {
     **{"host": str, "address": str, "port": int},
     **{"time_source": str, "anchor": str, "bearer": str},
@@ -92,7 +96,7 @@ def require_unpublished(folder: Path) -> None:
     if not any((parent / ".git").exists() for parent in (folder, *folder.parents)):
         return
     stored = [f"{name}/{file}" for name in (MEMORY, REHEARSAL) for file in (FILE, PERSONA)]
-    names = [*FILES, EVENTS.format("0"), *stored]
+    names = [*FILES, *DEVICES, EVENTS.format("0"), *stored]
     try:
         done = subprocess.run(
             ["git", "check-ignore", "--", *names],
@@ -108,6 +112,18 @@ def require_unpublished(folder: Path) -> None:
             "A privát mappa egy git repóban van, és a git nem hagyja figyelmen kívül minden "
             "fájlját. Tedd a repón kívülre."
         )
+
+
+def device_names(folder: Path) -> tuple[str, ...]:
+    """What the robot may switch or read in Home Assistant with the live providers."""
+    try:
+        found = homes.load(folder.resolve(), frozenset({HOUSEHOLD}))
+    except ValueError as error:
+        raise FolderError(
+            f"A {' vagy a '.join(DEVICES)} nem használható ({error}). "
+            "A docs/ops/home-assistant.md írja le őket."
+        ) from None
+    return tuple(device.name for _, _, known in found.values() for device in known)
 
 
 def _address(text: str) -> bool:

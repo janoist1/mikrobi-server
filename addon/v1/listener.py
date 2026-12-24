@@ -14,7 +14,8 @@ Invariants
     Without `data` so does everything else. With it memory.py keeps what was said there
     and persona.py looks there for the owner's own persona. families.py keeps what the
     households asked for there, with notes on their days.
-    No tool with an effect exists (reads.py), and no turn offers a tool to the model.
+    A device has no tool with an effect (reads.py). A turn offers one to the model only if the
+    private folder `home` names devices of that household (homes.py). It needs `data`.
 Postconditions
     changed() ends every session whose admission is void. Call it after each owner change.
     On exit every robot gets `goodbye(shutdown)` and 1000, or loses its transport after
@@ -33,6 +34,7 @@ from aiohttp import web
 from addon.v1.clock import Monotonic
 from addon.v1.connection import Connection, Shared, Taken, refuse
 from addon.v1.families import families
+from addon.v1.homes import opened_homes
 from addon.v1.house import House
 from addon.v1.memory import remembering
 from addon.v1.persona import persona
@@ -118,6 +120,7 @@ async def listening(
     boards: frozenset[Board] = frozenset({Board.SIM}),
     utc_ms: Callable[[], int] = utc_ms,
     data: Path | None = None,
+    home: Path | None = None,
 ) -> AsyncIterator[Listener]:
     """`host` is the name in the certificate. The socket is bound to `address` in any case."""
     clock = clock or Monotonic()
@@ -135,10 +138,11 @@ async def listening(
     # The memories close last, after the last word of every session.
     async with (
         remembering(data, house, utc_ms) as (store, memories, asked),
+        opened_homes(home, house, store) as homes,
         providers(clock) as chosen,
     ):
         who = persona(data)
-        homes = await families(clock, store, memories, asked)
+        contexts = await families(clock, store, memories, asked)
         bound: Server = await get_running_loop().create_server(
             server,
             address,
@@ -161,12 +165,13 @@ async def listening(
             memories,
             asked,
             who,
+            contexts,
             homes,
         )
         listener = Listener(shared, directory, port)
         expiry = get_running_loop().create_task(owners.expire())
         digesting = get_running_loop().create_task(
-            homes.digest(chosen.digest, lambda: any(c.talking for c in listener.connections))
+            contexts.digest(chosen.digest, lambda: any(c.talking for c in listener.connections))
         )
         try:
             await bound.start_serving()

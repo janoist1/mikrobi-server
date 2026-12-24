@@ -9,6 +9,7 @@ from mikrobi.dialogue.prompt import Prompt
 from mikrobi.media.endpoint.decide import Endpoint, Heard
 from mikrobi.media.endpoint.decide import Window as Window
 from mikrobi.providers.gateway.client import GatewayError as GatewayError
+from mikrobi.providers.gateway.stream import ToolCall as ToolCall
 from mikrobi.providers.tts.text import Style
 from mikrobi.sessions.core.ports import Fence
 from mikrobi.sessions.core.session import Session
@@ -137,6 +138,7 @@ class Recognition(Protocol):
     async def finish(self, *, voiced_us: int, since_reply_us: int | None = None) -> Result: ...
 
 
+type Functions = tuple[dict[str, object], ...]
 type Recognize = Callable[[Session, Fence], Recognition]
 
 type Command = Callable[[str], Coroutine[Any, Any, str] | None]
@@ -147,12 +149,50 @@ Otherwise the work, whose result is the whole spoken answer. It handles its own 
 class Gateway(Protocol):
     """At most one attempt per turn. GatewayError with a live fence is a refusal.
 
-    The returned tool proposals (gateway interface 3) are not used: no turn offers a tool.
+    It returns what the model proposes to do with `functions` (gateway interface 3).
     """
 
     async def stream(
-        self, session: Session, fence: Fence, prompt: Prompt, emit: Callable[[Fence, str], bool]
-    ) -> object: ...
+        self,
+        session: Session,
+        fence: Fence,
+        prompt: Prompt,
+        emit: Callable[[Fence, str], bool],
+        functions: Functions = (),
+    ) -> tuple[ToolCall, ...]: ...
+
+
+class Tools(Protocol):
+    """What this conversation may do besides talking, SV-032. A proposal of the model is no order.
+
+    Only run() may wait. It has every check, and is asked at most once per turn.
+    """
+
+    @property
+    def functions(self) -> Functions: ...
+
+    @property
+    def size(self) -> int:
+        """Bytes of the functions in the request to the model."""
+        ...
+
+    def settles(self, heard: str) -> bool:
+        """At every question first. True if it only answers what run() asked back."""
+        ...
+
+    async def run(
+        self, turn: int, live: Callable[[], bool], heard: str, calls: tuple[ToolCall, ...]
+    ) -> str:
+        """Do it and tell in Hungarian what is true now. Without calls: what settles() took."""
+        ...
+
+    def asked(self) -> None:
+        """The device has played the whole reply, so a question in it was heard."""
+        ...
+
+    def forget(self) -> None:
+        """The conversation went elsewhere. No later word answers an older question."""
+        ...
 
 
 class Segment(Protocol):

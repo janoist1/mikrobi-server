@@ -32,7 +32,7 @@ def failed(reason: str) -> None:
 async def remembering(
     data: Path | None, house: House, utc_ms: Callable[[], int]
 ) -> AsyncIterator[tuple[Store | None, Mapping[Place, Memory], Mapping[str, Asked]]]:
-    """One Memory for each robot and one Asked for each household.
+    """The open store, one Memory for each robot and one Asked for each household.
 
     They are read before the first connection, so that no turn waits.
     """

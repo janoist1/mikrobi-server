@@ -6,9 +6,10 @@
     --households 2 --devices 1
     --data <folder>     keep what was said there (memory.py). Without it nothing is kept
                         its persona.txt replaces the built-in persona (persona.py)
+                        its home.toml allows devices in Home Assistant (homes.py)
 
 Everything else it needs is made at the start in a new private directory and deleted at the end:
-secrets, key and certificate. It reads no configuration and no household. Of the environment it
+secrets, key and certificate. It reads no other configuration and no household. Of the environment it
 uses only PATH, to find openssl. A provider set of its own may read more (tools/talk/live.py).
 
 stdout has one JSON object per line. The first one is `ready`, and robots may connect then:
@@ -133,6 +134,7 @@ async def serve(chosen: Namespace, root: Path, relay: StopRelay) -> None:
         host=chosen.host,
         port=chosen.port,
         data=chosen.data,
+        home=chosen.data,
     ) as listener:
         report(
             "ready",

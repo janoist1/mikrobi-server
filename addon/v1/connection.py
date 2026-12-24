@@ -27,6 +27,7 @@ from aiohttp.web import BaseRequest, Response, StreamResponse
 
 from addon.v1.clock import Since
 from addon.v1.families import Families
+from addon.v1.homes import Homes
 from addon.v1.link import Link, RawText
 from addon.v1.memory import Kept
 from addon.v1.providers import Chosen
@@ -68,6 +69,7 @@ class Shared:
     """Of every household."""
     persona: str
     families: Families
+    homes: Homes
     modes: dict[Place, Modes] = field(default_factory=dict)
     """Of each robot that has connected. One robot has one live session (SV-022)."""
     new_sid: Callable[[], str] = field(default=lambda: token_hex(16))
@@ -254,6 +256,7 @@ class Connection:
         recall = memory.recent if memory else tuple
         modes = shared.modes.setdefault(Place.of(scope), Modes(shared.asked[scope.household]))
         family, spoken = shared.families.of(scope), shared.families.spoken
+        hand = shared.homes.hand(scope, profile.sid)
         talk = open_talk(
             session,
             self._clock,
@@ -265,6 +268,7 @@ class Connection:
             shared.persona,
             modes,
             family,
+            hand,
         )
         records = Kept(owner, memory, profile.sid, spoken) if memory else owner
         async with session.open():

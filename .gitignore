@@ -3,6 +3,8 @@
 .env.*
 *.pem
 *.key
+*.token
+home.toml
 *.p12
 *.pfx
 *.crt

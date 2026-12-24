@@ -27,7 +27,7 @@ from mikrobi.identity.principals import Scope
 from mikrobi.media.endpoint.decide import Endpointer, Window
 from mikrobi.memory.context.commands import commands
 from mikrobi.memory.context.family import Context
-from mikrobi.providers.asr.phrases import rank
+from mikrobi.providers.asr.phrases import Source, rank
 from mikrobi.providers.asr.turn import Recognition
 from mikrobi.providers.tts.ports import SpeechError
 from mikrobi.providers.tts.text import Segment, Segmenter
@@ -35,6 +35,7 @@ from mikrobi.sessions.core.ports import Clock, Fence
 from mikrobi.sessions.core.session import Session
 from mikrobi.sessions.resume.ownership import Owner
 from mikrobi.storage.store import Place
+from mikrobi.tools.home.control import Hand
 
 type Exchanges = tuple[tuple[str, str], ...]
 
@@ -121,15 +122,18 @@ def open_talk(
     persona: str = PERSONA,
     modes: Modes | None = None,
     family: Context | None = None,
+    hand: Hand | None = None,
 ) -> Dialogue[Segment] | Budgeted:
     """Pre: `scope` is that of the session's admission and `owner`. `jobs` outlives the session.
 
     `recall` tells what was said in this scope before the conversation.
     `modes` are those of this robot, which a resumed conversation keeps.
     `family` is what its household asked to remember.
+    `hand` is that of this scope on the devices of its household, if it has any.
     """
     providers, trial = chosen.providers, chosen.trial
-    phrases = rank(scope, providers.phrases)
+    commands = (Source(0, hand.phrases, scope),) if hand else ()
+    phrases = rank(scope, (*providers.phrases, *commands))
 
     def recognize(session: Session, fence: Fence) -> Recognition:
         recognizer = providers.recognizer(session, clock, fence)
@@ -152,6 +156,7 @@ def open_talk(
         recall,
         persona,
         modes,
+        hand,
     )
     if family is not None:
         place = Place.of(scope)

@@ -5,6 +5,7 @@ from collections.abc import Callable, Iterable
 
 from addon.speech.path import Providers
 from mikrobi.dialogue.prompt import Prompt
+from mikrobi.dialogue.turn.ports import Functions, ToolCall
 from mikrobi.identity.principals import DemoPrincipal
 from mikrobi.providers.asr.double import Script, ScriptedRecognizer
 from mikrobi.providers.gateway.client import GatewayError
@@ -12,7 +13,7 @@ from mikrobi.providers.tts.tone import ToneSynthesizer
 from mikrobi.sessions.core.ports import Clock, Fence
 from mikrobi.sessions.core.session import Session
 
-type Step = str | int | None
+type Step = str | int | ToolCall | None
 
 
 class ScriptedGateway:
@@ -21,7 +22,7 @@ class ScriptedGateway:
     A refusal changes nothing. Once the attempt has started, every failure
     fences the turn, as does its cancellation. It has no time limit, no quota
     and no limit of open requests. A step is a piece of the answer, a delay in
-    microseconds, or None for a stall.
+    microseconds, a call of an offered function, or None for a stall.
     """
 
     def __init__(self, clock: Clock, answer: Callable[[Prompt], Iterable[Step]]) -> None:
@@ -29,8 +30,13 @@ class ScriptedGateway:
         self._answer = answer
 
     async def stream(
-        self, session: Session, fence: Fence, prompt: Prompt, emit: Callable[[Fence, str], bool]
-    ) -> object:
+        self,
+        session: Session,
+        fence: Fence,
+        prompt: Prompt,
+        emit: Callable[[Fence, str], bool],
+        functions: Functions = (),
+    ) -> tuple[ToolCall, ...]:
         principal = session._admission.principal
         if (
             isinstance(principal, DemoPrincipal)
@@ -47,8 +53,7 @@ class ScriptedGateway:
             raise GatewayError("gateway unavailable")
         session.mark(fence, "server_reply_dispatched")
         try:
-            await self._run(session, fence, prompt, emit)
-            return ()
+            return await self._run(session, fence, prompt, emit, functions)
         except CancelledError:
             session._fail(fence)
             raise
@@ -60,18 +65,29 @@ class ScriptedGateway:
         raise GatewayError("gateway failed")
 
     async def _run(
-        self, session: Session, fence: Fence, prompt: Prompt, emit: Callable[[Fence, str], bool]
-    ) -> None:
+        self,
+        session: Session,
+        fence: Fence,
+        prompt: Prompt,
+        emit: Callable[[Fence, str], bool],
+        functions: Functions,
+    ) -> tuple[ToolCall, ...]:
+        calls: list[ToolCall] = []
         for step in self._answer(prompt):
             if step is None:
                 await Event().wait()
             elif isinstance(step, int):
                 await self._clock.delay(step)
+            elif isinstance(step, ToolCall):
+                if step.name not in [function["name"] for function in functions]:
+                    raise GatewayError("gateway failed")
+                calls.append(step)
             else:
                 # Like a chunk from the network, so that a cancel can come between two pieces.
                 await sleep(0)
                 if not session.mark(fence, "server_first_model_text") or not emit(fence, step):
                     raise GatewayError("gateway backpressure")
+        return tuple(calls)
 
 
 def offline(
