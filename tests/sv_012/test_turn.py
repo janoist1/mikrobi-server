@@ -316,7 +316,7 @@ async def test_final_just_inside_the_window_counts() -> None:
         heard = t.recognize(manual)
         await t.play(heard, 100)
         task = finishing(heard)
-        await t.clock.advance(399_999)
+        await t.clock.advance(FINAL_US - 1)
         manual.emits[0](final("Igen.", 100))
         manual.emits[0](ENDED)
         t.clock.now += 1  # The timer is due before the wake of the answer runs.
