@@ -5,13 +5,18 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
 
-from mikrobi.language import pack
 from mikrobi.language.text import words
 from mikrobi.media.endpoint.kind import Kind, classify
+from mikrobi.media.endpoint.policy import DEFAULT_POLICY as DEFAULT_POLICY
+from mikrobi.media.endpoint.policy import Moment
+from mikrobi.media.endpoint.policy import Policy as Policy
 
 SAMPLES_PER_MS = 16
 # Consecutive voiced windows that open the speech. A click touches at most two.
 ONSET_WINDOWS = 3
+NOW = Moment()
+# Nothing follows these words, but one that is still unheard would.
+SHORT = frozenset({Kind.QUICK, Kind.SURE, Kind.YES})
 
 
 class Reason(StrEnum):
@@ -19,59 +24,6 @@ class Reason(StrEnum):
     STOP = "stop"
     LIMIT = "limit"
     GAP = "gap"
-
-
-@dataclass(frozen=True, slots=True)
-class Policy:
-    """Holds in milliseconds of silence after the last speech.
-
-    Every hold except quick_ms outlasts a 900 ms hesitation, also when the VAD
-    misses almost 30 ms of speech at both of its edges. settle_ms exceeds the
-    700 ms of queued audio that can arrive in one burst, before the recognizer
-    had time to answer. The quick hold needs text that reaches the speech end
-    within quick_tolerance_ms, one VAD window, so that no short word is still
-    unheard. Sweep quick_ms and quick_phrases for short commands.
-    """
-
-    quick_ms: int = 450
-    complete_ms: int = 960
-    incomplete_ms: int = 1800
-    vocative_ms: int = 2000
-    empty_ms: int = 1200
-    adaptive_max_ms: int = 1300
-    adaptive_margin_ms: int = 150
-    tolerance_ms: int = 150
-    quick_tolerance_ms: int = 32
-    settle_ms: int = 720
-    stale_ms: int = 2500
-    capture_ms: int = 30_000
-    names: frozenset[str] = pack.words.ROBOT_NAMES
-    quick_phrases: frozenset[str] = pack.endpoint.QUICK_PHRASES
-
-    def __post_init__(self) -> None:
-        holds = [self.hold_ms(kind) for kind in Kind]
-        margins = (self.adaptive_margin_ms, self.tolerance_ms, self.settle_ms)
-        if (
-            any(type(ms) is not int or ms <= 0 for ms in (*holds, *margins))
-            or type(self.quick_tolerance_ms) is not int
-            or not 0 <= self.quick_tolerance_ms <= self.tolerance_ms
-            or not self.quick_ms <= self.complete_ms <= self.incomplete_ms
-            or not self.complete_ms <= self.adaptive_max_ms
-            or not max(*holds, self.adaptive_max_ms) <= self.stale_ms < self.capture_ms
-        ):
-            raise ValueError("invalid endpoint policy")
-
-    def hold_ms(self, kind: Kind) -> int:
-        return {
-            Kind.QUICK: self.quick_ms,
-            Kind.COMPLETE: self.complete_ms,
-            Kind.INCOMPLETE: self.incomplete_ms,
-            Kind.VOCATIVE: self.vocative_ms,
-            Kind.EMPTY: self.empty_ms,
-        }[kind]
-
-
-DEFAULT_POLICY = Policy()
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -115,13 +67,16 @@ class Endpointer:
     Inv: only received VAD windows add silence. Missing media, late results
     and elapsed wall time add none. New words can move the end of speech
     later, never earlier. Text that does not yet cover the speech never earns
-    the quick hold and waits until the recognizer settled or stale_ms passed.
+    a short hold and waits until the recognizer settled or stale_ms passed.
     Speech opens with ONSET_WINDOWS voiced windows in a row or with words.
     Windows that the device's close releases go to stop() and cannot decide.
     """
 
-    def __init__(self, policy: Policy = DEFAULT_POLICY, *, manual: bool = False) -> None:
+    def __init__(
+        self, policy: Policy = DEFAULT_POLICY, *, manual: bool = False, moment: Moment = NOW
+    ) -> None:
         self._policy = policy
+        self._moment = moment
         self._manual = manual
         self._position = 0
         self._speech_end: int | None = None
@@ -172,7 +127,7 @@ class Endpointer:
                 # Words confirm voice that was too short to open the speech by itself.
                 self._speech_end = max(self._speech_end or self._voiced_end, end)
         self._open_text = result.text
-        self._kind = classify(self._text, self._policy.names, self._policy.quick_phrases)
+        self._kind = self._judge(self._text)
         if result.final:
             self._closed_text, self._open_text = self._text, ""
         return self._evaluate()
@@ -211,12 +166,21 @@ class Endpointer:
             return self._decide(Reason.SILENCE)
         return None
 
+    def _judge(self, text: str) -> Kind:
+        kind = classify(text, self._policy.names, self._policy.quick_phrases)
+        meant = self._moment.meaning(text)
+        if meant is Kind.THINKING or (meant is not None and kind is Kind.COMPLETE):
+            return meant
+        return kind
+
     def _hold(self, unheard: int) -> int:
         kind = self._kind
-        if kind is Kind.QUICK and unheard > self._policy.quick_tolerance_ms * SAMPLES_PER_MS:
+        if kind in SHORT and unheard > self._policy.quick_tolerance_ms * SAMPLES_PER_MS:
+            kind = Kind.MOVE
+        if kind is Kind.MOVE and unheard > self._policy.tolerance_ms * SAMPLES_PER_MS:
             kind = Kind.COMPLETE
-        hold = self._policy.hold_ms(kind) * SAMPLES_PER_MS
-        if kind is not Kind.COMPLETE:
+        hold = self._policy.hold_ms(kind, self._moment.situation) * SAMPLES_PER_MS
+        if kind not in (Kind.COMPLETE, Kind.MOVE):
             return hold
         # A speaker who already paused longer in this turn gets more time.
         seen = self._longest_pause + self._policy.adaptive_margin_ms * SAMPLES_PER_MS

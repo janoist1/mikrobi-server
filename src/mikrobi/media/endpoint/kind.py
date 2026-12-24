@@ -43,6 +43,12 @@ class Kind(StrEnum):
     INCOMPLETE = "incomplete"
     QUICK = "quick"
     COMPLETE = "complete"
+    # Only a Moment (policy.py) gives these.
+    SURE = "sure"
+    YES = "yes"
+    NO = "no"
+    MOVE = "move"
+    THINKING = "thinking"
 
 
 def _is_name(word: str, names: frozenset[str]) -> bool:

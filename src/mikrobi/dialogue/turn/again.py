@@ -37,6 +37,19 @@ class Latest:
         """Also what is playing now."""
         self._said: list[_Answer] = []
         self._posed: Spoken | None = None
+        self.last: Spoken | None = None
+        """Whatever was said last, a phrase of ours included."""
+
+    def question(self) -> tuple[str, bool]:
+        """The last sentence of what was said last, if it asks something, and whether it ends a
+        tale. Empty if nobody heard its end."""
+        if self.last is None or self.last.interrupted:
+            return "", False
+        said = self.last.text.rstrip(' "”»)')
+        if not said.endswith("?"):
+            return "", False
+        start = max(said.rfind(mark, 0, -1) for mark in ".!?…")
+        return said[start + 1 :], any(a.tale for a in self._said if a.spoken is self.last)
 
     def open(self, spoken: Spoken, *, tale: bool = False) -> None:
         """It counts only once it is heard, also if that is reported after a cancel."""

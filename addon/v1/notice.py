@@ -10,6 +10,7 @@ from mikrobi.dialogue.turn.capture import Capture
 from mikrobi.dialogue.turn.ports import Cancel, Next, Role, Wire
 from mikrobi.dialogue.turn.turn import Dialogue, Turn
 from mikrobi.media.endpoint.decide import Reason
+from mikrobi.media.endpoint.policy import Moment
 from mikrobi.providers.tts.text import Segment
 
 
@@ -36,7 +37,8 @@ class Notice(Turn[Segment]):
 
     @classmethod
     def of_upload(cls, talk: Dialogue[Segment], wire: Wire, words: str, manual: bool) -> Self:
-        return cls(talk, wire, Capture(talk.clock, talk.listener(manual), manual=manual), words)
+        capture = Capture(talk.clock, talk.listener(manual, Moment()), manual=manual)
+        return cls(talk, wire, capture, words)
 
     async def _converse(self, capture: Capture) -> str:
         capture.connect(_Unheard())

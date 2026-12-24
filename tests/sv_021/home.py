@@ -131,7 +131,7 @@ async def conversation(
             brain,
             Voice[Phrase](Cutter, mouth, SpeechError),
             ears,
-            lambda manual: Endpointer(manual=manual),
+            lambda manual, now: Endpointer(manual=manual, moment=now),
         )
 
     async with connected(

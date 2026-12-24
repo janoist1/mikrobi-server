@@ -7,9 +7,10 @@ from mikrobi.dialogue.game.tags import Tags
 from mikrobi.dialogue.prompt import Prompt, json_bytes
 from mikrobi.dialogue.story.tempo import only_tempo
 from mikrobi.dialogue.turn.again import asks_again, slower
-from mikrobi.dialogue.turn.capture import NO_SPEECH_SAMPLES, Capture, microseconds
+from mikrobi.dialogue.turn.capture import RATE, Capture, microseconds
 from mikrobi.dialogue.turn.history import Activity, History, Recall, Spoken
 from mikrobi.dialogue.turn.intent import Intent, classify
+from mikrobi.dialogue.turn.moment import moment
 from mikrobi.dialogue.turn.plan import Modes, Plan
 from mikrobi.dialogue.turn.ports import (
     Audio,
@@ -37,6 +38,7 @@ from mikrobi.identity.principals import Scope
 from mikrobi.language import pack
 from mikrobi.language.text import words
 from mikrobi.media.endpoint.decide import Reason, Window
+from mikrobi.media.endpoint.policy import Moment
 from mikrobi.sessions.core.ports import Clock, Fence, wait_until
 from mikrobi.sessions.core.session import Session
 
@@ -67,13 +69,14 @@ class Dialogue[S: Segment]:
         gateway: Gateway,
         voice: Voice[S],
         recognize: Recognize,
-        listener: Callable[[bool], Listener],
+        listener: Callable[[bool, Moment], Listener],
         recall: Recall = tuple,
         persona: str = pack.prompt.PERSONA,
         modes: Modes | None = None,
         tools: Tools | None = None,
     ) -> None:
         """`listener` makes the endpoint decision of one upload. True means manual.
+        The Moment tells how long to wait (moment.py).
 
         `recall` tells what was said before, at the start of each conversation.
         `modes` has what a conversation agreed on that began on an older session.
@@ -109,7 +112,15 @@ class Dialogue[S: Segment]:
 
     def listen(self, wire: Wire, *, manual: bool, called: int = 0) -> "Turn[S]":
         """`called` samples of the upload are from before a wake phrase was recognized."""
-        capture = Capture(self.clock, self.listener(manual), manual=manual, called=called)
+        now = moment(self.modes, self.history)
+        no_speech = now.first_word_ms * RATE // 1000
+        capture = Capture(
+            self.clock,
+            self.listener(manual, now),
+            manual=manual,
+            called=called,
+            no_speech=no_speech,
+        )
         return Turn(self, wire, capture)
 
     def greet(self, wire: Wire) -> "Turn[S]":
@@ -254,7 +265,13 @@ class Turn[S: Segment]:
         if not words(text):
             return self._wire.turn_end(Outcome.EMPTY, self._after_empty(capture))
         talk.wordless = 0
+        thinks = pack.pauses.only_thinks(text)
+        if thinks and not capture.manual:
+            return self._wire.turn_end(Outcome.EMPTY, Next.LISTEN)
         self._wire.transcript(text)
+        if thinks and talk.modes.game.running:
+            self._wire.answers("")
+            return await self._phrase(Role.ANSWER, pack.replies.THINK, Next.IDLE)
         following = Next.IDLE if capture.manual else Next.LISTEN
         intent = classify(text, first=not talk.history.started)
         if intent is Intent.CALL:
@@ -307,7 +324,7 @@ class Turn[S: Segment]:
         """Noise may not end the listening before the time that silence would get."""
         talk = self._talk
         used = talk.wordless + capture.samples
-        again = talk.wordless == 0 or used < NO_SPEECH_SAMPLES
+        again = talk.wordless == 0 or used < capture.no_speech
         if capture.manual or not capture.speech or not again:
             talk.wordless = 0
             return Next.IDLE
@@ -513,6 +530,7 @@ class Turn[S: Segment]:
         return audible and await self._reply(role, script, spoken.progress) > 0
 
     def _script(self, spoken: Spoken) -> Script[S]:
+        self._talk.modes.latest.last = spoken
         return Script(self._speaker, self._wire, self._signal, spoken)
 
     async def _reply(self, role: Role, script: Script[S], progress: Callable[[int], None]) -> int:

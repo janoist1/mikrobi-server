@@ -180,7 +180,7 @@ def open_talk(
         providers.gateway,
         Voice(Segmenter, synthesizer, SpeechError),
         recognize,
-        lambda manual: Endpointer(providers.policy, manual=manual),
+        lambda manual, now: Endpointer(providers.policy, manual=manual, moment=now),
         recall,
         persona,
         modes,

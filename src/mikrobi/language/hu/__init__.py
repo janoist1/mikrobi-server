@@ -9,6 +9,7 @@ from mikrobi.language.hu import home as home
 from mikrobi.language.hu import memory as memory
 from mikrobi.language.hu import notices as notices
 from mikrobi.language.hu import numbers as numbers
+from mikrobi.language.hu import pauses as pauses
 from mikrobi.language.hu import prompt as prompt
 from mikrobi.language.hu import replies as replies
 from mikrobi.language.hu import requests as requests

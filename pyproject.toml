@@ -98,14 +98,17 @@ branch_modules = [
     "src/mikrobi/dialogue/turn/capture.py",
     "src/mikrobi/dialogue/turn/history.py",
     "src/mikrobi/dialogue/turn/intent.py",
+    "src/mikrobi/dialogue/turn/moment.py",
     "src/mikrobi/dialogue/turn/plan.py",
     "src/mikrobi/dialogue/turn/speech.py",
     "src/mikrobi/dialogue/turn/turn.py",
+    "src/mikrobi/language/hu/digits.py",
     "src/mikrobi/language/hu/endpoint.py",
     "src/mikrobi/language/hu/grammar.py",
     "src/mikrobi/language/hu/home.py",
     "src/mikrobi/language/hu/memory.py",
     "src/mikrobi/language/hu/numbers.py",
+    "src/mikrobi/language/hu/pauses.py",
     "src/mikrobi/language/hu/volume.py",
     "src/mikrobi/language/hu/weather.py",
     "src/mikrobi/language/request.py",
@@ -119,6 +122,7 @@ branch_modules = [
     "src/mikrobi/identity_migration/storage.py",
     "src/mikrobi/media/endpoint/decide.py",
     "src/mikrobi/media/endpoint/kind.py",
+    "src/mikrobi/media/endpoint/policy.py",
     "src/mikrobi/media/output/pace.py",
     "src/mikrobi/media/output/stream.py",
     "src/mikrobi/memory/asked/asked.py",
@@ -295,8 +299,8 @@ critical_patterns = [
 "mikrobi.media" = ["collections.deque", "math.isfinite", "time.monotonic"]
 "mikrobi.media.codec" = ["collections.abc.Callable", "dataclasses.dataclass", "mikrobi.__init__"]
 "mikrobi.media.endpoint" = [
-    "collections.abc.Iterable", "dataclasses.dataclass", "enum.StrEnum", "mikrobi.__init__",
-    "mikrobi.language", "typing.Protocol",
+    "collections.abc.Callable", "collections.abc.Iterable", "dataclasses.dataclass",
+    "enum.StrEnum", "mikrobi.__init__", "mikrobi.language", "typing.Protocol",
 ]
 # Nothing of the server, so that a pack holds words and grammar only.
 "mikrobi.language" = [

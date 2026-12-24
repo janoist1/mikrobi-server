@@ -27,6 +27,7 @@ code is its state, and each step runs only after the one before it returned:
 
     capture  -> close the upload -> recognize -> transcript -> intent
     empty    -> turn_end(empty)                               no reply
+    "wait", "I am thinking" -> turn_end(empty, listen)        no reply, nothing is lost by it
     call     -> "Yes?"             -> turn_end(ok, listen)    no model
     farewell -> "All right, bye!"  -> turn_end(ok, sleep)     no model
     stop     -> "All right."       -> turn_end(ok, idle)      no model, the conversation stays
@@ -44,7 +45,11 @@ A yes or no to a tool comes before the plan. Such an answer changes neither the 
 that it comes between, and what a tool says is never a part of a tale (SV-032). If the model used
 a tool and also wrote words and a report, the report counts. Otherwise an open riddle stays open.
 
-`next` is idle instead of listen after a manual upload.
+`next` is idle instead of listen after a manual upload. Nothing but "wait" in one goes to the
+model as before, but in a game it gets a kind sentence, and the question stays open.
+
+How long a silence ends an upload depends on what was said last and on the running game
+(moment.py, SV-083). The numbers are in media/endpoint/policy.py.
 
 Invariants
     Only the session decides who is live. Nothing here keeps a second copy.
@@ -101,7 +106,8 @@ device reports new played samples, also in a late `cancelled`. One without a sou
 active() takes the time of a resumed conversation, before the first turn.
 
 Every ending is defined
-    No speech in 8 s of upload      listen_close(timeout), turn_end(empty, idle)
+    No speech in 8 s of upload      listen_close(timeout), turn_end(empty, idle). 15 s in a
+                                    game, also in the next line
     Speech without words            turn_end(empty, listen), idle once such uploads
                                     in a row make 8 s, but not after the first one
     Upload 2 s behind the clock     cancel(timeout)

@@ -25,4 +25,7 @@ replace the open segment and a final closes it. Text is NFC. Heard.end is
 where its last recognized word ends, never how far audio was fed. Otherwise
 revised partials push the speech end into the silence and unheard words count
 as covered.
+
+policy.py has all holds in one table, by the words and by the situation of the talk. Give the
+Moment that the dialogue names at the start of the upload. Without one it is ordinary talk.
 """

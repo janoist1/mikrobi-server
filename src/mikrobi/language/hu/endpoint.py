@@ -45,18 +45,21 @@ GREETINGS = frozenset(
         "napot", "reggelt", "estét", "kedves", "te",
     }
 )  # fmt: skip
+OPEN_NUMBERS = ("tizen", "huszon")  # "huszon ... három"
 # People think in the middle: "..., hogy a kutyám neve ... Bodri".
 REMEMBER = "jegyezd meg"
 
 
-def _is_hesitation(word: str) -> bool:
+def is_hesitation(word: str) -> bool:
     """ "ö", "őő", "hm", "hmm" and "mm", but no single consonant."""
     return not word.strip("öő") or (len(word) >= 2 and not word.removeprefix("h").strip("m"))
 
 
 def leaves_open(last: str, before: str) -> bool:
     """Whether a sentence with this last word goes on. `before` is the word before it, or empty."""
-    if last in OPEN_WORDS or last in FILLERS or last in OPEN_VERBS or _is_hesitation(last):
+    if last in OPEN_WORDS or last in FILLERS or last in OPEN_VERBS or is_hesitation(last):
+        return True
+    if last.endswith(OPEN_NUMBERS):
         return True
     if last == "meg":
         return before not in PARTICLE_VERBS

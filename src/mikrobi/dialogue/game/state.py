@@ -53,6 +53,11 @@ class Game:
     def running(self) -> bool:
         return self._open is not None
 
+    @property
+    def open(self) -> Tag | None:
+        """The question that waits for an answer, with its solution."""
+        return self._open
+
     def stopped_by(self, text: str) -> bool:
         return self.running and stops(text) and not self.may_solve(text)
 

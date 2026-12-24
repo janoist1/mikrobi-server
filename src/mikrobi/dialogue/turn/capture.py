@@ -26,11 +26,21 @@ class Capture:
     looks like silence. Audio that comes before the recognizer waits for it.
     The first `called` samples hold the end of the wake phrase. Their sound is no
     speech, so the time to start a question does not run out. Words in them count.
+    `no_speech` samples without any voice end the upload.
     """
 
-    def __init__(self, clock: Clock, listener: Listener, *, manual: bool, called: int = 0) -> None:
+    def __init__(
+        self,
+        clock: Clock,
+        listener: Listener,
+        *,
+        manual: bool,
+        called: int = 0,
+        no_speech: int = NO_SPEECH_SAMPLES,
+    ) -> None:
         self.manual = manual
         self._called = called
+        self.no_speech = no_speech
         self.end: Endpoint | None = None
         self.samples = 0
         self.voiced_samples = 0
@@ -88,7 +98,7 @@ class Capture:
             if end := self._listener.vad(window.start, window.end, voiced):
                 return end
         # A voiced run may be the start of the first word.
-        if self.manual or self.speech or self._run or self.samples < NO_SPEECH_SAMPLES:
+        if self.manual or self.speech or self._run or self.samples < self.no_speech:
             return None
         return Endpoint(Reason.LIMIT, Kind.EMPTY, self.samples, None)
 

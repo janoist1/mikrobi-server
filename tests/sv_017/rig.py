@@ -132,7 +132,7 @@ class Rig:
         voice = Voice[Phrase](Cutter, self.mouth, SpeechError)
         self.talk = Dialogue(
             self.session, self.clock, jobs, SCOPE, self.brain, voice, self.ears,
-            lambda manual: Endpointer(manual=manual),
+            lambda manual, now: Endpointer(manual=manual, moment=now),
         )  # fmt: skip
 
     # The robot's side of the network

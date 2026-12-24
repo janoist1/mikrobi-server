@@ -140,6 +140,10 @@ class History:
         """
         return self.own() or tuple((r.question, r.own) for r in self._replies if r.text)
 
+    def asked(self, last: int) -> tuple[str, ...]:
+        """The latest questions of the present conversation that got a reply."""
+        return tuple(reply.question for reply in self._replies if reply.text)[-last:]
+
     def clear(self) -> None:
         """Also what is playing now. The next turn recalls it, if it is still stored then."""
         self.started = False

@@ -151,7 +151,7 @@ class Speech:
             _Gateway(providers.gateway),
             Voice(Segmenter, _Synthesizer(metered), SpeechError),
             recognize,
-            lambda manual: Endpointer(providers.policy, manual=manual),
+            lambda manual, now: Endpointer(providers.policy, manual=manual, moment=now),
         )
 
     @property
