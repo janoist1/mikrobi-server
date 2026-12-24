@@ -48,6 +48,10 @@ async def test_a_finished_day_is_paid_for_once(home: Home) -> None:
     assert [place for place, _ in model.asked] == [ONE]
 
 
+async def test_a_device_that_was_switched_is_no_memory() -> None:
+    assert "lámpát, fűtést vagy más eszközt" in SYSTEM
+
+
 async def test_the_day_of_the_household_decides(home: Home) -> None:
     async with home.start() as run:
         run.say("a", "Jó éjt!")

@@ -25,6 +25,8 @@ Az való bele, amire hetek múlva is jó emlékezni: mi történt a családdal, 
 derül ki, ki beszélt, ne találgass.
 Hagyd ki a köszönést, a csevegést, az időjárást, a félreértéseket, a titkokat, a jelszavakat, a \
 címeket, a telefonszámokat és az egészségi adatokat.
+Azt is hagyd ki, hogy a robot lámpát, fűtést vagy más eszközt kapcsolt, állított vagy mért: ez \
+holnapra már nem igaz.
 Ha nincs ilyen, csak ennyit írj: {NOTHING}"""
 
 type Ask = Callable[[Place, str, str], Coroutine[Any, Any, str]]

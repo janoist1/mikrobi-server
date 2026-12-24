@@ -132,8 +132,8 @@ def open_talk(
     `hand` is that of this scope on the devices of its household, if it has any.
     """
     providers, trial = chosen.providers, chosen.trial
-    commands = (Source(0, hand.phrases, scope),) if hand else ()
-    phrases = rank(scope, (*providers.phrases, *commands))
+    devices = (Source(0, hand.phrases, scope),) if hand else ()
+    phrases = rank(scope, (*providers.phrases, *devices))
 
     def recognize(session: Session, fence: Fence) -> Recognition:
         recognizer = providers.recognizer(session, clock, fence)

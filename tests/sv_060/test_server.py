@@ -18,6 +18,7 @@ from addon.v1.house import ZONE
 from addon.v1.providers import ANSWER, QUESTION, Chosen, Open
 from mikrobi.dialogue.prompt import Prompt
 from mikrobi.dialogue.turn.history import EARLIER, History, json_bytes
+from mikrobi.dialogue.turn.ports import ToolCall
 from mikrobi.memory.context.commands import FORGOTTEN
 from mikrobi.memory.context.digest import SYSTEM, Ask, Refused
 from mikrobi.memory.context.family import FACTS, NOTES, Context, Forgotten
@@ -252,7 +253,7 @@ async def test_an_errand_tells_what_was_sent() -> None:
         await broken(PLACE, "rules", "text")
 
     class Closed:
-        async def stream(self, *_: object) -> object:
+        async def stream(self, *_: object) -> tuple[ToolCall, ...]:
             raise ValueError
 
     with pytest.raises(Refused):

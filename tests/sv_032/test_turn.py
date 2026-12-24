@@ -233,6 +233,44 @@ async def test_a_reply_about_the_tempo_gives_the_question_up() -> None:
         assert switch.said == ["settles", "forget"]
 
 
+@pytest.mark.parametrize("cut", [False, True])
+async def test_an_order_to_the_memory_gives_the_question_up(cut: bool) -> None:
+    async with conversation() as rig:
+        switch = equipped(rig)
+
+        async def obey() -> str:
+            await asyncio.sleep(3600 if cut else 0)
+            return "Megjegyeztem."
+
+        rig.talk.command = lambda text: obey() if text.startswith("Jegyezd") else None
+        await say(rig, "Kapcsold!", calls=(CALL,))
+        switch.said.clear()
+        await rig.ask("Jegyezd meg, hogy szeretem a sajtot!")
+        await rig.run(SECOND)
+        if cut:
+            rig.robot.act("cancel", reason="button")
+        await rig.run()
+        assert set(switch.said) == {"forget"} and len(switch.ran) == 1
+        assert ("Megjegyeztem." in rig.mouth.said) is not cut
+
+
+async def test_old_notes_give_way_to_the_functions() -> None:
+    async with conversation() as rig:
+        switch = equipped(rig)
+        rooms: list[int] = []
+
+        def about(room: int) -> str:
+            rooms.append(room)
+            return "a" * (room - 2)
+
+        rig.talk.history.about = about
+        await say(rig, "Kapcsold fel!", calls=(CALL,))
+        switch.size = 2_560
+        await say(rig, "Kapcsold fel!", calls=(CALL,))
+        assert rig.brain.offered == switch.functions and len(switch.ran) == 2
+        assert rooms[0] - rooms[1] == 2_460, "the notes get what the functions leave"
+
+
 async def test_only_the_heard_words_reach_the_tool() -> None:
     """Not the note, the tale or the stored turns that the model reads beside them."""
     async with conversation() as rig:
