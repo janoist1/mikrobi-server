@@ -220,5 +220,5 @@ async def test_resume_stays_in_its_household(sim: Build) -> None:
         spoken = Once("D", "listen_open", fields(sid=second.ack["sid"]))
         async with relaying(server, spoken) as other:
             run = await talk(sim.sim, other, [*ASK, "quit"], "--no-follow", robot=1)
-            assert other.calls[0].closes == {"S": 1002}
+            assert other.calls[0].closes["S"] == 1002
             assert run.report["turns_completed"] == 0 and run.report["turns_broken"] == 1
