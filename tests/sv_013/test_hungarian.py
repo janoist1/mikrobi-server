@@ -24,6 +24,8 @@ EXAMPLES = {
     Kind.VOCATIVE: ["Robika!", "Mikrobi,", "helló Robika", "Hali, robot…", "Jó napot, mikrob"],
     Kind.QUICK: ["stop", "  CSEND!", "Viszlát."],
     Kind.INCOMPLETE: [
+        "Jegyezd meg.", "Jegyezd meg, hogy a kutyám neve",
+        "Robi, jegyezd meg, hogy a kutyám neve Bodri.",
         "rajzolj egy", "Mikrobi, rajzolj egy", "rajzolj egy, Robika", "Rajzolj egy.",
         "azt kérem, hogy", "holnap tudnál", "Csend,", "egy piros…", "hosszú-", "ő öö", "hát hm",
         "ez mmm", "a sárkány meg", "Robika meg", "holnap mikor", "Robika, ki", "Mi, Robika",
