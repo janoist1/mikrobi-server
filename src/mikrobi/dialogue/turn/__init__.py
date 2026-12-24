@@ -30,6 +30,7 @@ code is its state, and each step runs only after the one before it returned:
     call     -> "Igen?"            -> turn_end(ok, listen)    no model
     farewell -> "Rendben, szia!"   -> turn_end(ok, sleep)     no model
     command  -> what it answers    -> turn_end(ok, listen)    no model
+    command with GoOn -> the next part of the tale, if there is one, in place of what it answers
     question -> [filler] -> answer -> turn_end(ok, listen)
     tempo    -> "Jó, lassítok."   -> turn_end(ok, listen)    no model
     a yes or no to what a tool asked back is a question that needs no model
@@ -52,7 +53,8 @@ Invariants
     `talk.command` judges each question first. Its work runs inside the turn, so a cancel
     can come before or after its effect. Neither the command nor its answer enters the
     history, and no Plan is made for it: an open riddle stays open, and a tale can go on
-    after it.
+    after it. Only for GoOn ("folytasd hangosabban") the same turn goes on with the tale, as if
+    its `question` alone had been asked.
     A tool gives its question up unless the device has played it and the next reply that
     is not one of our phrases answers it. So a command gives it up as well.
     At most one filler per turn, only while no segment of the answer exists

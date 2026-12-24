@@ -8,6 +8,7 @@ from mikrobi.dialogue.game.tags import Kind
 from mikrobi.dialogue.prompt import PERSONA_BYTES, Prompt
 from mikrobi.dialogue.turn.history import json_bytes
 from mikrobi.dialogue.turn.plan import Modes
+from mikrobi.dialogue.turn.ports import GoOn
 from mikrobi.dialogue.turn.turn import FAREWELLS, TEXT_BYTES
 from mikrobi.memory.asked.asked import KEEP, Asked, recorded
 from mikrobi.providers.gateway import client
@@ -67,6 +68,22 @@ async def test_a_reply_that_is_only_a_report_is_no_failure() -> None:
         assert rig.robot.flow[-1] == "turn_end:ok:listen"
         await say(rig, "Hány óra van?", "[[vége|||jó]]")
         assert rig.robot.flow[-1] == "turn_end:failed:idle", "nobody asked for a report"
+
+
+async def test_a_louder_voice_leaves_the_riddle_open() -> None:
+    """ "Folytasd hangosabban" goes on with a tale only."""
+
+    async def louder() -> GoOn:
+        return GoOn("Folytasd!", "Rendben, hetven százalék.")
+
+    async with conversation() as rig:
+        rig.talk.command = lambda text: louder() if "hangosabban" in text else None
+        await say(rig, PLAY, HAT)
+        await say(rig, "Folytasd hangosabban!")
+        assert len(rig.brain.prompts) == 1 and rig.talk.modes.game.running
+        assert "".join(rig.mouth.said[-2:]).endswith("hetven százalék.")
+        await say(rig, "Sapka!", BED)
+        assert "«sapka»" in rig.brain.prompts[1].note
 
 
 async def test_a_riddle_that_was_cut_off_is_not_the_open_one() -> None:

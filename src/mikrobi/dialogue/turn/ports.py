@@ -148,7 +148,18 @@ class Recognition(Protocol):
 type Functions = tuple[dict[str, object], ...]
 type Recognize = Callable[[Session, Fence], Recognition]
 
-type Command = Callable[[str], Coroutine[Any, Any, str] | None]
+
+@dataclass(frozen=True, slots=True)
+class GoOn:
+    """The command is done, and the same sentence asks for the next part of a tale."""
+
+    question: str
+    """What asks for it, without the command."""
+    answer: str
+    """What to say if there is no tale to go on with."""
+
+
+type Command = Callable[[str], Coroutine[Any, Any, str | GoOn] | None]
 """Judges a question before the model gets it, without waiting. None if it is no command.
 Otherwise the work, whose result is the whole spoken answer. It handles its own failures."""
 

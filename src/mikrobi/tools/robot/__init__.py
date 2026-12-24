@@ -9,5 +9,6 @@ Invariants
 * A change is absolute on the wire. The robot is asked for its present volume first. That read is
   also the readback of a change whose outcome nobody knows (contracts/tools/base).
 * What is said afterwards is what the robot has reported, never what was only asked for.
+* "Folytasd hangosabban" also goes on with a tale (GoOn), but only if the volume is as asked.
 * A robot without the tool gets an answer that tells how it is done by hand.
 """

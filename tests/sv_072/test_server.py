@@ -134,6 +134,65 @@ async def test_a_tale_goes_on_at_the_new_volume(
         assert "«Volt egy róka.»" in prompts[1].note
 
 
+@pytest.mark.parametrize("reconnects", [False, True])
+@pytest.mark.parametrize("both", ["Folytasd hangosabban!", "Hangosabban, és folytasd a mesét!"])
+async def test_one_sentence_turns_it_up_and_goes_on_with_the_tale(
+    both: str,
+    reconnects: bool,
+    loopback_tls: Tls,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    prompts: list[Prompt] = []
+    said = scripted(prompts, TELL, both, both, reply=("Volt egy róka.",))
+    async with lab(loopback_tls, monkeypatch, providers=said, data=tmp_path / "data") as room:
+        robot = await equipped(room, "status", "volume")
+        await turn(room, robot)
+        if reconnects:
+            assert await again(room, robot) == "context"
+            robot.tell("capabilities", revision=1, tools=["status", "volume"])
+            await room.rest()
+        for level in (60, 80):  # The second one goes on with what the first one told.
+            robot.log.clear()
+            assert await turn(room, robot) == "idle"
+            assert calls(robot) == [("status", {}), ("volume", {"level": level})]
+            assert (
+                captions(robot) == ["Volt egy róka."]
+                and robot.last("reply_begin")["kind"] == "story"
+            )
+        assert len(prompts) == 3 and all(prompt.tale for prompt in prompts)
+        assert "«Volt egy róka.»" in prompts[1].note
+        assert "hangosabban" not in prompts[1].text.lower() + prompts[2].context.lower()
+
+
+async def test_without_a_tale_only_the_volume_changes(
+    loopback_tls: Tls, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prompts: list[Prompt] = []
+    said = scripted(prompts, "Folytasd hangosabban!", "Mondd még egyszer hangosabban!")
+    async with lab(loopback_tls, monkeypatch, providers=said) as room:
+        robot = await equipped(room, "status", "volume")
+        await turn(room, robot)
+        await turn(room, robot)
+        assert captions(robot) == ["Rendben, hatvan százalék.", "Rendben, nyolcvan százalék."]
+        assert prompts == []
+
+
+async def test_a_tale_waits_if_the_volume_did_not_change(
+    loopback_tls: Tls, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prompts: list[Prompt] = []
+    said = scripted(prompts, TELL, "Folytasd hangosabban!", GO_ON, reply=("Volt egy róka.",))
+    async with lab(loopback_tls, monkeypatch, providers=said) as room:
+        robot = await equipped(room)
+        await turn(room, robot)
+        robot.log.clear()
+        await turn(room, robot)
+        assert " ".join(captions(robot)) == speech.HAND_VOLUME and len(prompts) == 1
+        await turn(room, robot)
+        assert prompts[1].tale
+
+
 async def test_a_lost_connection_ends_the_wait(
     loopback_tls: Tls, monkeypatch: pytest.MonkeyPatch
 ) -> None:

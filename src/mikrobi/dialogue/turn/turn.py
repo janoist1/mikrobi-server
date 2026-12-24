@@ -17,6 +17,7 @@ from mikrobi.dialogue.turn.ports import (
     Functions,
     Gateway,
     GatewayError,
+    GoOn,
     Listener,
     Next,
     Outcome,
@@ -263,6 +264,14 @@ class Turn[S: Segment]:
             talk.drop_question()
             answer = await work
             talk.history.started = True
+            if isinstance(answer, GoOn):
+                plan = talk.modes.go_on(answer.question, talk.history.exchanges())
+                if plan is not None:  # The tale itself sounds at the new volume.
+                    self._speaker.style = plan.style
+                    return await self._answer(
+                        answer.question, plan, hurry, following, settled=False
+                    )
+                answer = answer.answer
             return await self._canned(Role.ANSWER, (answer,), following)
         # Our question was the latest thing said, so a yes or no is for it and not for a game.
         settled = talk.tools is not None and talk.tools.settles(text)

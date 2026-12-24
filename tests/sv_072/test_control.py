@@ -2,6 +2,7 @@
 
 import pytest
 
+from mikrobi.dialogue.turn.ports import GoOn
 from mikrobi.tools.robot import speech
 from mikrobi.tools.robot.control import State, commands
 
@@ -32,10 +33,16 @@ class Hands:
         return level if self.answers else None
 
 
-async def said(robot: Hands | None, text: str) -> str:
+async def done(robot: Hands | None, text: str) -> str | GoOn:
     work = commands(lambda: robot)(text)
     assert work is not None
     return await work
+
+
+async def said(robot: Hands | None, text: str) -> str:
+    answer = await done(robot, text)
+    assert isinstance(answer, str)
+    return answer
 
 
 async def test_a_step_starts_from_what_the_robot_has_now() -> None:
@@ -101,3 +108,22 @@ async def test_a_robot_that_cannot_do_it_tells_how_it_is_done_by_hand() -> None:
         assert await said(nobody, "hangosabban") == speech.HAND_VOLUME
         assert await said(nobody, "mennyi az akkud") == speech.HAND_BATTERY
     assert robot.asked == []
+
+
+async def test_half_and_nothing_are_levels() -> None:
+    robot = Hands(80)
+    assert await said(robot, "Fél hangerőt kérek!") == "Rendben, ötven százalék."
+    assert await said(robot, "hangerő nulla") == "Rendben, tíz százalék."
+    assert await said(robot, "hangerő 0") == speech.BOTTOM
+
+
+async def test_going_on_waits_for_the_volume() -> None:
+    robot = Hands(50)
+    tale = GoOn("Folytasd a mesét!", "Rendben, hetven százalék.")
+    assert await done(robot, "hangosabban, és folytasd a mesét") == tale
+    robot.now = State(100)
+    assert await done(robot, "folytasd hangosabban") == GoOn("Folytasd!", speech.TOP)
+    robot.obeys = robot.answers = False
+    assert await done(robot, "folytasd halkabban") == speech.FAILED
+    robot.tools = set()
+    assert await done(robot, "folytasd halkabban") == speech.HAND_VOLUME

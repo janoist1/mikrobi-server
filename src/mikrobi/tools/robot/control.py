@@ -4,6 +4,8 @@ from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from mikrobi.dialogue.turn.ports import Command, GoOn
+
 from .speech import (
     FAILED,
     HAND_BATTERY,
@@ -16,6 +18,7 @@ from .speech import (
     changed,
     charge,
     find,
+    goes_on,
     loudness,
     same,
 )
@@ -42,8 +45,8 @@ class Hands(Protocol):
         ...
 
 
-def commands(hands: Callable[[], Hands | None]) -> Callable[[str], Coroutine[Any, Any, str] | None]:
-    async def obey(asked: Request) -> str:
+def commands(hands: Callable[[], Hands | None]) -> Command:
+    async def obey(asked: Request, then: str) -> str | GoOn:
         robot = hands()
         if robot is None or not robot.can("volume" if isinstance(asked, Volume) else "status"):
             return HAND_BATTERY if isinstance(asked, Battery) else HAND_VOLUME
@@ -58,15 +61,17 @@ def commands(hands: Callable[[], Hands | None]) -> Callable[[str], Coroutine[Any
             return loudness(state.level)
         level = asked.target(state.level)
         if level == state.level:
-            return same(level)
+            return GoOn(then, same(level)) if then else same(level)
         now = await robot.set_volume(level)
         if now is None:  # It may have done it all the same.
             state = await robot.state()
             now = level if state is not None and state.level == level else None
-        return FAILED if now is None else changed(now)
+        if now is None:
+            return FAILED
+        return GoOn(then, changed(now)) if then else changed(now)
 
-    def command(text: str) -> Coroutine[Any, Any, str] | None:
+    def command(text: str) -> Coroutine[Any, Any, str | GoOn] | None:
         asked = find(text)
-        return None if asked is None else obey(asked)
+        return None if asked is None else obey(asked, goes_on(text))
 
     return command

@@ -81,9 +81,9 @@ class Modes:
         if self.stops(question):
             return Plan(self.tempo.style(tale=False), say=self.game.result())
         changed = self.tempo.adjust(question, playing=self.game.running)
+        if (tale := self.go_on(question, exchanges)) is not None:
+            return tale
         talked = [exchanges[at] for at in _talked(exchanges)]
-        if tale := told(question, talked):
-            return self._tale(GO_ON.format(told=excerpt(tale)))
         if asks_tale(question):
             return self._tale(TALE)
         say = changed if only_tempo(question) else ()
@@ -91,6 +91,11 @@ class Modes:
         playing = not say and (self.game.running or about(question, answer))
         note = self.game.note() if playing else ""
         return Plan(self.tempo.style(tale=False), note=note, say=say, game=playing)
+
+    def go_on(self, question: str, exchanges: Exchanges) -> Plan | None:
+        """The next part of a tale, or None if `question` goes on with none. Then nothing changes."""
+        tale = told(question, [exchanges[at] for at in _talked(exchanges)])
+        return self._tale(GO_ON.format(told=excerpt(tale))) if tale else None
 
     def _tale(self, note: str) -> Plan:
         self.game.end()
