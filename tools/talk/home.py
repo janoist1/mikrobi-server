@@ -104,8 +104,8 @@ def require_address(address: str, port: int) -> None:
 
 def announce(unmetered: bool, devices: tuple[str, ...]) -> None:
     switched = (
-        f"The robot can reach these in the smart home: {', '.join(devices)}. The recognizer and the "
-        "model get their names too."
+        f"The robot can reach these in the smart home: {', '.join(devices)}.\n"
+        "The recognizer and the model get their names too."
         if devices
         else "The robot switches nothing in the house."
     )
