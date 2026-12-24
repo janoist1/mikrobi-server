@@ -15,7 +15,7 @@
 ## Ports and rights
 
 - **8770** is the robot's TLS port, the same number on the host and in `server.toml`, because the robot names it in each request. Do not change it in the add-on's network settings.
-- **8099** is the status page and the health. It is not published, and only the Supervisor's fixed address gets an answer. The page has numbers and fixed words, and nothing can be changed there.
+- **8099** is the [owner's page](#the-owners-page) and the health. It is not published, and only the Supervisor's fixed address gets an answer.
 - No host network, no privileges, no access to the Supervisor or Home Assistant. The process reads options and files as root, gives root up for good and then serves.
 
 ## Build the folder
@@ -31,6 +31,18 @@ The Supervisor builds the image on the host. No registry is involved.
 The add-on's configuration folder needs `server.toml`, `ca.crt`, `server.crt` and `server.key`, as [folder.py](../../tools/talk/folder.py) describes them. `address` is the host's fixed address in the home network, `port` is 8770. The firmware has to be built with the same `server.toml` and `ca.crt`. Optional: `persona.txt`, and `home.toml` of [home-assistant.md](home-assistant.md). Its token goes into the option `home_token`, not into a file. From the add-on, Home Assistant is `http://homeassistant:8123`.
 
 They are read at each start, so a change needs a restart. What is wrong is told in the log in Hungarian, without the value.
+
+## The owner's page
+
+**Mikrobi** in the side bar of Home Assistant. It is plain HTML without scripts and works on a phone.
+
+- **Állapot**: each robot with its state, version, volume and battery, the spend of the day, faults since the start, and which settings are filled in. Any user of Home Assistant who gets to the ingress can see this.
+- **Beszélgetések**: what was said, by robot and day, with a search. One turn, one day or everything can be deleted.
+- **Amire emlékszik**: the facts and the notes on days. Each can be corrected or deleted.
+
+The last two are closed for everybody until an administrator writes the ID of a user into `page_users`. The page shows a user's own ID when it refuses, so: open **Beszélgetések**, copy the ID, save it in the options, restart the add-on. Home Assistant hides the panel from others, but it lets any signed-in user open an ingress and does not tell the add-on who is an administrator.
+
+A deletion is final, except in a backup.
 
 ## The day limit
 
@@ -62,7 +74,6 @@ A backup stops the add-on while it runs, so the database is whole. It contains w
 1. **A model gateway.** It has to be reachable by HTTPS with a certificate that a public authority issued, and report its usage. One in another add-on over plain HTTP is refused, because question and key would be readable on the way. Allowing the internal network of the host is a decision about security, and not made.
 2. **Tunnel.** The robot trusts only its own `ca.crt` and connects to a numeric address. So this works in the home network, not behind a tunnel that shows a certificate of its own. SV-050 owns that.
 3. **Certificate.** Nobody warns before `server.crt` ends. From that day the robot does not connect, and a restarted add-on does not start. A new certificate from the same `ca.crt` needs no new firmware.
-4. **Looking at the memory.** `tools.talk.memory` runs on the Mac and cannot reach this data. By voice "felejtsd el" works.
-5. **More than one robot.** One T25S, household `h1`.
-6. **Alarm.** The Supervisor restarts a server that hangs only if its watchdog is switched on for the add-on. Nobody is told.
-7. **Restore.** A restore onto another host was never tried.
+4. **More than one robot.** One T25S, household `h1`.
+5. **Alarm.** The Supervisor restarts a server that hangs only if its watchdog is switched on for the add-on. Nobody is told.
+6. **Restore.** A restore onto another host was never tried.

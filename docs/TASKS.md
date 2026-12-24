@@ -721,7 +721,7 @@ Define versioned isolated trial and eventual production route bundles for device
 
 **Own** `addon/supervisor/`
 
-**Status** Package, day limit, status page and CI check implemented, see [evidence](evidence/SV-051.md) and [how it runs](ops/supervisor.md). Never built or run under a real Supervisor.
+**Status** Package, day limit, status page and CI check implemented, see [evidence](evidence/SV-051.md) and [how it runs](ops/supervisor.md). The arm64 image was built and smoke-tested in hosted CI. It has never run under a real Supervisor or on the Pi.
 
 Build the HA Supervisor manifest, separate slug/data volume/options schema, private ingress listener, health metadata and restricted service permissions. Package the ARM64 candidate for an isolated Supervisor test.
 
@@ -768,6 +768,8 @@ Add schema versions, single SQLite writer, transaction journal, household and de
 **Needs** SV-005, SV-022, SV-051 · **Lane** Admin
 
 **Own** `src/mikrobi/admin/shell/`
+
+**Status** Implemented in `addon/supervisor/`, beside the ingress of SV-051, without timings of turns, see [evidence](evidence/SV-026.md). Never opened through a real Supervisor.
 
 Build private ingress routes and authorization/mutation checks, device/connection status, timings, numeric diagnostic summaries and masked settings.
 
@@ -870,6 +872,8 @@ Restore authorized enrollment review, playback, correction, cluster assignment, 
 **Needs** SV-026, SV-027, SV-060 · **Lane** Admin
 
 **Own** `src/mikrobi/admin/people/history/`
+
+**Status** Conversations, facts and notes implemented with SV-026, see [evidence](evidence/SV-026.md). Making the notes of a day anew is not on the page, and speakers wait for SV-062.
 
 Build history, family and digest workflows in private ingress. Voice review is owned by SV-062.
 

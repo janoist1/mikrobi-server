@@ -141,6 +141,8 @@ async def test_a_day_of_a_robot(
         assert "<script" not in parent.text and "<img" not in parent.text
         assert "Kérdés: Hallasz? Mikrobi: (nem hallatszott)" in parent.shown
         assert "régen" not in parent.text and "roboté" not in parent.text
+        assert re.findall('value="(h[^"]*)"(?: selected)?>', parent.text)[:2] == ["h1d1", "h1d2"]
+        assert "h2d1" not in parent.text
         day = f"{old:%Y-%m-%d}"
         await parent.get(f"conversations?robot=h1d1&day={day}")
         assert f"{day} {old:%H:%M} Kérdés: Mi volt régen?" in f"{day} {parent.shown}"
