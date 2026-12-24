@@ -3,7 +3,10 @@
 from dataclasses import dataclass
 from enum import StrEnum
 
-from mikrobi.play.mode import Outcome, Source, View
+from mikrobi.play import places
+from mikrobi.play.mode import Ask, Note, Outcome, Source, View, Waiting
+from mikrobi.play.places import Marks
+from mikrobi.play.speech import Said, corrects, finished
 
 
 class Mark(StrEnum):
@@ -44,6 +47,12 @@ class Placed(Outcome):
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class Taken(Outcome):
+    cell: int
+    by: Mark
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class TicTacToe:
     cells: Cells = (None,) * 9
     order: tuple[int, ...]
@@ -51,6 +60,8 @@ class TicTacToe:
     needs no chance."""
     careless: int
     """The one move of the child, from 1, after which the robot does not see its two in a line."""
+    half: Marks = frozenset()
+    """What was said of a place in the last turn, if that was not enough: "at the bottom"."""
 
     @property
     def over(self) -> bool:
@@ -65,6 +76,48 @@ class TicTacToe:
         shown = tuple(mark.value if mark else "" for mark in self.cells)
         return shown[:3], shown[3:6], shown[6:]
 
+    @property
+    def waits(self) -> Waiting | None:
+        return None if self.over else Waiting.MOVE
+
+    def heard(self, text: str) -> tuple["TicTacToe", Outcome | Note | None]:
+        if self.over:
+            return self, None
+        place, among = self._place(text)
+        game = self._with(self.cells)
+        one = among[0] if among and len(among) == 1 else None
+        if place.left:
+            return game, None if one is None else Note(Ask.JUDGE, (one,))
+        if among is None:
+            return game, None
+        if one is None:
+            half = place.value if among and place.value else frozenset[str]()
+            return self._with(self.cells, half), Note(Ask.WHICH, among)
+        if mark := self.cells[one]:
+            return game, Taken(cell=one, by=mark)
+        return game.play(one)
+
+    def _place(self, text: str) -> tuple[Said[Marks], tuple[int, ...] | None]:
+        """The half from the last turn completes this one, unless that was taken back."""
+        place = places.said(text)
+        among = places.meant(place)
+        if place.value and self.half and not place.doubt and not corrects(text):
+            whole = places.fitting(self.half | place.value)
+            if len(whole) == 1:
+                return place, whole
+        return place, among
+
+    def complete(self, text: str) -> bool:
+        place, among = self._place(text)
+        one = among is not None and len(among) == 1
+        return one and not (self.over or place.left) and finished(text)
+
+    def right(self, text: str) -> bool:
+        return False
+
+    def keeps(self, text: str) -> bool:
+        return False
+
     def play(self, cell: int) -> tuple["TicTacToe", Placed]:
         """The child's move and the robot's answer. Pre: `cell` is in `free`."""
         if cell not in self.free:
@@ -76,8 +129,8 @@ class TicTacToe:
         won = winner(game.cells)
         return game, Placed(cell=cell, answer=answer, winner=won, over=game.over)
 
-    def _with(self, cells: Cells) -> "TicTacToe":
-        return TicTacToe(cells=cells, order=self.order, careless=self.careless)
+    def _with(self, cells: Cells, half: Marks = frozenset()) -> "TicTacToe":
+        return TicTacToe(cells=cells, order=self.order, careless=self.careless, half=half)
 
     def _best(self) -> int:
         """Its own three always, the child's nearly always."""

@@ -35,6 +35,11 @@ def finished(text: str) -> bool:
     return bool(said) and not pack.endpoint.leaves_open(said[-1], before)
 
 
+def corrects(text: str) -> bool:
+    """Whether something in it takes back what was said before."""
+    return any(lang.fold(word) in lang.CORRECTIONS | lang.NOT for word in words(text))
+
+
 def settle[T](text: str, read: Reader[T], join: Callable[[T, T], T | None]) -> Said[T]:
     """`join` puts two values together that were said one after the other. None if it cannot."""
     if len(text) > LONGEST:

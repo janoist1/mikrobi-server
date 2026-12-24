@@ -5,8 +5,12 @@ A guessed word begins with one clue given, a riddle with none, and a quiz has no
 
 from dataclasses import dataclass
 
-from mikrobi.play.answer import Answer
-from mikrobi.play.mode import Outcome, View
+from mikrobi.language.hu import play as lang
+from mikrobi.language.request import is_request
+from mikrobi.language.text import folded
+from mikrobi.play.answer import Answer, Verdict, begins, check
+from mikrobi.play.mode import Ask, Note, Outcome, View, Waiting
+from mikrobi.play.speech import finished
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -35,6 +39,7 @@ class Clues:
     clues: tuple[str, ...] = ()
     given: int = 0
     """How many of the clues the child has."""
+    kind: Waiting = Waiting.RIDDLE
     over: bool = False
 
     def __post_init__(self) -> None:
@@ -47,8 +52,38 @@ class Clues:
         solved = ((self.answer.right[0],),) if self.over else ()
         return tuple((clue,) for clue in self.clues[: self.given]) + solved
 
+    @property
+    def waits(self) -> Waiting | None:
+        return None if self.over else self.kind
+
+    def heard(self, text: str) -> tuple["Clues", Outcome | Note | None]:
+        """After a note to judge, judged() takes the model's word."""
+        if self.over:
+            return self, None
+        verdict = check(text, self.answer)
+        if verdict in (Verdict.RIGHT, Verdict.WRONG):
+            return self.judged(verdict is Verdict.RIGHT)
+        said = folded(text)
+        if is_request(said, lang.GIVES_UP):
+            return self.give_up()
+        if is_request(said, lang.WANTS_CLUE):
+            return self.next_clue()
+        return self, None if verdict is None else Note(Ask.JUDGE)
+
+    def complete(self, text: str) -> bool:
+        return self._known(text) and finished(text)
+
+    def right(self, text: str) -> bool:
+        return not self.over and check(text, self.answer) is Verdict.RIGHT
+
+    def keeps(self, text: str) -> bool:
+        return self._known(text) or (not self.over and begins(text, self.answer))
+
+    def _known(self, text: str) -> bool:
+        return not self.over and check(text, self.answer) in (Verdict.RIGHT, Verdict.WRONG)
+
     def judged(self, right: bool) -> tuple["Clues", Judged]:
-        """After a guess that check() or the model has judged."""
+        """After a guess that the check or the model has judged."""
         if right or self.given == len(self.clues):
             return self._with(self.given, over=True), Judged(right=right, over=True)
         return self._with(self.given + 1), Judged(right=False, clue=self.given)
@@ -64,4 +99,4 @@ class Clues:
     def _with(self, given: int, *, over: bool = False) -> "Clues":
         if self.over:
             raise ValueError("the game is over")
-        return Clues(answer=self.answer, clues=self.clues, given=given, over=over)
+        return Clues(answer=self.answer, clues=self.clues, given=given, kind=self.kind, over=over)
