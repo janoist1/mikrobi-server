@@ -112,10 +112,12 @@ class Tempo:
     def end(self) -> None:
         self._rate = self._pause = 0
 
-    def style(self, *, tale: bool) -> Style:
+    def style(self, *, tale: bool, slower: bool = False) -> Style:
+        """`slower` is for one answer that is said again, and changes nothing."""
+        rate = max(-RATE_REACH, self._rate - 2 * RATE_STEP) if slower else self._rate
         if not tale:
-            return Style(self._rate)
-        return Style(TALE.rate + self._rate, TALE.pause_ms + self._pause)
+            return Style(rate)
+        return Style(TALE.rate + rate, TALE.pause_ms + self._pause)
 
     def adjust(self, text: str, *, playing: bool = False) -> tuple[str, ...]:
         """Do what `text` asks, and return how to confirm it. Empty if it asks nothing.

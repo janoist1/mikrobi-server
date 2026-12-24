@@ -11,6 +11,7 @@ from mikrobi.dialogue.phrases import (
     phrases,
     without,
 )
+from mikrobi.dialogue.turn.again import AGAIN, ASKS, asks_again
 from mikrobi.tools.home.speech import numeral
 
 SOFTEST, LOUDEST = 10, 100  # As the button of the robot.
@@ -78,7 +79,7 @@ _SAID = phrases(
     "alig hallak", "nem értem", "meg tudod mondani", "meg tudnád mondani", "mondd meg",
     "mondd el", "megmondanád", "megmondod", "ha lehet", "légy szíves", "legyél szíves",
     "légyszíves", "jó lenne ha", "szeretném ha", "azt szeretném ha", "nem lehetne", "nem tudnál",
-)  # fmt: skip
+) | ASKS  # fmt: skip
 _AROUND = frozenset(word for phrase in POLITE | ADDRESSES for word in phrase) | _set(
     "a az egy és de na jó jól most már hát csak szia sziasztok helló hallod szépen inkább még is "
     "megint újra ismét nekem nekünk hozzám azért azt így mert"
@@ -316,7 +317,9 @@ def _halved(text: str) -> str:
 
 
 def goes_on(text: str) -> str:
-    """The request for the next part of a tale that stands beside an order, or nothing."""
+    """What stands beside an order: the next part of a tale, the last answer again, or nothing."""
+    if asks_again(text):
+        return AGAIN
     said = {word for part in clauses(text) for word in _plain(part)}
     if not said & _GO_ON:
         return ""

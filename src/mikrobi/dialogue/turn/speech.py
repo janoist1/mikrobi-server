@@ -230,7 +230,7 @@ class Script[S: Segment]:
         speaker: Speaker[S],
         wire: Wire,
         signal: Signal,
-        spoken: Spoken | None = None,
+        spoken: Spoken,
     ) -> None:
         self._speaker = speaker
         self._wire = wire
@@ -275,8 +275,7 @@ class Script[S: Segment]:
         chunk, self._first = self._first or await self._pull(), None
         self.waiting_since = None
         if chunk is None:
-            if self._spoken is not None:
-                self._spoken.close()
+            self._spoken.close()
             raise StopAsyncIteration
         line, pcm = chunk
         if line is not None and not line.sounded:
@@ -313,7 +312,7 @@ class Script[S: Segment]:
         self._lines.popleft()
         line.done = True
         self._signal.notify()
-        if self._spoken is not None and line.sounded:
+        if line.sounded:
             self._wire.words_end(self._samples)
             if line.beside is not None:
                 self._spoken.beside(whole=line.beside)

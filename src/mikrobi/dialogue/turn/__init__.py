@@ -30,6 +30,7 @@ code is its state, and each step runs only after the one before it returned:
     call     -> "Igen?"            -> turn_end(ok, listen)    no model
     farewell -> "Rendben, szia!"   -> turn_end(ok, sleep)     no model
     command  -> what it answers    -> turn_end(ok, listen)    no model
+    say it again -> the last answer -> turn_end(ok, listen)  no model
     command with GoOn -> the next part of the tale, if there is one, in place of what it answers
     question -> [filler] -> answer -> turn_end(ok, listen)
     tempo    -> "Jó, lassítok."   -> turn_end(ok, listen)    no model
@@ -55,6 +56,9 @@ Invariants
     history, and no Plan is made for it: an open riddle stays open, and a tale can go on
     after it. Only for GoOn ("folytasd hangosabban") the same turn goes on with the tale, as if
     its `question` alone had been asked.
+    What is said again is the text that was heard, in a game the reply with the open question, of a
+    tale the last sentences (again.py). It enters no history, moves no tale and keeps the question
+    of a tool open. A confirmed volume or tempo is no answer that somebody wants to hear again.
     A tool gives its question up unless the device has played it and the next reply that
     is not one of our phrases answers it. So a command gives it up as well.
     At most one filler per turn, only while no segment of the answer exists

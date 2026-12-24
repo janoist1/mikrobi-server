@@ -61,14 +61,14 @@ def commands(hands: Callable[[], Hands | None]) -> Command:
             return loudness(state.level)
         level = asked.target(state.level)
         if level == state.level:
-            return GoOn(then, same(level)) if then else same(level)
+            return GoOn(then, same(level))
         now = await robot.set_volume(level)
         if now is None:  # It may have done it all the same.
             state = await robot.state()
             now = level if state is not None and state.level == level else None
         if now is None:
             return FAILED
-        return GoOn(then, changed(now)) if then else changed(now)
+        return GoOn(then, changed(now))
 
     def command(text: str) -> Coroutine[Any, Any, str | GoOn] | None:
         asked = find(text)

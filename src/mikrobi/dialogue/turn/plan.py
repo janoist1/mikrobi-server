@@ -6,6 +6,7 @@ from mikrobi.dialogue.game.state import Asked, Game, about, stops
 from mikrobi.dialogue.game.tags import Kind, Tag
 from mikrobi.dialogue.story.tale import GO_ON, TALE, Exchanges, asks_tale, chain, excerpt, told
 from mikrobi.dialogue.story.tempo import Tempo, only_tempo
+from mikrobi.dialogue.turn.again import Latest
 from mikrobi.dialogue.turn.intent import Intent, classify
 from mikrobi.providers.tts.text import Style
 
@@ -50,10 +51,16 @@ class Modes:
         """`asked` belongs to the household of the robot. Without it riddles may repeat."""
         self.tempo = Tempo()
         self.game = Game(asked)
+        self.latest = Latest()
 
     def end(self) -> None:
         self.tempo.end()
         self.game.end()
+        self.latest.clear()
+
+    def again(self) -> tuple[str, bool]:
+        """What to say again, and whether it is of a tale. In a game that is the open question."""
+        return (self.game.posed, False) if self.game.posed else self.latest.heard()
 
     def stops(self, question: str) -> bool:
         """It ends a game. Without one the same words may be a farewell."""
@@ -67,10 +74,10 @@ class Modes:
             return (report.question,)
         return self.game.close(report)
 
-    def played(self, plan: Plan, report: Tag | None) -> None:
-        """The answer was played to its end."""
+    def played(self, plan: Plan, report: Tag | None, said: str) -> None:
+        """The answer was played to its end. `said` are its words."""
         if plan.game:
-            self.game.commit(report)
+            self.game.commit(report, said)
 
     def aside(self) -> Plan:
         """For a yes or no to a tool. A game keeps its open question."""

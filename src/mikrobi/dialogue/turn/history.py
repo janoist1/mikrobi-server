@@ -28,6 +28,10 @@ def _short(answer: str) -> str:
     return f"{answer[: LONG // 4]} […] {answer[-LONG * 3 // 4 :]}"
 
 
+def _joined(segments: list[tuple[int, str, bool]]) -> str:
+    return " ".join(text for _, text, _ in segments)
+
+
 class Spoken:
     """One question and the reply to it, on the sample clock of the reply stream.
 
@@ -64,18 +68,34 @@ class Spoken:
 
     @property
     def text(self) -> str:
-        return " ".join(self._heard())
+        return _joined(self._heard())
 
     @property
     def own(self) -> str:
         """The text without what tells of a device."""
-        return " ".join(self._heard()[: self._own])
+        return _joined(self._heard()[: self._own])
 
-    def _heard(self) -> list[str]:
+    def tail(self, room: int) -> str:
+        """The last whole sentences in so many characters, and at least one."""
+        sentences: list[str] = []
+        begun: list[tuple[int, str, bool]] = []
+        for segment in self._heard():
+            begun.append(segment)
+            if segment[2]:
+                sentences.append(_joined(begun))
+                begun = []
+        if begun:
+            sentences.append(_joined(begun))
+        size = len(sentences) - 1
+        while size > 0 and len(" ".join(sentences[size - 1 :])) <= room:
+            size -= 1
+        return " ".join(sentences[max(size, 0) :])
+
+    def _heard(self) -> list[tuple[int, str, bool]]:
         heard = [segment for segment in self._segments if segment[0] <= self._played]
         while heard and self.interrupted and not heard[-1][2]:
             heard.pop()
-        return [text for _, text, _ in heard]
+        return heard
 
 
 class Activity:

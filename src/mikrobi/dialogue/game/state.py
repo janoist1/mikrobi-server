@@ -78,6 +78,12 @@ class Game:
         self.right = self.total = 0
         self._silent = 0
         self._cut = self._cut_before = False
+        self._posed = ""
+
+    @property
+    def posed(self) -> str:
+        """The reply that asked the open question, unless a later one was cut off."""
+        return "" if self._cut else self._posed
 
     @property
     def running(self) -> bool:
@@ -126,8 +132,11 @@ class Game:
         """The reply that note() was for is about something else. All stays as it was."""
         self._cut = self._cut_before
 
-    def commit(self, tag: Tag | None) -> None:
-        """Pre: the reply that note() was for was played to its end. `tag` is its report."""
+    def commit(self, tag: Tag | None, said: str = "") -> None:
+        """Pre: the reply that note() was for was played to its end. `tag` is its report.
+
+        `said` are its words.
+        """
         self._cut = False
         if tag is None:
             self._silent += 1
@@ -143,6 +152,8 @@ class Game:
         if before is not None and tag.kind is not before.kind:
             self.right = self.total = 0
         new = before is None or folded(tag.solution) != folded(before.solution)
+        if new:
+            self._posed = said
         if new and self._asked is not None:
             self._asked.add(tag.kind, tag.solution)
         self._open = tag

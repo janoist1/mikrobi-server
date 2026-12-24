@@ -65,7 +65,10 @@ class Wire(Protocol):
         ...
 
     def answers(self, question: str) -> None:
-        """Keep the reply under this question instead of the transcript. Nothing is sent."""
+        """Keep the reply under this question instead of the transcript. Nothing is sent.
+
+        With an empty question neither of them is kept.
+        """
         ...
 
     def reply_begin(self, kind: Role) -> None: ...
@@ -155,12 +158,14 @@ type Recognize = Callable[[Session, Fence], Recognition]
 
 @dataclass(frozen=True, slots=True)
 class GoOn:
-    """The command is done, and the same sentence asks for the next part of a tale."""
+    """The command is done, and the same sentence asks for the next part of a tale, or to say the
+    last answer again (AGAIN). A bare confirmation has no question: nobody wants to hear it again.
+    """
 
     question: str
     """What asks for it, without the command."""
     answer: str
-    """What to say if there is no tale to go on with."""
+    """What to say if there is no tale to go on with and nothing to say again."""
 
 
 type Command = Callable[[str], Coroutine[Any, Any, str | GoOn] | None]

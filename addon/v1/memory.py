@@ -14,6 +14,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from addon.v1.house import ZONE, House
+from mikrobi.dialogue.turn.again import asks_again
 from mikrobi.dialogue.turn.plan import last_tale
 from mikrobi.memory.asked.asked import Asked, recorded
 from mikrobi.memory.context.commands import order
@@ -58,7 +59,8 @@ class Kept:
     """The records of one session, whose turns go into the memory as well.
 
     An order to the memory leaves no text anywhere, or a forgotten fact would live on in it.
-    Neither does one about the volume or the battery: a tale can go on after it.
+    Neither does one about the volume or the battery, or to say something again: a tale can go on
+    after it.
     """
 
     def __init__(self, owner: Owner, memory: Memory, sid: str, spoken: Callable[[], None]) -> None:
@@ -75,7 +77,8 @@ class Kept:
     def remember(self, turn: int, exchange: Exchange) -> bool:
         """The first call of a turn has only its question, the later ones what was played."""
         self._spoken()
-        if order(exchange.heard) or find(exchange.heard):
+        heard = exchange.heard
+        if not heard or order(heard) or find(heard) or asks_again(heard):
             return self._owner.remember(turn, Exchange("", ""))
         if self._owner.open:
             id = f"{self._sid}:{turn}"

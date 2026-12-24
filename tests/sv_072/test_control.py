@@ -41,7 +41,9 @@ async def done(robot: Hands | None, text: str) -> str | GoOn:
 
 async def said(robot: Hands | None, text: str) -> str:
     answer = await done(robot, text)
-    assert isinstance(answer, str)
+    if isinstance(answer, GoOn):  # A bare confirmation.
+        assert answer.question == ""
+        return answer.answer
     return answer
 
 

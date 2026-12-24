@@ -50,6 +50,8 @@ class Notice(Turn[Segment]):
         self._session.mark(self._fence, "server_endpoint_decided", sample=capture.end.speech_end)
         return await self._canned(Role.ANSWER, (), Next.IDLE)
 
-    async def _canned(self, kind: Role, choices: tuple[str, ...], following: Next) -> str:
+    async def _canned(
+        self, kind: Role, choices: tuple[str, ...], following: Next, *, kept: bool = False
+    ) -> str:
         """Also in place of a greeting."""
         return await super()._canned(kind, (self._words,), Next.IDLE)

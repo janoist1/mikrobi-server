@@ -5,6 +5,8 @@ from collections.abc import AsyncIterator, Callable, Iterable
 
 from mikrobi.dialogue.game.tags import Tags
 from mikrobi.dialogue.prompt import PERSONA, Prompt
+from mikrobi.dialogue.story.tempo import only_tempo
+from mikrobi.dialogue.turn.again import AGAIN, NOTHING, asks_again, slower
 from mikrobi.dialogue.turn.capture import NO_SPEECH_SAMPLES, Capture, microseconds
 from mikrobi.dialogue.turn.history import Activity, History, Recall, Spoken, json_bytes
 from mikrobi.dialogue.turn.intent import Intent, classify
@@ -124,6 +126,7 @@ class Dialogue[S: Segment]:
         What it has agreed on goes on: an open riddle, its tempo and its age.
         """
         self.history.clear()
+        self.modes.latest.clear()
         self.conversation += 1
 
     def end(self) -> None:
@@ -264,7 +267,11 @@ class Turn[S: Segment]:
             talk.drop_question()
             answer = await work
             talk.history.started = True
-            if isinstance(answer, GoOn):
+            if not isinstance(answer, GoOn):
+                return await self._canned(Role.ANSWER, (answer,), following, kept=True)
+            if answer.question == AGAIN and talk.modes.again()[0]:
+                return await self._again(text, following)
+            if answer.question:
                 plan = talk.modes.go_on(answer.question, talk.history.exchanges())
                 if plan is not None:  # The tale itself sounds at the new volume.
                     self._speaker.style = plan.style
@@ -272,8 +279,10 @@ class Turn[S: Segment]:
                     return await self._answer(
                         answer.question, plan, hurry, following, settled=False
                     )
-                answer = answer.answer
-            return await self._canned(Role.ANSWER, (answer,), following)
+            return await self._canned(Role.ANSWER, (answer.answer,), following)
+        if asks_again(text):
+            talk.history.started = True
+            return await self._again(text, following)
         # Our question was the latest thing said, so a yes or no is for it and not for a game.
         settled = talk.tools is not None and talk.tools.settles(text)
         if settled:
@@ -282,7 +291,9 @@ class Turn[S: Segment]:
             plan = talk.modes.plan(text, talk.history.exchanges())
         self._speaker.style = plan.style
         if plan.say:
-            return await self._canned(Role.ANSWER, plan.say, following)
+            # Who asks again after "jó, lassítok" means the answer before it.
+            kept = not only_tempo(text)
+            return await self._canned(Role.ANSWER, plan.say, following, kept=kept)
         return await self._answer(text, plan, hurry, following, settled=settled)
 
     def _after_empty(self, capture: Capture) -> Next:
@@ -307,10 +318,25 @@ class Turn[S: Segment]:
 
     # Replies
 
-    async def _canned(self, kind: Role, choices: tuple[str, ...], following: Next) -> str:
+    async def _canned(
+        self, kind: Role, choices: tuple[str, ...], following: Next, *, kept: bool = False
+    ) -> str:
         self._talk.drop_question()
+        return await self._phrase(kind, choices, following, kept=kept)
+
+    async def _again(self, text: str, following: Next) -> str:
+        """It leaves no trace: not in the history, the tale, the game or a question of a tool."""
+        modes = self._talk.modes
+        said, tale = modes.again()
+        self._wire.answers("")
+        self._speaker.style = modes.tempo.style(tale=tale, slower=slower(text))
+        return await self._phrase(Role.ANSWER, (said,) if said else NOTHING, following)
+
+    async def _phrase(
+        self, kind: Role, choices: tuple[str, ...], following: Next, *, kept: bool = False
+    ) -> str:
         self._wire.reply_begin(kind)
-        spoken = await self._say(kind, choices)
+        spoken = await self._say(kind, choices, kept=kept)
         return self._wire.turn_end(Outcome.OK if spoken else Outcome.FAILED, following)
 
     async def _answer(
@@ -328,6 +354,7 @@ class Turn[S: Segment]:
         prompt = Prompt(talk.scope, self._fence, question, context, talk.persona, note, plan.tale)
         self._wire.reply_begin(kind)
         spoken = talk.history.open(question)
+        talk.modes.latest.open(spoken, tale=plan.tale)
         answer, tags = self._script(spoken), Tags()
 
         async def think(fence: Fence) -> None:
@@ -341,7 +368,7 @@ class Turn[S: Segment]:
         if not await answer.start():
             if not self._aside and (words := talk.modes.silent(plan, tags.latest)):
                 if await self._say(kind, words):
-                    talk.modes.played(plan, tags.latest)
+                    talk.modes.played(plan, tags.latest, words[0])
                     return self._wire.turn_end(Outcome.OK, following)
             await self._say(kind, APOLOGIES)
             return self._wire.turn_end(Outcome.FAILED, Next.IDLE)
@@ -349,7 +376,7 @@ class Turn[S: Segment]:
         if talk.tools is not None:
             talk.tools.asked()
         if not self._aside:
-            talk.modes.played(plan, tags.latest)
+            talk.modes.played(plan, tags.latest, spoken.own)
         return self._wire.turn_end(Outcome.OK, following)
 
     async def _think(
@@ -426,9 +453,12 @@ class Turn[S: Segment]:
         if self._filler is not None:
             self._filler.withdraw()
 
-    async def _say(self, role: Role, choices: tuple[str, ...]) -> bool:
-        """One of our own phrases. False means that nobody heard it."""
-        script = self._script()
+    async def _say(self, role: Role, choices: tuple[str, ...], *, kept: bool = True) -> bool:
+        """One of our own phrases. False means that nobody heard it. `kept` can be said again."""
+        spoken = Spoken("")
+        if kept:
+            self._talk.modes.latest.open(spoken)
+        script = self._script(spoken)
         for segment in self._talk.voice.segments(self._talk.phrase(choices)):
             script.add(segment)
         script.finish()
@@ -436,9 +466,9 @@ class Turn[S: Segment]:
             audible = await script.start()
         except Refused:
             return False
-        return audible and await self._reply(role, script, lambda _: None) > 0
+        return audible and await self._reply(role, script, spoken.progress) > 0
 
-    def _script(self, spoken: Spoken | None = None) -> Script[S]:
+    def _script(self, spoken: Spoken) -> Script[S]:
         return Script(self._speaker, self._wire, self._signal, spoken)
 
     async def _reply(self, role: Role, script: Script[S], progress: Callable[[int], None]) -> int:
