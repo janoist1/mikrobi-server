@@ -1,0 +1,115 @@
+"""The devices that one household allows. Nothing outside this list has a name here."""
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from enum import StrEnum
+from unicodedata import normalize
+
+from mikrobi.identity.principals import Redacted
+from mikrobi.media.endpoint.hungarian import words
+
+MAX_DEVICES = 24
+MAX_NAME = 40
+_ACCENTS = str.maketrans("áéíóöőúüű", "aeiooouuu")
+_ENTITY = frozenset("abcdefghijklmnopqrstuvwxyz0123456789_")
+
+
+def folded(text: str) -> str:
+    """Words without case, accents and punctuation."""
+    return " ".join(words(normalize("NFC", text).lower().translate(_ACCENTS)))
+
+
+class Kind(StrEnum):
+    """The domains of Home Assistant that exist here. A lock or a cover never does."""
+
+    LIGHT = "light"
+    CLIMATE = "climate"
+    SENSOR = "sensor"
+
+    @property
+    def bounds(self) -> tuple[float, float]:
+        """Percent, or degrees Celsius. A configuration can only narrow them."""
+        return (10, 30) if self is Kind.CLIMATE else (1, 100)
+
+    @property
+    def tolerance(self) -> float:
+        """A light stores 0 to 255 and not percent."""
+        return 0.1 if self is Kind.CLIMATE else 1
+
+    @property
+    def move(self) -> float:
+        """How far "a bit more" goes."""
+        return 0.5 if self is Kind.CLIMATE else 20
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Device(Redacted):
+    name: str
+    kind: Kind
+    entity: str
+    area: str
+    aliases: tuple[str, ...]
+    low: float
+    high: float
+
+
+class DevicesError(ValueError):
+    """A fixed word. It never quotes."""
+
+
+def _name(value: object) -> str:
+    if type(value) is not str or not value.isprintable() or not folded(value):
+        raise DevicesError("NAME")
+    name = normalize("NFC", " ".join(value.split()))
+    # It is spoken, and its last letter is inflected.
+    if len(name) > MAX_NAME or not name[-1].isalnum():
+        raise DevicesError("NAME")
+    return name
+
+
+def _limit(value: object) -> float:
+    if type(value) not in (int, float) or not isinstance(value, int | float):
+        raise DevicesError("LIMITS")
+    return value
+
+
+def _device(raw: object) -> Device:
+    if not isinstance(raw, Mapping):
+        raise DevicesError("DEVICES")
+    if raw.keys() - {"name", "kind", "entity", "area", "aliases", "min", "max"}:
+        raise DevicesError("FIELDS")
+    kind, entity, aliases = raw.get("kind"), raw.get("entity"), raw.get("aliases", [])
+    if type(kind) is not str or kind not in {*Kind}:
+        raise DevicesError("KIND")
+    if type(entity) is not str or not isinstance(aliases, list):
+        raise DevicesError("ENTITY" if type(entity) is not str else "NAME")
+    domain, _, rest = entity.partition(".")
+    if domain != kind or not rest or not _ENTITY.issuperset(rest):
+        raise DevicesError("ENTITY")
+    found = Kind(kind)
+    least, most = found.bounds
+    low, high = _limit(raw.get("min", least)), _limit(raw.get("max", most))
+    if not least <= low <= high <= most or (found is Kind.SENSOR and {"min", "max"} & raw.keys()):
+        raise DevicesError("LIMITS")
+    area = _name(raw["area"]) if "area" in raw else ""
+    names = tuple(_name(alias) for alias in aliases)
+    return Device(_name(raw.get("name")), found, entity, area, names, low, high)
+
+
+def devices(raw: object) -> tuple[Device, ...]:
+    """The `devices` of one household. One wrong entry refuses them all."""
+    if not isinstance(raw, list) or not 0 < len(raw) <= MAX_DEVICES:
+        raise DevicesError("DEVICES")
+    found = tuple(_device(entry) for entry in raw)
+    names = [folded(name) for device in found for name in (device.name, *device.aliases)]
+    if len(set(names)) != len(names):
+        raise DevicesError("AMBIGUOUS")
+    return found
+
+
+def find(known: tuple[Device, ...], name: str) -> Device | None:
+    key = folded(name)
+    for device in known:
+        if key in map(folded, (device.name, *device.aliases)):
+            return device
+    return None

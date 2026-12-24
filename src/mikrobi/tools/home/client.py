@@ -1,0 +1,129 @@
+"""The REST interface of Home Assistant, for one household and its token.
+
+One request is one connection. So no request can meet a connection that the other side has just
+closed, which would make its effect uncertain, and nothing here or in aiohttp sends one twice.
+"""
+
+from collections.abc import AsyncIterator, Callable, Mapping
+from contextlib import asynccontextmanager
+from json import loads
+
+from aiohttp import (
+    ClientConnectorError,
+    ClientError,
+    ClientSession,
+    ClientTimeout,
+    ConnectionTimeoutError,
+    DummyCookieJar,
+    TCPConnector,
+)
+
+from mikrobi.identity.principals import Redacted
+from mikrobi.tools.home.ports import Sent
+from mikrobi.tools.home.speech import State
+
+# A lost request, its readback and the state before it stay below the 10 s of silence that a
+# reply may have.
+LIMITS = ClientTimeout(total=3, connect=2)
+STATE_BYTES = 65_536
+# Home Assistant checks these before it calls the service.
+NOTHING_DONE = frozenset({400, 401, 403, 404, 405})
+
+
+def _allowed(url: str) -> bool:
+    """Only scheme, host and port. So a URL has no place for a credential."""
+    scheme, _, authority = url.partition("://")
+    host, colon, port = authority.rpartition(":") if ":" in authority else (authority, "", "")
+    return (
+        scheme in ("http", "https")
+        and host != ""
+        and host.isascii()
+        and all(letter.isalnum() or letter in ".-_" for letter in host)
+        and (not colon or (port.isdecimal() and len(port) < 6 and 0 < int(port) < 65_536))
+    )
+
+
+class RestAssistant(Redacted):
+    """`failed` gets a fixed word for the diagnostics of the server."""
+
+    def __init__(
+        self, pool: ClientSession, url: str, token: str, failed: Callable[[str], None]
+    ) -> None:
+        url = url.removesuffix("/")
+        if not _allowed(url):
+            raise ValueError("URL")
+        if not (0 < len(token) <= 2048 and token.isascii() and token.isprintable()):
+            raise ValueError("TOKEN")
+        if " " in token:
+            raise ValueError("TOKEN")
+        self._pool = pool
+        self._url = url
+        self._headers = {"Authorization": f"Bearer {token}"}
+        self._failed = failed
+
+    async def read(self, entity: str) -> State | None:
+        try:
+            async with self._pool.get(
+                f"{self._url}/api/states/{entity}", headers=self._headers, allow_redirects=False
+            ) as response:
+                if response.status != 200:
+                    self._status(response.status)
+                    return None
+                body = bytearray()
+                async for chunk in response.content.iter_chunked(8192):
+                    body += chunk
+                    if len(body) > STATE_BYTES:
+                        self._failed("ANSWER")
+                        return None
+        except (ClientError, OSError, ValueError):  # A TimeoutError is an OSError.
+            self._failed("CONNECTION")
+            return None
+        return self._state(entity, bytes(body))
+
+    def _state(self, entity: str, body: bytes) -> State | None:
+        try:
+            found = loads(body)
+        except (ValueError, RecursionError):
+            found = None
+        if isinstance(found, dict) and found.get("entity_id") == entity:
+            value, attributes = found.get("state"), found.get("attributes")
+            if isinstance(value, str) and isinstance(attributes, dict):
+                return State(value, attributes)
+        self._failed("ANSWER")
+        return None
+
+    async def call(self, service: str, entity: str, data: Mapping[str, object]) -> Sent:
+        domain = entity.partition(".")[0]
+        try:
+            async with self._pool.post(
+                f"{self._url}/api/services/{domain}/{service}",
+                json={"entity_id": entity, **data},
+                headers=self._headers,
+                allow_redirects=False,
+            ) as response:
+                status = response.status
+        except (ClientConnectorError, ConnectionTimeoutError):
+            self._failed("CONNECTION")
+            return Sent.REFUSED  # There was no connection to send it on.
+        except (ClientError, OSError, ValueError):
+            self._failed("UNCERTAIN")
+            return Sent.UNCERTAIN
+        if status == 200:
+            return Sent.DONE
+        self._status(status)
+        return Sent.REFUSED if status in NOTHING_DONE else Sent.UNCERTAIN
+
+    def _status(self, status: int) -> None:
+        self._failed("TOKEN" if status in (401, 403) else f"HTTP_{status}")
+
+
+@asynccontextmanager
+async def open_pool() -> AsyncIterator[ClientSession]:
+    """It holds no token. No cookie, proxy or redirect can carry one elsewhere."""
+    async with ClientSession(
+        connector=TCPConnector(force_close=True),
+        timeout=LIMITS,
+        cookie_jar=DummyCookieJar(),
+        trust_env=False,
+    ) as pool:
+        yield pool
