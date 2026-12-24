@@ -35,7 +35,7 @@ async def test_the_volume_and_the_battery_by_voice(sim: Build) -> None:
         assert call.sent("S", "call") == []
         return
     (offer,) = call.sent("D", "capabilities")
-    assert offer["tools"] == ["status", "volume"]
+    assert offer["tools"][:2] == ["status", "volume"]  # A newer one can also be tuned.
     # The sim starts at 50 %.
     said = (speech.changed(70), speech.UNMEASURED, speech.changed(35))
     assert lengths(call) == [played(text) for text in said]
