@@ -131,6 +131,7 @@ class Rig:
         self.requests: list[dict[str, Any]] = []
         self.pools: list[ClientSession] = []
         self.fail = False
+        self.told: list[bool] = []
 
         async def post(pool: ClientSession, url: str, **kwargs: Any) -> Response:
             self.pools.append(pool)
@@ -149,7 +150,7 @@ class Rig:
         return Run(self.service, self.clock, self.service.admitted(name))
 
     def open(self) -> AbstractAsyncContextManager[Gateway]:
-        return open_gateway(CONFIG, self.service.access, self.clock)
+        return open_gateway(CONFIG, self.service.access, self.clock, self.told.append)
 
 
 @pytest.fixture

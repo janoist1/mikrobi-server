@@ -48,6 +48,10 @@ async def test_health_and_the_page() -> None:
         assert "a mai keret elfogyott" in (await get(port))[1]
         state.day.broken = True
         assert "nem menthető el" in (await get(port))[1]
+        state.day = Day(2 * EURO, 9, lambda: 1_768_046_400_000)
+        for _ in range(3):
+            state.day.answered(False)
+        assert "a modell nem válaszol" in (await get(port))[1]
         for method in ("POST", "PUT", "DELETE"):
             assert (await get(port, method=method))[0] == 405
 

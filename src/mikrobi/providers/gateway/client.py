@@ -39,12 +39,16 @@ from mikrobi.sessions.core.session import CancelHook, Session
 TOTAL_US = 20_000_000
 TALE_US = 60_000_000  # It is spoken while the model still writes.
 POOL_SIZE = 2
+# Refused before the model did anything, so nobody pays. A 5xx may come from a model that worked.
+UNPAID = frozenset({400, 401, 403, 404, 429})
 LIMITS = ClientTimeout(total=TOTAL_US / 1e6, connect=5, sock_read=10)
 TALE_LIMITS = ClientTimeout(total=TALE_US / 1e6, connect=5, sock_read=10)
 # Book a conservative byte allowance plus template overhead and completion tokens.
 REQUEST_BYTES = ATTEMPT_UNITS - MAX_TOKENS - 1024
 type Sink = Callable[[Fence, str], bool]
 type Functions = tuple[dict[str, object], ...]
+type Answered = Callable[[bool], None]
+"""Once per attempt: a complete answer, or a failure of the service. Nothing after a cancel."""
 type Slot = tuple[str, str]  # Household and device.
 
 
@@ -113,7 +117,9 @@ def _serialize(value: object) -> str:
 
 
 @asynccontextmanager
-async def open_gateway(config: Config, access: Account, clock: Clock) -> AsyncIterator["Gateway"]:
+async def open_gateway(
+    config: Config, access: Account, clock: Clock, answered: Answered = lambda _: None
+) -> AsyncIterator["Gateway"]:
     async with TaskGroup() as jobs:
         resolver = Resolver(jobs)
         try:
@@ -133,7 +139,7 @@ async def open_gateway(config: Config, access: Account, clock: Clock) -> AsyncIt
                 auto_decompress=False,
                 trust_env=False,
             ) as pool:
-                yield Gateway(config, access, clock, pool, jobs)
+                yield Gateway(config, access, clock, pool, jobs, answered)
         finally:
             resolver.stop()
 
@@ -180,12 +186,14 @@ class Gateway:
         clock: Clock,
         pool: ClientSession,
         jobs: TaskGroup,
+        answered: Answered = lambda _: None,
     ) -> None:
         self._config = config
         self._access = access
         self._clock = clock
         self._pool = pool
         self._jobs = jobs
+        self._answered = answered
         self._active: set[Slot] = set()
         self._last: dict[Admission, int] = {}
 
@@ -240,8 +248,11 @@ class Gateway:
         self._last[admission] = attempt.fence.turn
         try:
             calls = await attempt.run(self._jobs, self._pool, self._config, body, reply, emit)
+            self._answered(True)
         finally:
-            self._access.settle_usage(reservation, attempt.charge)
+            self._access.settle_usage(reservation, 0 if attempt.refused else attempt.charge)
+            if attempt.failed:
+                self._answered(False)
             if attempt.lost is None:
                 self._active.remove(slot)
             else:
@@ -318,6 +329,7 @@ class _Attempt:
         # Created on abort. Set at connection_lost.
         self.lost: Event | None = None
         self.charge = 0
+        self.refused = self.failed = False
 
     @property
     def live(self) -> bool:
@@ -397,6 +409,8 @@ class _Attempt:
         """Fence synchronously. The first detection wins and counts at most one timeout."""
         if not self._session.live(self.fence):
             return
+        # Ours is a full queue behind us or a cancelled turn, and neither is the service.
+        self.failed = not isinstance(error, (GatewayError, CancelledError))
         if isinstance(error, TimeoutError):
             self._session.trace.increment("timeouts")
         if self._hook is not None and not self.charge:
@@ -453,6 +467,7 @@ class _Attempt:
     async def _read(
         self, response: ClientResponse, reply: Reply, emit: Sink
     ) -> tuple[ToolCall, ...]:
+        self.refused = response.status in UNPAID
         if response.status != 200 or response.content_type != "text/event-stream":
             raise ValueError
         events = Events()

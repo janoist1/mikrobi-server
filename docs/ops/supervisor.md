@@ -40,6 +40,19 @@ It is not a bound if the model costs more than 5 EUR in and 25 EUR out per milli
 
 If `spend.json` cannot be read, the day counts as used up. If it cannot be written, no turn starts and the robot asks for an adult.
 
+If the model does not answer three questions in a row, for example because of a wrong key, the robot says that it cannot reach its helper, and no turn starts for five minutes. The page and the event `model_rests` in the log show it. A request that the gateway refuses with 400, 401, 403, 404 or 429 costs nothing.
+
+After a crash or a power cut the next start charges one turn, 0.20 EUR, because the last charges before it may not be in the file.
+
+## From the trial to every day
+
+For the first trial the add-on starts by hand only (`boot: manual`) and nobody restarts it. Once the owner uses it daily, switch on both on its page in Home Assistant, as a step of its own:
+
+- [ ] **Start on boot**, or the robot stays without a server after each restart of the host.
+- [ ] **Watchdog**, or a server that hangs or ends stays that way.
+
+Then set `boot: auto` in `config.yaml` too, so that a new installation starts by itself.
+
 ## Backup
 
 A backup stops the add-on while it runs, so the database is whole. It contains what the family said, the options with the keys, and `server.key`. Encrypt it and treat it as private.

@@ -1,7 +1,8 @@
 """The add-on as a real process, out of the unpacked folder: start, talk, stop, restart.
 
 It runs in the interoperability stage, because only its pytest may start a process. The process
-sees the modules of the folder and no others of this repository, as in the image.
+sees the modules of the folder and no others of this repository, as in the image. If this runs as
+root, the process gives root up as in the add-on, so all that it needs is in `place`.
 """
 
 import asyncio
@@ -13,9 +14,11 @@ import ssl
 import subprocess
 import sys
 import tarfile
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import pytest
 from aiohttp import ClientSession
@@ -37,9 +40,17 @@ sys.exit(main(Place(Path(data), Path(config), here, int(port), here, loopback=Tr
 """
 
 
-@pytest.fixture(scope="module")
-def folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    output, target = BytesIO(), tmp_path_factory.mktemp("bundle")
+@pytest.fixture
+def place() -> Iterator[Path]:
+    """Any user may pass through it. The folders of pytest belong to root alone under root."""
+    with TemporaryDirectory(dir="/tmp") as made:
+        Path(made).chmod(0o711)
+        yield Path(made)
+
+
+@pytest.fixture
+def folder(place: Path) -> Path:
+    output, target = BytesIO(), place / "bundle"
     bundle.write(ROOT, output, speech=False)
     output.seek(0)
     with tarfile.open(fileobj=output) as archive:
@@ -83,33 +94,33 @@ def exchanges(database: Path) -> int:
 
 
 def test_start_talk_stop_and_restart(
-    folder: Path, identity: tuple[Path, Path], tmp_path: Path
+    folder: Path, identity: tuple[Path, Path], place: Path
 ) -> None:
     port, status = free_port(), free_port()
-    config = write(tmp_path / "config", identity, port=port)
-    (data := tmp_path / "data").mkdir()
+    config = write(place / "config", identity, port=port)
+    (data := place / "data").mkdir()
     put(data / "options.json", json.dumps(OPTIONS).encode())
     command = [sys.executable, "-s", "-c", LAUNCHER, str(data), str(config), str(status)]
     said = []
     for _ in range(2):
-        server = subprocess.Popen(
+        with subprocess.Popen(
             command,
             cwd=folder,
             env=environment(),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             text=True,
-        )
-        try:
-            assert server.stdout is not None
-            first = server.stdout.readline()
-            assert json.loads(first) == {"event": "ready"}, first
-            with ThreadPoolExecutor(1) as pool:
-                pool.submit(asyncio.run, visit(port, status, identity[0])).result()
-            server.send_signal(signal.SIGTERM)
-            rest, _ = server.communicate(timeout=15)
-        finally:
-            server.kill()
+        ) as server:
+            try:
+                assert server.stdout is not None
+                first = server.stdout.readline()
+                assert first == '{"event": "ready"}\n'
+                with ThreadPoolExecutor(1) as pool:
+                    pool.submit(asyncio.run, visit(port, status, identity[0])).result()
+                server.send_signal(signal.SIGTERM)
+                rest, _ = server.communicate(timeout=15)
+            finally:
+                server.kill()  # Leaving the outer block waits for its end and closes the pipe.
         assert server.returncode == 0, rest
         events = [json.loads(line)["event"] for line in rest.splitlines()]
         assert events[0] == "robot_connected" and events[-1] == "stopped"

@@ -59,6 +59,8 @@ def rows(state: State) -> dict[str, str]:
     account = day.account
     if day.broken:
         talking = "nem, mert a mai költés nem menthető el"
+    elif day.resting:
+        talking = "most nem, a modell nem válaszol"
     else:
         talking = "nem, a mai keret elfogyott" if day.over else "igen"
     return found | {

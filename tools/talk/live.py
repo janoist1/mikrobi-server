@@ -82,7 +82,7 @@ from mikrobi.providers.asr.ports import (
     Recognizer,
 )
 from mikrobi.providers.asr.worker import AzureConfig, WorkerRecognizer
-from mikrobi.providers.gateway.client import Account, open_gateway
+from mikrobi.providers.gateway.client import Account, Answered, open_gateway
 from mikrobi.providers.gateway.client import Config as GatewayConfig
 from mikrobi.providers.gateway.stream import TALE_UNITS
 from mikrobi.providers.tts.azure import Config as VoiceConfig
@@ -361,13 +361,18 @@ async def live(clock: Clock) -> AsyncIterator[Chosen]:
 
 @asynccontextmanager
 async def opened(
-    clock: Clock, chosen: Settings, turns: Account, notes: Account
+    clock: Clock,
+    chosen: Settings,
+    turns: Account,
+    notes: Account,
+    answered: Answered = lambda _: None,
 ) -> AsyncIterator[tuple[Providers, Ask]]:
-    """The providers themselves. The two accounts pay for the requests to the model."""
+    """The providers themselves. The two accounts pay for the requests to the model.
+    `answered` hears how those of turns went."""
     async with (
         Workers(clock, linked=serve, warm=load_sdk, child_slots=CHILDREN) as workers,
         open_azure(chosen.synthesis, VOICE, clock) as synthesizer,
-        open_gateway(chosen.gateway, turns, clock) as gateway,
+        open_gateway(chosen.gateway, turns, clock, answered) as gateway,
         # Its own connections, so that no turn ever finds the gateway busy with a digest.
         open_gateway(chosen.gateway, notes, clock) as background,
     ):

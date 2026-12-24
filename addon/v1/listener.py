@@ -19,7 +19,8 @@ Invariants
 Postconditions
     changed() ends every session whose admission is void. Call it after each owner change.
     On exit every robot gets `goodbye(shutdown)` and 1000, or loses its transport after
-    DRAIN_S. Then no task, socket or timer of the listener is left.
+    DRAIN_S. Then no task or timer of the listener is left and no robot is served.
+    The loop may need one more poll to close a TLS transport whose peer ended just now.
 """
 
 import ssl

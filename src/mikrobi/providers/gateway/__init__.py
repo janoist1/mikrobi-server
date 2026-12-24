@@ -25,8 +25,8 @@ GatewayError. One found elsewhere, including the total deadline, arrives as
 the CancelledError of the turn. Either way the fence is dead and the next
 await of the caller is cancelled. Refusals before the attempt leave the turn usable.
 The first accepted POST body write marks reply dispatch and makes usage
-uncertain until confirmed. Bind the request to its connection only until
-aiohttp releases it. Cancel dispatch requires aborting an attached transport,
+uncertain until confirmed. A status in UNPAID confirms that nothing was used.
+Bind the request to its connection only until aiohttp releases it. Cancel dispatch requires aborting an attached transport,
 so a provider that already hung up leaves the dispatch marker null. No send
 means no provider dispatch, cancellation or usage.
 

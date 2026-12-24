@@ -108,8 +108,9 @@ def test_the_next_day_starts_at_midnight_in_budapest(wall: Wall) -> None:
     assert not day.over and day.account == spend.Account("2026-01-11")
     assert day.settle_usage(late, 0) and day.account.spent == 0, "yesterday's money came back"
     day.start_turn()
-    wall.at = datetime(2026, 1, 9, tzinfo=UTC)
-    assert day.over, "a clock that went back opened a new day"
+    for back in (10, 9):  # By one day and by two.
+        wall.at = datetime(2026, 1, back, 12, tzinfo=UTC)
+        assert day.over, "a clock that went back opened a new day"
 
 
 def test_notes_leave_money_for_tales(wall: Wall) -> None:
@@ -154,9 +155,9 @@ async def test_a_charge_is_written_while_the_server_runs(tmp_path: Path, wall: W
         "{",
         "[]",
         '{"day":"2026-01-10"}',
-        '{"day":"tomorrow","spent":0,"turns":0,"notices":0,"digests":0}',
-        '{"day":"2026-01-10","spent":-1,"turns":0,"notices":0,"digests":0}',
-        '{"day":"2026-01-10","spent":0.5,"turns":0,"notices":0,"digests":0}',
+        '{"day":"tomorrow","spent":0,"turns":0,"notices":0,"digests":0,"open":false}',
+        '{"day":"2026-01-10","spent":-1,"turns":0,"notices":0,"digests":0,"open":false}',
+        '{"day":"2026-01-10","spent":0.5,"turns":0,"notices":0,"digests":0,"open":false}',
     ],
 )
 async def test_an_unreadable_file_is_a_day_without_money(
@@ -194,3 +195,64 @@ async def test_no_turn_starts_while_the_file_cannot_be_written(
     with pytest.raises(OSError):
         async with spend.opened_day(file, 1, 9, wall):
             raise AssertionError
+
+
+@pytest.mark.asyncio
+async def test_a_clock_that_was_far_ahead_locks_nobody_out(tmp_path: Path, wall: Wall) -> None:
+    """The sums stay, but they belong to today and end with it."""
+    file = tmp_path / "spend.json"
+    wall.at = datetime(2027, 6, 1, 12, tzinfo=UTC)
+    async with spend.opened_day(file, 1, 1, wall) as day:
+        day.start_turn()
+    wall.at = datetime(2026, 1, 10, 12, tzinfo=UTC)
+    async with spend.opened_day(file, 1, 1, wall) as day:
+        assert day.over and day.account.day == "2026-01-10"
+        wall.at = datetime(2026, 1, 11, 12, tzinfo=UTC)
+        assert not day.over
+
+
+@pytest.mark.asyncio
+async def test_a_crash_costs_one_turn(tmp_path: Path, wall: Wall) -> None:
+    """What was charged since the last write is not known. A clean stop costs nothing."""
+    file, crashed = tmp_path / "spend.json", tmp_path / "crashed.json"
+    async with spend.opened_day(file, 1, 9, wall) as day:
+        day.start_turn()
+        await until(lambda: json.loads(file.read_text())["turns"] == 1)
+        crashed.write_bytes(file.read_bytes())
+    async with spend.opened_day(file, 1, 9, wall) as day:
+        assert day.account.spent == 0
+    async with spend.opened_day(crashed, 1, 9, wall) as day:
+        assert day.account.spent == TURN and day.account.turns == 1
+    for _ in range(9):  # A restart loop comes to an end too, and never beyond the limit.
+        crashed.write_text(crashed.read_text().replace("false", "true"))
+        async with spend.opened_day(crashed, 1, 9, wall) as day:
+            assert day.account.spent <= day.limit - NOTICES * NOTICE
+    assert day.over
+
+
+def test_a_model_that_does_not_work_is_not_a_spent_day(
+    wall: Wall, said: list[dict[str, Any]]
+) -> None:
+    now = [0.0]
+    day = Day(EURO, 30, wall, lambda: now[0])
+    for ok in (False, False, True, False, False):
+        day.answered(ok)
+        assert not day.over, "too early, or an answer did not count"
+    day.answered(False)
+    assert day.over and day.resting and day.notice() == spend.DOWN
+    assert day.account.notices == 0, "it took the notice of the limit"
+    assert day.synthesize(SENDS * len(spend.DOWN))
+    now[0] += spend.REST_S
+    assert not day.over and not day.resting
+    day.answered(False)
+    assert day.over, "one question is enough to see that it still does not work"
+    now[0] += spend.REST_S
+    day.answered(True)
+    day.answered(False)
+    assert not day.over
+    assert [line["event"] for line in said] == ["model_rests", "model_rests"]
+    for _ in range(3):
+        day.answered(False)
+    while day.synthesize(100):
+        pass
+    assert day.notice() == spend.SPENT, "no money is left even for that sentence"

@@ -21,6 +21,7 @@ from addon.v1.listener import Listener, listening
 from addon.v1.providers import SETS, Open
 from tests.harness.clock import Clock, settle
 from tests.integration.v1.robot import Robot
+from tests.pr_030.private import until
 
 type Tls = tuple[ssl.SSLContext, ssl.SSLContext]
 MS, SECOND = 1_000, 1_000_000
@@ -197,6 +198,8 @@ async def lab(
             if robot.socket.transport is not None:
                 robot.socket.transport.abort()
                 await robot.socket.lost.wait()
+        # The TLS transport of the server needs one more poll to see that its peer has gone.
+        await until(lambda: all(link.gone or not link._started for link in Metered.every.values()))
         await settle()
         usage = listener.shared.access.inspect_usage().device_slots
         assert usage.used == usage.reserved == 0, "a slot was kept"

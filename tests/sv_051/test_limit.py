@@ -126,7 +126,7 @@ async def test_the_daily_set_pays_from_the_day(monkeypatch: pytest.MonkeyPatch) 
     day, clock, settings = Day(EURO, 1, lambda: NOON), object(), object()
     async with entry.daily(settings, day)(clock) as chosen:  # type: ignore[arg-type]
         assert (chosen.providers, chosen.trial, chosen.digest) == (made, day, digest)
-    assert given[:3] == [clock, settings, day]
+    assert given[:3] == [clock, settings, day] and given[4] == day.answered
     assert isinstance(given[3], Notes) and given[3]._day is day
 
 

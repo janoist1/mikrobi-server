@@ -53,7 +53,8 @@ class Place:
 def daily(settings: live.Settings, day: Day) -> Open:
     @asynccontextmanager
     async def opened(clock: Clock) -> AsyncIterator[Chosen]:
-        async with live.opened(clock, settings, day, Notes(day)) as (providers, digest):
+        notes = Notes(day)
+        async with live.opened(clock, settings, day, notes, day.answered) as (providers, digest):
             yield Chosen(providers, day, digest)
 
     return opened

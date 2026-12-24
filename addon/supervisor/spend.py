@@ -17,9 +17,14 @@ Invariants
     with its report. Without one, as after a cancel, all of it stays charged. That bounds the
     money as long as the gateway keeps to max_tokens.
     NOTICES sentences a day are paid from a part that nothing else can use.
-    A day begins at midnight of ZONE. The clock may go back, but the day does not.
+    A day begins at midnight of ZONE. The clock may go back by a day, but the day does not. A day
+    that is further ahead came from a wrong clock. Then its sums become those of today.
+    After FAILURES requests in a row that the model did not answer no turn starts for REST_S.
+    That is told in other words than the limit.
 What is lost
-    The file follows the charges within PAUSE_S. A crash can forget what came in between.
+    The file follows the charges PAUSE_S later, or as fast as the card can write. What came after
+    the last write is unknown after a crash, so the next start charges one TURN for it. With a
+    slow card or several robots it can have been more.
     A file that cannot be read counts as a day that is used up. One that cannot be written stops
     new turns until it can. The server does not start if that is so from the beginning.
 """
@@ -33,6 +38,7 @@ from datetime import date, datetime
 from os import O_CREAT, O_DIRECTORY, O_NOFOLLOW, O_RDONLY, O_TRUNC, O_WRONLY, close, fsync, replace
 from os import open as os_open
 from pathlib import Path
+from time import monotonic
 from zoneinfo import ZoneInfo
 
 from addon.speech.trial import SENDS
@@ -49,6 +55,9 @@ PER_TOKEN_IN, PER_TOKEN_OUT = 5_000, 25_000
 
 SPENT = "Mára elfogyott a beszélgetésre szánt keret. Holnap újra beszélgethetünk!"
 BROKEN = "Most nem tudok beszélgetni. Kérlek, szólj egy felnőttnek!"
+DOWN = "Most nem érem el azt, aki a válaszokban segít. Próbáljuk meg pár perc múlva!"
+FAILURES = 3
+REST_S = 300.0
 NOTICES = 20
 NOTICE = SENDS * max(len(SPENT), len(BROKEN)) * PER_CHAR
 DIGESTS = 4  # Requests for the notes on finished days.
@@ -76,6 +85,8 @@ class Account:
     turns: int = 0
     notices: int = 0
     digests: int = 0
+    open: bool = True
+    """A server uses it. Still so at a start: the last one did not stop in order."""
 
 
 def _load(file: Path) -> Account | None:
@@ -91,9 +102,11 @@ def _load(file: Path) -> Account | None:
     day = found.pop("day")
     if type(day) is not str or date.fromisoformat(day).isoformat() != day:
         raise ValueError
+    if type(is_open := found.pop("open")) is not bool:
+        raise ValueError
     if any(type(count) is not int or count < 0 for count in found.values()):
         raise ValueError
-    return Account(day, **found)
+    return Account(day, **found, open=is_open)
 
 
 def _save(file: Path, text: str) -> None:
@@ -114,13 +127,22 @@ def _save(file: Path, text: str) -> None:
 class Day:
     """Pre: used on one loop. Made by opened_day()."""
 
-    def __init__(self, limit: int, turns: int, utc_ms: Callable[[], int]) -> None:
+    def __init__(
+        self,
+        limit: int,
+        turns: int,
+        utc_ms: Callable[[], int],
+        now_s: Callable[[], float] = monotonic,
+    ) -> None:
         if limit < TURN + NOTICES * NOTICE or turns < 1:
             raise ValueError("a day needs the money for a turn")
         self.limit = limit
         self.max_turns = turns
         self._ordinary = limit - NOTICES * NOTICE
         self._utc_ms = utc_ms
+        self._now_s = now_s
+        self._failures = 0
+        self._rest_until: float | None = None
         self._zone = ZoneInfo(ZONE)
         self._open: dict[Reservation, tuple[str, int]] = {}
         self._changed = Event()
@@ -136,6 +158,11 @@ class Day:
         """That of today. Read only."""
         if (today := self._today()) > self._account.day:
             self._account = Account(today)
+        elif today < self._account.day:
+            ahead = date.fromisoformat(self._account.day) - date.fromisoformat(today)
+            if ahead.days > 1:
+                self._account.day = today
+                self._changed.set()
         return self._account
 
     @property
@@ -160,7 +187,25 @@ class Day:
 
     @property
     def over(self) -> bool:
-        return self.broken or self.account.turns >= self.max_turns or self.left < TURN
+        return self.broken or self._used_up or self.resting
+
+    @property
+    def _used_up(self) -> bool:
+        return self.account.turns >= self.max_turns or self.left < TURN
+
+    @property
+    def resting(self) -> bool:
+        """The model did not answer, and it is too early to ask again."""
+        return self._rest_until is not None and self._now_s() < self._rest_until
+
+    def answered(self, ok: bool) -> None:
+        """How a request of a turn went. After a rest one failure is enough for the next."""
+        self._failures = 0 if ok else self._failures + 1
+        if ok:
+            self._rest_until = None
+        elif self._failures >= FAILURES:
+            self._rest_until = self._now_s() + REST_S
+            report("model_rests", failures=self._failures)
 
     def start_turn(self) -> None:
         self.account.turns += 1
@@ -176,7 +221,9 @@ class Day:
         self._back(chars * PER_CHAR)
 
     def notice(self) -> str | None:
-        """Each one adds its price to what may be used."""
+        """Each one adds its price to what may be used. DOWN needs none, as there is money left."""
+        if not self.broken and not self._used_up:
+            return DOWN
         account = self.account
         if account.notices >= NOTICES:
             return None
@@ -211,6 +258,7 @@ class Day:
         while not (closing.is_set() and not self._changed.is_set()):
             await self._changed.wait()
             self._changed.clear()
+            self._account.open = not closing.is_set()
             try:
                 await to_thread(_save, file, json.dumps(asdict(self._account)))
             except OSError:
@@ -229,10 +277,17 @@ class Day:
     def resume(self, file: Path) -> None:
         """Before the loop has anything else to do. OSError if the file cannot be written."""
         try:
-            self._account = _load(file) or self._account
+            found = _load(file)
         except (OSError, ValueError):
             report("spend_unreadable")
             self._account.spent = self._ordinary
+        else:
+            if found is not None:
+                self._account = found
+                if found.open:
+                    account = self.account  # Of today, whichever day the crash was.
+                    account.spent = max(account.spent, min(account.spent + TURN, self._ordinary))
+        self._account.open = True
         _save(file, json.dumps(asdict(self._account)))
 
 

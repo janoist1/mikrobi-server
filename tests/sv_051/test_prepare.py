@@ -12,6 +12,7 @@ from addon.supervisor.prepare import Prepared, SetupError
 from tests.pr_030.private import BEARER, put, settle, write
 from tools.talk.folder import FolderError
 
+GIVE_UP_ROOT = prepare.become_user
 type Files = tuple[Path, Path]
 OPTIONS: dict[str, Any] = {"providers": "doubles", "daily_limit_eur": 2, "daily_turns": 300}
 SECRETS = {"speech_key": "syntheticSpeechKey", "gateway_key": "synthetic-gateway-key"}
@@ -44,7 +45,9 @@ class Addon:
 
 
 @pytest.fixture
-def addon(tmp_path: Path, loopback_files: Files) -> Addon:
+def addon(tmp_path: Path, loopback_files: Files, monkeypatch: pytest.MonkeyPatch) -> Addon:
+    """Never as root, or pytest itself would give up its rights. check_addon.py really does."""
+    monkeypatch.setattr(prepare, "become_user", lambda root: root.mkdir(mode=0o700, exist_ok=True))
     return Addon(tmp_path, loopback_files)
 
 
@@ -177,6 +180,7 @@ def test_root_reads_first_and_writes_only_as_the_user(
         done.append("settle")
         return made(*args)
 
+    monkeypatch.setattr(prepare, "become_user", GIVE_UP_ROOT)
     monkeypatch.setattr(prepare, "gather", gather)
     monkeypatch.setattr(prepare, "settle", settled)
     user = os.geteuid()
