@@ -110,6 +110,7 @@ _TENS = {
     "hetven": 70, "nyolcvan": 80, "kilencven": 90,
 }  # fmt: skip
 _WHOLE = {**_ONES, **_TENS, "nulla": 0, "tiz": 10, "husz": 20}
+_FIRST_HALVES = ("tizen", "huszon")
 _NUMBER_ENDINGS = ("", "t", "at", "et", "ot", "n", "an", "en", "on", "ra", "re")
 ONE = "egy"
 """It is the article, too."""
@@ -132,11 +133,14 @@ def _value(word: str) -> int | None:
 
 
 def number(word: str) -> int | None:
-    """ "8", "nyolc", "nyolcat", "huszonötöt". Not "ott" (there) and not "egyen" (eat)."""
+    """ "8", "nyolc", "nyolcat", "huszonötöt". Not "ott" (there) and not "egyen" (eat).
+
+    A number that ends with "tizen" or "huszon" was cut off.
+    """
     if word.isascii() and word.isdigit():
         return int(word) if len(word) <= 9 else None
     word = fold(word)
-    if word in ("ott", "egyen", "egyre", "egyetlen"):
+    if word in ("ott", "egyen", "egyre", "egyetlen") or word.endswith(_FIRST_HALVES):
         return None
     stems = [word.removesuffix(ending) for ending in _NUMBER_ENDINGS if word.endswith(ending)]
     return next((value for stem in stems if (value := _value(stem)) is not None), None)

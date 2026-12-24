@@ -17,6 +17,7 @@ BOARD = TicTacToe(order=tuple(range(9)), careless=9)
 PAIRS = Memory(cards=("a", "b", "c", "a", "b", "c"))
 WORD = Clues(answer=Answer(right=("a kancsó",)), clues=("one", "two"), given=1)
 QUIZ = Clues(answer=Answer(right=("a vidra",), wrong=("a borz",)), kind=Waiting.QUIZ)
+DOZEN = Clues(answer=Answer(right=("tizenkettő",)))
 MODES: list[Mode] = [BOARD, PAIRS, WORD, QUIZ]
 TALK = ["", "Hol vagy?", "Mesélj valamit!", "igen", "Éhes vagyok, mikor lesz vacsora?"]
 
@@ -112,6 +113,10 @@ def test_guesses_go_through_the_check() -> None:
         (BOARD, "B2, nem", False, False), (BOARD, "a bal", False, False),
         (PAIRS, "kettő", False, False), (PAIRS, "kettő meg", False, False),
         (PAIRS, "kettő meg öt", True, False), (PAIRS.heard("három")[0], "öt", True, False),
+        (PAIRS, "35", False, False), (PAIRS, "harmincöt", False, False),
+        (PAIRS.heard("három")[0], "35", False, False), (PAIRS, "3 5", True, False),
+        (PAIRS, "három és öt", True, False), (DOZEN, "tizen", False, False),
+        (DOZEN, "tizenkettő", True, True),
         (PAIRS, "kettő, három, négy", False, False), (WORD, "a kancsó", True, True),
         (WORD, "bögre", False, False), (WORD, "a kancsó vagy", False, False),
         (WORD, "a kancsó, mert", False, True), (QUIZ, "a borz", True, False),

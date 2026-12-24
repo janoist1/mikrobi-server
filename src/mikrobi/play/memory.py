@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from mikrobi.language.hu import play as lang
-from mikrobi.language.text import Words
+from mikrobi.language.text import Words, words
 from mikrobi.play.mode import Ask, Note, Outcome, Source, View, Waiting
 from mikrobi.play.speech import Said, finished, settle
 
@@ -104,7 +104,11 @@ class Memory:
 
     def complete(self, text: str) -> bool:
         among = cards(text, len(self.cards)) or ()
-        return not self.over and len(self.waiting + self.adds(among)) == 2 and finished(text)
+        if self.over or len(self.waiting + self.adds(among)) != 2:
+            return False
+        # "35" may be two cards, but also a number that goes on or was misheard.
+        joined = any((lang.number(word) or 0) > len(self.cards) for word in words(text))
+        return not joined and finished(text)
 
     def right(self, text: str) -> bool:
         return False

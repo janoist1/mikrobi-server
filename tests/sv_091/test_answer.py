@@ -6,12 +6,12 @@ from mikrobi.language.hu.play import is_form, number
 from mikrobi.play.answer import Answer, Verdict, check
 
 # Three were offered.
-DAM = Answer(
+OTTER = Answer(
     right=("a vidra",), wrong=("a borz", "a görény"), asked="Melyik állat úszik a patakban?"
 )
 # The same without any known other answer.
 OPEN = Answer(right=("a vidra",), asked="Melyik állat úszik a patakban?")
-LEGS = Answer(right=("nyolc",), asked="Hány kereke van két kocsinak?")
+WHEELS = Answer(right=("nyolc",), asked="Hány kereke van két kocsinak?")
 LENGTH = Answer(right=("20 méter",), asked="Milyen hosszú a kerítés?")
 TWO_WORDS = Answer(right=("csíkos vödör", "a csíkos vödröt"), wrong=("a sárga vödör",))
 
@@ -30,7 +30,7 @@ TWO_WORDS = Answer(right=("csíkos vödör", "a csíkos vödröt"), wrong=("a s�
     ],
 )  # fmt: skip
 def test_right(text: str) -> None:
-    assert check(text, DAM) is Verdict.RIGHT
+    assert check(text, OTTER) is Verdict.RIGHT
 
 
 @pytest.mark.parametrize(
@@ -41,7 +41,7 @@ def test_right(text: str) -> None:
     ],
 )  # fmt: skip
 def test_wrong_is_only_what_was_known_to_be_wrong(text: str) -> None:
-    assert check(text, DAM) is Verdict.WRONG
+    assert check(text, OTTER) is Verdict.WRONG
 
 
 @pytest.mark.parametrize(
@@ -56,7 +56,7 @@ def test_wrong_is_only_what_was_known_to_be_wrong(text: str) -> None:
     ],
 )  # fmt: skip
 def test_not_clear_is_never_right_and_never_wrong(text: str) -> None:
-    assert check(text, DAM) is Verdict.UNSURE
+    assert check(text, OTTER) is Verdict.UNSURE
 
 
 @pytest.mark.parametrize("text", ["a borz", "a lutra", "úszó ragadozó", "borz? nyest?"])
@@ -72,7 +72,7 @@ def test_other_words_for_an_open_question_are_for_the_model(text: str) -> None:
         "Ma az oviban homokoztunk, aztán hazajöttünk ebédelni.", "vidra " * 60,
     ],
 )  # fmt: skip
-@pytest.mark.parametrize("answer", [DAM, OPEN, LEGS])
+@pytest.mark.parametrize("answer", [OTTER, OPEN, WHEELS])
 def test_other_talk_is_no_answer(text: str, answer: Answer) -> None:
     assert check(text, answer) is None
 
@@ -92,7 +92,7 @@ def test_other_talk_is_no_answer(text: str, answer: Answer) -> None:
     ],
 )  # fmt: skip
 def test_numbers(text: str, verdict: Verdict | None) -> None:
-    assert check(text, LEGS) is verdict
+    assert check(text, WHEELS) is verdict
 
 
 @pytest.mark.parametrize(
@@ -163,3 +163,25 @@ def test_an_answer_needs_a_word() -> None:
     for right in ((), ("",), ("vidra", "a")):
         with pytest.raises(ValueError, match="answer"):
             Answer(right=right)
+
+
+@pytest.mark.parametrize("right", ["tizenkettő", "tíz", "huszonkettő", "száztizenegy"])
+@pytest.mark.parametrize("text", ["tizen", "Huszon...", "szerintem huszon", "száztizen"])
+def test_the_first_half_of_a_number_is_no_number(text: str, right: str) -> None:
+    assert check(text, Answer(right=(right,))) is Verdict.UNSURE
+
+
+@pytest.mark.parametrize(
+    ("text", "verdict"),
+    [
+        ("Mi az a vidra?", Verdict.UNSURE), ("Mi az a borz?", Verdict.UNSURE),
+        ("Robi, mi az a vidra?", Verdict.UNSURE), ("A vidra! Mi az a vidra?", Verdict.UNSURE),
+        ("Melyik állat a vidra?", Verdict.UNSURE), ("Vidra?", Verdict.RIGHT),
+        ("a vidra az, ugye?", Verdict.RIGHT), ("Mi az? A vidra!", Verdict.RIGHT),
+        ("Mi az? Vidra?", Verdict.RIGHT),
+    ],
+)  # fmt: skip
+def test_who_asks_about_the_answer_does_not_give_it(text: str, verdict: Verdict) -> None:
+    """Also when the question has the same words."""
+    asked = "Úszik a patakban. Mi az? Melyik állat?"
+    assert check(text, Answer(right=OTTER.right, wrong=OTTER.wrong, asked=asked)) is verdict
