@@ -227,11 +227,12 @@ def test_hosted_image_job_builds_and_publishes_nothing() -> None:
     assert "permissions" not in job
     assert job["runs-on"] == "ubuntu-24.04-arm"
     assert job["timeout-minutes"] <= 20
-    checkout, python, build = job["steps"]
+    checkout, python, *builds = job["steps"]
     assert [checkout, python] == workflow["jobs"]["server"]["steps"][:2]
     assert checkout["with"] == {"persist-credentials": False}
-    assert build["run"] == "addon/build/build.sh"
-    assert "docker push" not in (ROOT / "addon/build/build.sh").read_text()
+    scripts = ["addon/build/build.sh", "addon/supervisor/check.sh"]
+    assert [build["run"] for build in builds] == scripts
+    assert not any("docker push" in (ROOT / script).read_text() for script in scripts)
 
 
 def test_hosted_jobs_cover_the_whole_gate() -> None:

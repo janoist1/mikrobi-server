@@ -1,0 +1,55 @@
+# The server as a Home Assistant add-on
+
+[`addon/supervisor/`](../../addon/supervisor/config.yaml) runs the server of `tools/talk/home.sh` all day beside whatever else is on the host. It has its own slug `mikrobi_v1`, its own data and its own port. **It has never run under a real Supervisor.** Installing, starting and anything on the host needs the owner's explicit yes.
+
+| | Trial on the Mac | Add-on |
+|---|---|---|
+| Limit of spend | One run: 1 EUR, 10 turns, 15 minutes | One day, 2 EUR and 300 turns unless changed, kept across restarts |
+| At the limit | The run ends | The robot says so in Hungarian and rests until midnight |
+| Start | A typed yes at each run | `providers: live` in the options |
+| Provider keys | Environment of the shell | Masked options. Only in the memory of the server, never in a file of its own |
+| Model gateway | May be plain HTTP and without usage reports on 127.0.0.1 | HTTPS only |
+| Robot's token | Holds a day | Holds while the server runs |
+| Files | One private folder | The owner's in `/config`, all others in `/data/mikrobi` |
+
+## Ports and rights
+
+- **8770** is the robot's TLS port, the same number on the host and in `server.toml`, because the robot names it in each request. Do not change it in the add-on's network settings.
+- **8099** is the status page and the health. It is not published, and only the Supervisor's fixed address gets an answer. The page has numbers and fixed words, and nothing can be changed there.
+- No host network, no privileges, no access to the Supervisor or Home Assistant. The process reads options and files as root, gives root up for good and then serves.
+
+## Build the folder
+
+The Supervisor builds the image on the host. No registry is involved.
+
+    python3.12 -m addon.supervisor.bundle --speech > mikrobi_v1.tar
+
+`--speech` adds the Azure Speech SDK. Its terms allow it on our own server but in no image that is given to anybody, so CI builds without it. Without it only `providers: doubles` works. The SQLite of the base image is on hold for distribution too. So never publish either image before SV-047.
+
+## Files and options
+
+The add-on's configuration folder needs `server.toml`, `ca.crt`, `server.crt` and `server.key`, as [folder.py](../../tools/talk/folder.py) describes them. `address` is the host's fixed address in the home network, `port` is 8770. The firmware has to be built with the same `server.toml` and `ca.crt`. Optional: `persona.txt`, and `home.toml` of [home-assistant.md](home-assistant.md). Its token goes into the option `home_token`, not into a file. From the add-on, Home Assistant is `http://homeassistant:8123`.
+
+They are read at each start, so a change needs a restart. What is wrong is told in the log in Hungarian, without the value.
+
+## The day limit
+
+[spend.py](../../addon/supervisor/spend.py) has the rules. Each cost is charged before the provider is asked, at list prices without VAT. A turn starts only while there is money for a whole tale (0.20 EUR), so the limit cuts none off. The figure on the page is an upper bound: synthesis is charged twice, because a segment may be sent twice, and a cancelled question costs its whole reserve of 0.08 EUR, or 0.11 for a tale.
+
+It is not a bound if the model costs more than 5 EUR in and 25 EUR out per million tokens, or if the gateway ignores `max_tokens`. It also does not know what others spend with the same keys. **Set a budget at Azure and at the gateway as well.**
+
+If `spend.json` cannot be read, the day counts as used up. If it cannot be written, no turn starts and the robot asks for an adult.
+
+## Backup
+
+A backup stops the add-on while it runs, so the database is whole. It contains what the family said, the options with the keys, and `server.key`. Encrypt it and treat it as private.
+
+## Still missing for a daily run
+
+1. **A model gateway.** It has to be reachable by HTTPS with a certificate that a public authority issued, and report its usage. One in another add-on over plain HTTP is refused, because question and key would be readable on the way. Allowing the internal network of the host is a decision about security, and not made.
+2. **Tunnel.** The robot trusts only its own `ca.crt` and connects to a numeric address. So this works in the home network, not behind a tunnel that shows a certificate of its own. SV-050 owns that.
+3. **Certificate.** Nobody warns before `server.crt` ends. From that day the robot does not connect, and a restarted add-on does not start. A new certificate from the same `ca.crt` needs no new firmware.
+4. **Looking at the memory.** `tools.talk.memory` runs on the Mac and cannot reach this data. By voice "felejtsd el" works.
+5. **More than one robot.** One T25S, household `h1`.
+6. **Alarm.** The Supervisor restarts a server that hangs only if its watchdog is switched on for the add-on. Nobody is told.
+7. **Restore.** A restore onto another host was never tried.

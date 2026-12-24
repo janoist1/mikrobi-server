@@ -721,6 +721,8 @@ Define versioned isolated trial and eventual production route bundles for device
 
 **Own** `addon/supervisor/`
 
+**Status** Package, day limit, status page and CI check implemented, see [evidence](evidence/SV-051.md) and [how it runs](ops/supervisor.md). Never built or run under a real Supervisor.
+
 Build the HA Supervisor manifest, separate slug/data volume/options schema, private ingress listener, health metadata and restricted service permissions. Package the ARM64 candidate for an isolated Supervisor test.
 
 - **Accept** Clean build emits a pinned image digest and notices. Supervisor package schema passes. Start, restart and drain preserve synthetic state. Public origins cannot reach the ingress listener or private storage.

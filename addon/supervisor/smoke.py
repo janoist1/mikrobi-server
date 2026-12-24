@@ -40,6 +40,7 @@ def robot_port(address: str) -> bytes:
 
 def main(who: str, address: str) -> None:
     require(find_spec("azure") is None, "speech SDK is in the image")
+    require(bool(ssl.create_default_context().get_ca_certs()), "no public authorities")
     allowed = who == "supervisor"
     for path in ("/livez", "/readyz", "/"):
         status, text = fetched(address, path)
