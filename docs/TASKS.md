@@ -991,6 +991,21 @@ A resting model, a stop, two wishes in one sentence, a full store and a "Jöhet!
 
 - **Accept** Only what needs the model is refused, and the day limit still holds. "Csend!" and "Stop!" end the listening politely and no conversation, but a game keeps its own words. A tale and the volume both happen. A full store is not called a fault of the home.
 - **Verify** Sentence tables in both directions, whole-server turns at the limit, and seeded breaks.
+
+### SV-078 · Clean up after the review of W3
+
+**S · 50 min** · **SIM-only** · **Bench** 0 min · **Owner** 0 min · **Calendar** 0 min
+
+**Needs** SV-051, SV-071, SV-076 · **Lane** Quality
+
+**Own** `addon/v1/private.py`, `tests/sv_078/`
+
+**Status** Implemented, see [evidence](evidence/SV-078.md). The changed image check has not run yet.
+
+One reader for private files, faster and steadier test groups, documents that say what exists.
+
+- **Accept** Every private file has one owner check. No fewer tests and no less coverage. A document names no part that is missing as present.
+- **Verify** Refused owners, modes, links and sizes, both fragile tests under load and in another order.
 - **Source** Own work.
 
 ### SV-032 · Apply allowlisted HA actions

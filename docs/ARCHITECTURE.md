@@ -29,17 +29,21 @@ At startup the process keeps its stdout for its own redacted records and points 
 
 Never layer over the historical server image. Use a distinct add-on identity, ports, release ID and data root during trials.
 
-| Planned module under `src/mikrobi/` | Responsibility |
+| Module | Responsibility |
 |---|---|
-| `runtime/`, `identity/` | Startup, readiness, admission, scoped context, quotas, revocation and graceful drain |
-| `adapters/v1/` | Profile-bound hello, decoder validation, event translation, control ordering and writer fencing |
-| `sessions/` | One session owner, turn tasks, local clocks, cancellation and playout history |
-| `media/`, `providers/` | Opus, Silero windows, streaming recognition, gateway, segmentation, SSML, synthesis and pacing |
-| `dialogue/`, `tools/` | Persona, intent, conversation policy, tool registry, confirmation and direct answers |
-| `storage/`, `memory/`, `voice/` | Durable events, text history, family and digest, voice profiles, review and archive |
-| `jobs/`, `vision/`, `transit/`, `releases/` | Deferred operations, image grants, bag work, schedule queries and compatible artifacts |
-| `admin/`, `demo/` | Private HA ingress service and isolated public demo worker |
-| `metrics/` | Allowlisted counters, per-stage monotonic spans, build identity and diagnostics |
+| `runtime/`, `runtime_workers/` | Startup, readiness, graceful drain and redacted records, worker processes |
+| `identity/`, `identity_migration/` | Admission, scoped principals, quotas and revocation, and their stored state |
+| `adapters/v1/` | Hello, decoder validation, event translation, control order and writer fencing |
+| `sessions/` | One session owner, turn tasks, local clocks, cancellation and resume |
+| `media/`, `providers/` | Opus, voice activity, endpoint, output pacing, streaming recognition, gateway and synthesis |
+| `dialogue/` | Prompt, turn and intent, tales, quizzes and riddles |
+| `tools/` | Tool registry, home control and weather, volume and state of the robot |
+| `storage/`, `memory/` | One SQLite writer, history, facts, notes of a day, asked solutions |
+| `metrics/` | Monotonic marks of a turn |
+| `addon/v1/`, `addon/speech/` | The server that joins all of this for the robots of a household, and its provider sets |
+| `addon/supervisor/`, `addon/build/` | HA add-on, day limit, owner's page behind the ingress, and the image |
+
+The first nine rows are under `src/mikrobi/`. Not built: voice profiles, deferred jobs, vision, transit, releases and the public demo. What this document says about them is a plan.
 
 The robot process owns its event loop, HTTP and WSS listeners, private ingress site and storage writer. The demo has its own process, limits, provider budget and ephemeral state, with no household storage or tool access. Match its isolated origin and exact path before the robot handler. Use existing tunnel infrastructure. Route only allowlisted public WSS and HTTPS endpoints, never metrics, debug, admin or internal readiness. Keep the candidate private until owner-controlled tests. A supervisor must isolate demo failures and stop admission before draining on shutdown.
 

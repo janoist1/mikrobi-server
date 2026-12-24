@@ -1,6 +1,15 @@
 # Mikrobi server
 
-This is the plan for the household's own voice server. Phase 1 ends after the current T25S runs [Mikrobi firmware](../mikrobi-firmware/README.md) against this service in daily use, passes the [parity checks](docs/MIGRATION.md#parity-checklist) and every [server/end-to-end](docs/SCORECARD.md) and [firmware](../mikrobi-firmware/docs/SCORECARD.md) 10/10 gate. This checkout includes an installable quality-gate smoke package. The voice service is planned.
+The household's own voice server. Phase 1 ends after the current T25S runs [Mikrobi firmware](../mikrobi-firmware/README.md) against this service in daily use, passes the [parity checks](docs/MIGRATION.md#parity-checklist) and every [server/end-to-end](docs/SCORECARD.md) and [firmware](../mikrobi-firmware/docs/SCORECARD.md) 10/10 gate.
+
+## What works today
+
+It is an alpha for one household. Each task states in its [evidence](docs/evidence) what was tested.
+
+- **Tested with doubles and the C++ sim robot over loopback TLS**: sessions, turns, cancellation and resume, streamed replies, tales, riddles and quizzes, volume and repeat orders, history, facts and daily notes, lamp and heating with a confirmation, weather, the add-on with its day limit and the owner's page.
+- **On a robot**: one first trial with firmware `1.0.0-alpha.1`, which answered two of four questions ([FW-067](../mikrobi-firmware/docs/evidence/FW-067.md)). Everything that the server got after it has not been tried with a robot.
+- **Never run live**: the add-on under a real Supervisor or on the Pi, a real Home Assistant, a tunnel, more than one real robot. No latency on the Pi is measured.
+- **Not built**: voice profiles, photos and bag pictures, timetables, release service, web demo, remote tuning.
 
 ## Technology
 
@@ -28,15 +37,15 @@ tools/ci.sh
 
 The script syncs locked wheels into `.venv/`, builds the editable package locally, and runs Ruff, strict mypy, compileall and pytest with independent coverage checks. It validates coverage in a fresh run directory and writes numeric evidence to `build/gate-evidence/`. Run `tools/ci.sh --fast` for pre-commit checks. The last stage runs the C++ sim robot and needs a checkout of `mikrobi-firmware`, see [interoperability](docs/QUALITY.md#interoperability-stage). `tools/ci.sh --server` leaves it out. [Gate design and proof](docs/quality/GATE_PROOF.md)
 
-## Planned layout
+## Layout
 
 | Path | Responsibility |
 |---|---|
-| `src/mikrobi/` | Runtime, v1, media, providers, domain services, admin and demo |
+| `src/mikrobi/` | Runtime, v1, sessions, media, providers, dialogue, memory and tools |
 | `tests/` | Unit, replay, integration, recovery and load tests |
 | `contracts/` | Shared synthetic vectors and wire schemas |
-| `tools/` | Measurement, comparison and offline migration utilities |
-| `addon/` | Independent ARM64 HA package and deployment checks |
+| `tools/` | Gates, benches, comparison, and `talk/` for a trial from the Mac |
+| `addon/` | The running server (`v1/`), its provider sets (`speech/`), the HA add-on with the owner's page (`supervisor/`) and the ARM64 image (`build/`) |
 | `docs/` | Decisions, work orders and shared contracts |
 
 Keep the legacy production pair intact while testing isolated candidates. After all pre-cutover gates pass, install both Mikrobi firmware slots and switch the add-on, route and single writer. A full rollback re-flashes the archived legacy binary and restarts the matching legacy add-on with reconciled state. Keep both new repositories as siblings for relative links.
