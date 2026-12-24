@@ -1,6 +1,6 @@
 """HTML in which text cannot become markup, and the frame around every page.
 
-    tag("p", text, tag("a", "Tovább", href="memory"))
+    tag("p", text, tag("a", "Next", href="memory"))
 
 A child of a tag is escaped unless a tag made it, and so is every attribute. Links are relative and
 all pages are in one folder, because the ingress puts a path of its own in front of them.
@@ -9,6 +9,8 @@ all pages are in one folder, because the ingress puts a path of its own in front
 from base64 import b64encode
 from hashlib import sha256
 from html import escape
+
+from addon.supervisor import texts
 
 CSS = """
 :root{color-scheme:light dark}
@@ -37,12 +39,6 @@ HEADERS = {
     "X-Content-Type-Options": "nosniff",
 }
 VOID = frozenset({"input", "meta"})
-PAGES = {
-    ".": "Állapot",
-    "conversations": "Beszélgetések",
-    "memory": "Amire emlékszik",
-    "hearing": "Hallás",
-}
 
 
 class Html(str):
@@ -78,17 +74,17 @@ def hidden(**fields: str) -> Html:
 
 
 def framed(here: str, *content: str) -> str:
-    """The whole document. `here` is one of PAGES."""
+    """The whole document. `here` is one of texts.PAGES."""
     links = (
         tag("a", title, href=path, aria_current="page" if path == here else False)
-        for path, title in PAGES.items()
+        for path, title in texts.PAGES.items()
     )
     head = tag(
         "head",
         tag("meta", charset="utf-8"),
         tag("meta", name="viewport", content="width=device-width, initial-scale=1"),
-        tag("title", f"Mikrobi · {PAGES[here]}"),
+        tag("title", f"Mikrobi · {texts.PAGES[here]}"),
         Html(f"<style>{CSS}</style>"),
     )
-    body = tag("body", tag("nav", *links), tag("main", tag("h1", PAGES[here]), *content))
-    return "<!doctype html>" + tag("html", head, body, lang="hu")
+    body = tag("body", tag("nav", *links), tag("main", tag("h1", texts.PAGES[here]), *content))
+    return "<!doctype html>" + tag("html", head, body, lang=texts.LANGUAGE)

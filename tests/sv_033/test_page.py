@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from addon.supervisor.hearing import DONE, UNTIL, WORDS
+from addon.supervisor.texts import KNOBS, TUNED, UNTIL
 from mikrobi.tools.registry.registry import CAPACITY
 from mikrobi.tools.robot.hearing import Tuned
 from tests.integration.v1.rig import SECOND, Tls
@@ -44,8 +44,8 @@ async def test_the_page_shows_what_the_robot_says(
         assert "Most: 200 ms" in home.parent.shown and "Most: 853 ezrelék" in home.parent.shown
         assert UNTIL in home.parent.shown and "later" not in shown
         for name in ("speech_gain", "hold", "wake_a"):
-            assert all(text in home.parent.shown for text in WORDS[name])
-        assert WORDS["wake_b"][0] not in home.parent.shown, "this robot has one phrase"
+            assert all(text in home.parent.shown for text in KNOBS[name])
+        assert KNOBS["wake_b"][0] not in home.parent.shown, "this robot has one phrase"
         # A browser would refuse the value of the image if it lies between two steps.
         steps = re.findall(r'min="(\d+)" max="(\d+)" step="(\w+)"', shown)
         assert steps == [("100", "1600", "50"), ("100", "1000", "50"), ("500", "990", "any")]
@@ -59,14 +59,14 @@ async def test_a_change_is_shown_as_the_robot_confirms_it(
         ears = await listening(home.room)
         await home.parent.get("hearing")
         shown = await save(home, "speech_gain", 600)
-        assert DONE["saved"] in shown and "Most: 600%" in shown
-        assert DONE["saved"] in await save(home, "hold", 1000)
-        assert DONE["saved"] in await save(home, "wake_a", 500)
+        assert TUNED["saved"] in shown and "Most: 600%" in shown
+        assert TUNED["saved"] in await save(home, "hold", 1000)
+        assert TUNED["saved"] in await save(home, "wake_a", 500)
         assert ears.values == [600, 1000, 500]
-        assert DONE["saved"] in await save(home, "wake_a", 853)
+        assert TUNED["saved"] in await save(home, "wake_a", 853)
         token, seen = home.parent.token, revision(home)
         await home.parent.post("hearing", token=token, robot="h1d1", revision=seen, factory="1")
-        assert DONE["saved"] in home.parent.shown and ears.values == [300, 200, 853]
+        assert TUNED["saved"] in home.parent.shown and ears.values == [300, 200, 853]
         assert ears.changes[-1] == {"factory": True}
 
 
@@ -77,7 +77,7 @@ async def test_a_value_that_is_not_allowed_never_reaches_the_robot(
     async with living(loopback_tls, monkeypatch, tmp_path / "data") as home:
         ears = await listening(home.room)
         await home.parent.get("hearing")
-        assert DONE["wrong"] in await save(home, "speech_gain", value)
+        assert TUNED["wrong"] in await save(home, "speech_gain", value)
         assert ears.changes == [] and ears.values[0] == 300
 
 
@@ -132,7 +132,7 @@ async def test_an_old_page_overwrites_nothing(
         await save(home, "hold", 400)
         home.parent.text = old
         shown = await save(home, "speech_gain", 600)
-        assert DONE["stale"] in shown and "Most: 400 ms" in shown
+        assert TUNED["stale"] in shown and "Most: 400 ms" in shown
         assert ears.values == [300, 400, 853]
 
 
@@ -153,7 +153,7 @@ async def test_a_refusal_of_the_robot_has_its_reason(
         await home.parent.get("hearing")
         ears.refuses = status
         shown = await save(home, "speech_gain", 600)
-        assert DONE[told] in shown and "Most: 300%" in shown
+        assert TUNED[told] in shown and "Most: 300%" in shown
 
 
 async def test_too_many_changes_are_told_as_such(
@@ -167,7 +167,7 @@ async def test_too_many_changes_are_told_as_such(
         for number in range(CAPACITY):
             assert isinstance(await desk.tune(ears.revision, ("hold", 300 + number % 2)), Tuned)
         await home.parent.get("hearing")
-        assert DONE["busy"] in await save(home, "hold", 400)
+        assert TUNED["busy"] in await save(home, "hold", 400)
         assert len(ears.changes) == CAPACITY and ears.values[1] == 301
 
 
@@ -179,7 +179,7 @@ async def test_during_a_turn_the_page_tells_both_values(
         ears.talks = True
         await home.parent.get("hearing")
         shown = await save(home, "hold", 400)
-        assert DONE["waits"] in shown
+        assert TUNED["waits"] in shown
         assert "Most: 200 ms, a mostani válasz után: 400 ms" in shown
         ears.rest()
         await home.parent.get("hearing")
@@ -194,7 +194,7 @@ async def test_a_question_goes_on_while_somebody_tunes(
         await home.parent.get("hearing")
         ears.robot.listen()
         await home.room.say(ears.robot, 400)
-        assert DONE["saved"] in await save(home, "hold", 400)
+        assert TUNED["saved"] in await save(home, "hold", 400)
         await home.room.say(ears.robot)
         await home.room.say(ears.robot, 4_000, voiced=False)
         await home.room.finish(ears.robot)
@@ -213,9 +213,9 @@ async def test_a_lost_answer_is_not_believed_and_blocks_nothing(
         await until(lambda: ears.changes != [])
         await home.room.run(3 * SECOND)
         shown = await saving
-        assert DONE["unsure"] in shown and "Most: 400 ms" in shown, "what the robot says now"
+        assert TUNED["unsure"] in shown and "Most: 400 ms" in shown, "what the robot says now"
         ears.silent = set()
-        assert DONE["saved"] in await save(home, "hold", 450)
+        assert TUNED["saved"] in await save(home, "hold", 450)
 
         # An open change of the hearing does not get in the way of the state, and the other way.
         desk = home.room.served(ears.robot).desk
@@ -228,7 +228,7 @@ async def test_a_lost_answer_is_not_believed_and_blocks_nothing(
         ears.silent = set()
         assert await desk.set_volume(30) == 30
         await home.parent.get("hearing")
-        assert DONE["saved"] in await save(home, "hold", 500)
+        assert TUNED["saved"] in await save(home, "hold", 500)
 
 
 async def test_a_robot_that_says_nothing(
@@ -252,7 +252,7 @@ async def test_a_robot_that_says_nothing(
             await until(lambda: ears.robot.log != [])
             ears.robot.log.clear()
             await home.room.run(3 * SECOND)
-        assert DONE["gone"] in await saving
+        assert TUNED["gone"] in await saving
         assert ears.values == [300, 200, 853]
 
 
@@ -280,7 +280,7 @@ async def test_an_absent_a_sleeping_and_an_old_robot(
             await room.until(lambda: not room.listener.connections)
             parent.text = page
             shown = await save(home, "hold", 400)
-            assert told in shown and DONE["gone"] in shown and "Utoljára itt volt: 20" in shown
+            assert told in shown and TUNED["gone"] in shown and "Utoljára itt volt: 20" in shown
             assert ears.values[1] == 200
 
 
@@ -304,7 +304,7 @@ async def test_a_reconnected_robot_keeps_its_values_and_a_restarted_one_does_not
         await listening(home.room)
         home.parent.text = page
         shown = await save(home, "hold", 500)
-        assert DONE["stale"] in shown and "Most: 200 ms" in shown
+        assert TUNED["stale"] in shown and "Most: 200 ms" in shown
 
 
 async def test_each_robot_has_its_own_values(

@@ -24,6 +24,7 @@ from pathlib import Path
 from shutil import rmtree
 from stat import S_ISREG
 
+from addon.supervisor import texts
 from addon.v1 import homes
 from addon.v1.persona import FILE as PERSONA
 from mikrobi.identity.principals import Redacted
@@ -123,15 +124,15 @@ def options(raw: bytes) -> Options:
 
 def shown(options: Options) -> dict[str, str]:
     """For the page. Of a secret it tells only whether there is one."""
-    kept = {True: "megadva, rejtve", False: "nincs megadva"}
-    found = {"Home Assistant token": kept[bool(options.home_token)]}
+    kept = {True: texts.GIVEN, False: texts.NOT_GIVEN}
+    found = {texts.HOME_TOKEN: kept[bool(options.home_token)]}
     if options.live is not None:
         found = {
-            "Modell": options.live.gateway.model,
-            "Az átjáró kulcsa": kept[True],
-            "Azure Speech kulcs": kept[True],
+            texts.MODEL: options.live.gateway.model,
+            texts.GATEWAY_KEY: kept[True],
+            texts.SPEECH_KEY: kept[True],
         } | found
-    return found | {"Ennyien láthatják a beszélgetéseket": str(len(options.readers))}
+    return found | {texts.READERS: str(len(options.readers))}
 
 
 def gather(config: Path) -> dict[str, bytes]:

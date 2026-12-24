@@ -31,7 +31,7 @@ from time import monotonic
 
 from aiohttp import web
 
-from addon.supervisor import family, hearing
+from addon.supervisor import family, hearing, texts
 from addon.supervisor.family import Fields, Missing, View, clock, named
 from addon.supervisor.page import HEADERS, Html, described, framed, joined, tag
 from addon.supervisor.spend import EURO, Day
@@ -49,24 +49,6 @@ USER = "X-Remote-User-Id"
 FORM = "application/x-www-form-urlencoded"
 MAX_BYTES = 16_384
 WHEN = "%Y-%m-%d %H:%M"
-FAULTS = {
-    "connection_failed": "Egy robot kapcsolata a szerver hibája miatt szakadt meg",
-    "storage_failed": "Valamit nem sikerült elmenteni vagy beolvasni",
-    "home_failed": "Az otthoni eszközök kezelése nem sikerült",
-    "digest_failed": "Egy nap rövid emlékei nem készültek el",
-    "model_rests": "A modell többször egymás után nem válaszolt",
-    "spend_failed": "A mai költést nem sikerült elmenteni",
-    "spend_unreadable": "A költés fájlja olvashatatlan volt",
-    "library_log": "Belső figyelmeztetés",
-    "uncaught": "Belső hiba",
-}
-
-REJECTED = {
-    "EMPTY": "Ebben nincs megjegyezhető szöveg.",
-    "LONG": "Ez túl hosszú, írd le rövidebben.",
-    "FULL": "Ez már nem fér a robot fejébe. Előbb törölj valamit.",
-}
-
 type Handler = Callable[[web.Request], Awaitable[web.StreamResponse]]
 type Work = Callable[[View, Fields], Awaitable[Html | str]]
 """The content of a page, or a plain text with the page to go to."""
@@ -81,69 +63,67 @@ class State:
     readers: frozenset[str] = frozenset()
     """The users of Home Assistant who may see what was said."""
     settings: Mapping[str, str] = field(default_factory=dict)
-    """What may be shown of them, by its Hungarian name."""
+    """What may be shown of them, by its name on the page."""
     household: str = HOUSEHOLD
 
 
 def _euro(value: int) -> str:
-    return f"{value / EURO:.2f} EUR".replace(".", ",")
+    return f"{value / EURO:.2f} EUR".replace(".", texts.DECIMAL)
 
 
 def rows(state: State) -> dict[str, str]:
     day = state.day
-    found = {"Szerver": "fut" if state.listener else "indul vagy leáll"}
+    found = {texts.SERVER: texts.RUNS if state.listener else texts.STARTS_OR_STOPS}
     if day is None:
-        return found | {"Üzemmód": "próba, előre megírt válaszokkal, költség nélkül"}
+        return found | {texts.MODE: texts.REHEARSAL}
     account = day.account
     if day.broken:
-        talking = "nem, mert a mai költés nem menthető el"
+        talking = texts.NOT_SAVED
     elif day.resting:
-        talking = "most nem, a modell nem válaszol"
+        talking = texts.MODEL_RESTS
     else:
-        talking = "nem, a mai keret elfogyott" if day.over else "igen"
+        talking = texts.USED_UP if day.over else texts.YES
     return found | {
-        "Beszélgethet": talking,
-        f"Mai költés ({account.day}), felső becslés": (
-            f"{_euro(account.spent)} / {_euro(day.limit)}"
-        ),
-        "Mai fordulók": f"{account.turns} / {day.max_turns}",
+        texts.MAY_TALK: talking,
+        texts.SPENT.format(day=account.day): f"{_euro(account.spent)} / {_euro(day.limit)}",
+        texts.TURNS: f"{account.turns} / {day.max_turns}",
     }
 
 
 async def robot(listener: Listener, place: Place) -> dict[str, str]:
     """A connected robot is asked for its state, which takes two seconds at most."""
-    unknown = "nem ismert"
     known = listener.shared.presence.get(place)
     if known is None:
-        return {"Állapot": "a szerver indulása óta nem jelentkezett"}
+        return {texts.STATE: texts.NEVER_SEEN}
     connection = listener.connected(place)
     if connection is None:
         return {
-            "Állapot": "alszik" if known.asleep else "nem elérhető",
-            "Utoljára itt volt": clock(known.seen_ms, WHEN),
-            "Változat": known.build,
+            texts.STATE: texts.ASLEEP if known.asleep else texts.AWAY,
+            texts.LAST_SEEN: clock(known.seen_ms, WHEN),
+            texts.BUILD: known.build,
         }
     desk = connection.desk
     now = await desk.state() if desk is not None and desk.can(STATUS.name) else None
-    battery = unknown
+    battery = texts.UNKNOWN
     if now is not None and now.battery is not None:
-        battery = f"{now.battery}%" + (", tölt" if now.charging else "")
+        battery = f"{now.battery}%" + (texts.CHARGING if now.charging else "")
     return {
-        "Állapot": "kapcsolódva",
-        "Változat": known.build,
-        "Hangerő": unknown if now is None else f"{now.level}%",
-        "Akkumulátor": battery,
+        texts.STATE: texts.CONNECTED,
+        texts.BUILD: known.build,
+        texts.VOLUME: texts.UNKNOWN if now is None else f"{now.level}%",
+        texts.BATTERY: battery,
     }
 
 
 def faults(now_ms: int) -> Html:
     found = {
-        FAULTS[event]: f"{count} alkalommal, utoljára "
-        + clock(now_ms - int((monotonic() - at) * 1_000), WHEN)
+        texts.FAULTS[event]: texts.FAULT_COUNT.format(
+            count=count, when=clock(now_ms - int((monotonic() - at) * 1_000), WHEN)
+        )
         for event, (count, at) in sorted(tally.items(), key=lambda row: -row[1][1])
-        if event in FAULTS
+        if event in texts.FAULTS
     }
-    return described(found) if found else tag("p", "A szerver indulása óta egy sem.")
+    return described(found) if found else tag("p", texts.NO_FAULTS)
 
 
 async def overview(state: State) -> Html:
@@ -152,10 +132,10 @@ async def overview(state: State) -> Html:
         places = tuple(p for p in listener.shared.memories if p.household == state.household)
         for place, name in named(places).items():
             parts += [tag("h2", name), described(await robot(listener, place))]
-        parts += [tag("h2", "Hibák"), faults(listener.shared.utc_ms())]
+        parts += [tag("h2", texts.FAULTS_TITLE), faults(listener.shared.utc_ms())]
     if state.settings:
-        parts += [tag("h2", "Beállítások"), described(dict(state.settings))]
-    return joined(*parts, tag("p", tag("a", "Frissítés", href=".")))
+        parts += [tag("h2", texts.SETTINGS), described(dict(state.settings))]
+    return joined(*parts, tag("p", tag("a", texts.REFRESH, href=".")))
 
 
 def answer(here: str, *content: str, status: int = 200) -> web.Response:
@@ -190,31 +170,28 @@ async def showing(
                 try:
                     form = await request.post()
                 except (LookupError, ValueError):  # No such charset, or bytes that are not of it.
-                    return answer(here, _notice("Ez az űrlap olvashatatlan."), status=400)
+                    return answer(here, _notice(texts.BAD_FORM), status=400)
                 fields = {name: value for name, value in form.items() if isinstance(value, str)}
                 sent = fields.get("token", "").encode(errors="replace")
                 site = request.headers.get("Sec-Fetch-Site", "same-origin")
                 if site != "same-origin" or not hmac.compare_digest(sent, token.encode()):
-                    told = "Ez az oldal már nem érvényes. Nyisd meg újra, és próbáld még egyszer."
-                    return answer(here, _notice(told), status=403)
+                    return answer(here, _notice(texts.EXPIRED), status=403)
             # Only now, because the server may have begun to stop while the form came.
             listener = state.listener
             view = listener and family.view(listener, state.household, token)
             if not view:
-                told = "A szerver éppen indul vagy leáll. Próbáld meg egy perc múlva."
-                return answer(here, _notice(told), status=503)
+                return answer(here, _notice(texts.NOT_READY), status=503)
             try:
                 made = await work(view, fields)
                 if isinstance(made, Html):
                     return answer(here, made)
                 return web.Response(status=303, headers={**HEADERS, "Location": made})
             except Rejected as error:
-                return answer(here, _notice(REJECTED[error.reason]), status=400)
+                return answer(here, _notice(texts.REJECTED[error.reason]), status=400)
             except Missing:
-                return answer(here, _notice("Ilyen nincs, vagy már törölték."), status=404)
+                return answer(here, _notice(texts.MISSING), status=404)
             except StorageError:
-                told = "Most nem sikerült elérni, amit a robot tárol. Próbáld meg később."
-                return answer(here, _notice(told), status=500)
+                return answer(here, _notice(texts.STORAGE_FAILED), status=500)
 
         return handler
 
@@ -260,7 +237,7 @@ def latest(work: Work) -> Work:
         except CancelledError:
             if running.get(user) is task:
                 raise  # Not by a newer one. The page itself stops.
-            return _notice("Újabb keresés indult, ez megállt.")
+            return _notice(texts.NEWER_SEARCH)
         finally:
             if running.get(user) is task:
                 del running[user]
@@ -273,10 +250,10 @@ def _notice(text: str) -> Html:
 
 
 def _locked(user: str) -> list[Html]:
-    told = [_notice("Ezt az oldalt csak az láthatja, akit a bővítmény beállításai megneveznek.")]
+    told = [_notice(texts.LOCKED)]
     if user:
         told += [
-            tag("p", "Ha te vagy az, írd be ezt a page_users beállításba, és indítsd újra:"),
+            tag("p", texts.YOUR_ID),
             tag("p", tag("code", user[:64])),
         ]
     return told
