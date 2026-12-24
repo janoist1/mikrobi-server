@@ -243,6 +243,12 @@ TALK = _set(
     "szeretnék akarok akarom tudsz tudnál"
 )
 """A sentence with one of these asks or wants something. It is no answer."""
+GIVES_UP = phrases("feladom", "feladjuk", "én feladom", "ezt feladom", "nem tudom feladom")
+WANTS_CLUE = phrases(
+    "segíts", "segítség", "segítséget", "segítséget kérek", "kérek segítséget", "súgj", "súgjál",
+    "adj egy tippet", "kérek egy tippet", "kérek még egy tippet", "kérek egy segítséget",
+    "még egy tippet", "adj még egy tippet", "tippet kérek",
+)  # fmt: skip
 
 
 # --- Cards ------------------------------------------------------------------------------------
