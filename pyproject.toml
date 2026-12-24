@@ -450,7 +450,6 @@ critical_patterns = [
     "mikrobi.media.endpoint", "mikrobi.providers.gateway", "mikrobi.providers.gateway.client",
     "mikrobi.providers.tts", "mikrobi.sessions.core", "typing.Any", "typing.Protocol",
 ]
-"mikrobi.dialogue.phrases" = ["mikrobi.__init__", "mikrobi.language"]
 "mikrobi.dialogue.story" = [
     "collections.abc.Sequence", "mikrobi.__init__", "mikrobi.language", "mikrobi.providers.tts",
 ]

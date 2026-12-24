@@ -1010,7 +1010,7 @@ One reader for private files, faster and steadier test groups, documents that sa
 
 ### SV-079 · Make the language of the robot a setting
 
-**Status** Two of three batches: the choice, words, endpoint, prompt, turn, story, game and memory are in [the language pack](ARCHITECTURE.md#language-pack). Home, robot and the speech markup are open. The v1 adapter has no such words.
+**Status** Done. Every Hungarian word of the server is in [the language pack](ARCHITECTURE.md#language-pack), except test data and the names of voices. The recognizer process always takes the default pack, so a second language has to send it the locale.
 
 ### SV-080 · English output of the tools and the add-on
 

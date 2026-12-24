@@ -16,11 +16,6 @@ ADAPTER = ROOT / "addon/v1"
 PACK = SOURCE / "language/hu"
 # The question and the answer of the offline doubles, which are test data.
 DOUBLES = {"providers.py"}
-# Later batches of SV-079 clear these. Take a file out with its last accented letter, add none.
-OPEN = set(
-    """
-    """.split()
-)
 
 
 def accented(text: str) -> bool:
@@ -40,9 +35,7 @@ def with_accents(root: Path) -> set[str]:
 
 def test_accented_letters_are_in_the_pack_only() -> None:
     assert (PACK / "words.py").is_file()
-    found = with_accents(SOURCE)
-    assert not found - OPEN, "move these words to the language pack"
-    assert not OPEN - found, "clean, or gone: take them off the list"
+    assert not with_accents(SOURCE), "move these words to the language pack"
     assert with_accents(ADAPTER) == DOUBLES, "move these words to the language pack"
 
 
