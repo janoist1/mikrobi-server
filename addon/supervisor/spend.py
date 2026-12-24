@@ -24,7 +24,8 @@ Invariants
     that is further ahead came from a wrong clock. Then its sums become those of today.
     After FAILURES requests in a row that the model did not answer none is made for REST_S.
     That is told in other words than the limit.
-    The number of turns counts every turn. Once it is reached none starts.
+    The number of turns counts every turn but those that a resting model could not answer. Once it
+    is reached none starts.
 What is lost
     The file follows the charges PAUSE_S later, or as fast as the card can write. What came after
     the last write is unknown after a crash, so the next start charges one TURN for it. With a
@@ -249,6 +250,13 @@ class Day:
         account.notices += 1
         self._changed.set()
         return BROKEN if self.broken else SPENT
+
+    def refused(self) -> str | None:
+        """What it has heard stays paid."""
+        if self.resting:
+            self.account.turns = max(0, self.account.turns - 1)  # It may have begun yesterday.
+            self._changed.set()
+        return self.notice()
 
     # The account of the gateway
 

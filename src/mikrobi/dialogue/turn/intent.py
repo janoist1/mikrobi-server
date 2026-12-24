@@ -4,8 +4,8 @@ Source: main/xiaozhi-server/core/utils/exit_phrases.py at
 d1aba69bfca30668470611f6495ef3b90a7ada32 (provenance record
 dialogue-exit-rules). Modified for Mikrobi: word tuples instead of regular
 expressions, all robot names of the endpoint rules, several farewells in a row
-("jó éjszakát, szia"), a name with a call in front ("hé Robi, aludj"), and a
-rule for a bare call.
+("jó éjszakát, szia"), a name with a call in front ("hé Robi, aludj"), a rule
+for a bare call, and stops that are no farewell.
 
 MIT License
 
@@ -38,6 +38,7 @@ from mikrobi.dialogue.phrases import ADDRESSES, NAMES, folded, is_request, phras
 class Intent(StrEnum):
     CALL = "call"
     FAREWELL = "farewell"
+    STOP = "stop"
     QUESTION = "question"
 
 
@@ -50,16 +51,19 @@ FAREWELLS = HELLO_OR_BYE | phrases(
     "elég", "elég lesz", "ennyi", "ennyi volt", "befejeztük",
     "viszlát", "jó éjt", "jó éjszakát",
     "kapcsolj ki", "kapcsold ki magad", "hagyj békén", "ne zavarj",
-    "csend", "stop", "állj", "hagyd abba", "elég volt",
     "lépj ki", "lépjél ki", "lépj ki figyelő üzemmódból", "lépjél ki figyelő üzemmódból",
 )  # fmt: skip
+# They end the listening, but no conversation: a policeman says them in a game of pretend.
+STOPS = phrases("csend", "stop", "állj", "hagyd abba", "elég volt")
 _CALLS = NAMES | ADDRESSES
 
 
 def classify(text: str, *, first: bool) -> Intent:
     """Judge a final transcript. `first` means that nothing was asked before."""
     spoken = folded(text)
-    if "?" not in text and is_request(spoken, FAREWELLS):
+    if "?" not in text and is_request(spoken, STOPS):
+        return Intent.STOP
+    if "?" not in text and is_request(spoken, FAREWELLS | STOPS):
         if not (first and is_request(spoken, HELLO_OR_BYE)):
             return Intent.FAREWELL
     if any((word,) in NAMES for word in spoken) and all((word,) in _CALLS for word in spoken):

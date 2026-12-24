@@ -67,7 +67,7 @@ class Budgeted:
     def __init__(self, talk: Dialogue[Segment], trial: Allowance) -> None:
         self._talk = talk
         self._trial = trial
-        talk.refusal = lambda: None if trial.may_ask else trial.notice() or ""
+        talk.refusal = lambda: None if trial.may_ask else trial.refused() or ""
 
     @property
     def conversation(self) -> int:

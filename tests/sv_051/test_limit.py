@@ -164,6 +164,7 @@ async def test_a_game_goes_on_after_the_model_has_rested(
             robot.log.clear()
             await turn(room, robot)
             assert captions(robot) == DOWN
+        assert day.account.turns == 1, "nobody could answer them"
         assert await again(room, robot) == "context"
         day.answered(True)
         await turn(room, robot)

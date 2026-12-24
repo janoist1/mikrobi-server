@@ -52,15 +52,29 @@ QUIET = "Ha kimondod, eltörik. Mi az? [[találós|Ha kimondod, eltörik, mi az?
 
 
 @pytest.mark.parametrize("stop", ["Stop!", "Állj!", "Hagyd abba!", "Elég volt!"])
-async def test_a_stop_ends_the_game_first_and_then_the_conversation(stop: str) -> None:
+async def test_a_stop_ends_the_game_first_and_then_the_listening(stop: str) -> None:
     async with conversation() as rig:
         await say(rig, PLAY, HAT)
         await say(rig, stop)
         assert "a játék vége" in "".join(rig.mouth.said) and not rig.talk.modes.game.running
         assert rig.robot.flow[-1] == "turn_end:ok:listen"
         await say(rig, stop)
-        assert rig.mouth.said[-1] in FAREWELLS and rig.robot.flow[-1] == "turn_end:ok:sleep"
+        assert rig.mouth.said[-1] == "Rendben." and rig.robot.flow[-1] == "turn_end:ok:idle"
         assert len(rig.brain.prompts) == 1
+
+
+@pytest.mark.parametrize("word", ["Stop!", "Állj!", "Robi, állj!"])
+@pytest.mark.parametrize("solution", ["stop", "Állj!", "stoptábla", "állj tábla"])
+async def test_a_stop_can_be_the_answer_to_a_riddle(word: str, solution: str) -> None:
+    async with conversation() as rig:
+        await say(rig, PLAY, f"Piros, mit üzen? [[találós|Piros, mit üzen?|{solution}|nyitott]]")
+        solves = ("top" in word) == ("top" in solution)
+        await say(rig, word, BED)
+        assert rig.talk.modes.game.running is solves
+        assert len(rig.brain.prompts) == 1 + solves
+        if solves:
+            await say(rig, word)
+            assert not rig.talk.modes.game.running, "it solves only the riddle before"
 
 
 async def test_silence_can_be_the_answer_to_a_riddle() -> None:

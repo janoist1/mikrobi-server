@@ -29,6 +29,7 @@ code is its state, and each step runs only after the one before it returned:
     empty    -> turn_end(empty)                               no reply
     call     -> "Igen?"            -> turn_end(ok, listen)    no model
     farewell -> "Rendben, szia!"   -> turn_end(ok, sleep)     no model
+    stop     -> "Rendben."         -> turn_end(ok, idle)      no model, the conversation stays
     command  -> what it answers    -> turn_end(ok, listen)    no model
     say it again -> the last answer -> turn_end(ok, listen)  no model
     command with GoOn -> a tale or its next part, if there is one, in place of what it answers
@@ -48,7 +49,7 @@ a tool and also wrote words and a report, the report counts. Otherwise an open r
 Invariants
     Only the session decides who is live. Nothing here keeps a second copy.
     The model gets at most one attempt, and none for greeting, empty, call,
-    farewell or a command. It is offered the functions of `tools` (SV-032), if there are
+    farewell, stop or a command. It is offered the functions of `tools` (SV-032), if there are
     any and they fit beside the question and the note of the Plan. The history, and what
     stands in front of it (SV-060), get the room that is left. What the model proposes
     goes to tools.run() once, after its text, and the result is spoken as it is.

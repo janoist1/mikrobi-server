@@ -50,6 +50,10 @@ class Allowance(Protocol):
         money for it. None says nothing."""
         ...
 
+    def refused(self) -> str | None:
+        """notice() for a turn that has started and may not ask the model."""
+        ...
+
 
 class Trial:
     """Pre: one object for all sessions of a trial, on their loop. Its length starts here.
@@ -130,6 +134,9 @@ class Trial:
         self.synthesized_chars_left += chars
 
     def notice(self) -> str | None:
+        return None
+
+    def refused(self) -> str | None:
         return None
 
 

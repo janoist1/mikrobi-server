@@ -23,12 +23,22 @@ from mikrobi.providers.tts.text import Segmenter
         "Jó éjszakát, szia!", "Szia, jó éjszakát!", "Köszönöm, ennyi volt, szia!", "Szia szia!",
         "Jól van, szia!", "Rendben, viszlát.", "Hé Robi, menj aludni!", "Te Robi, aludj!",
         "Figyelj, Mikrobi, menj aludni!", "Robi, figyelj, menj aludni!", "Viszlát, szia Robi!",
-        "Csend!", "Stop!", "Robi, stop!", "stop stop", "Hagyd abba!", "Hagyd abba, légyszi!",
-        "Elég volt!", "Jó, elég volt, köszönöm.", "Állj!", "allj", "Állj, elég!",
+        "Állj, elég!", "Csend, aludj!", "Stop, szia!",
     ],
 )  # fmt: skip
 def test_farewells(text: str) -> None:
     assert classify(text, first=False) is Intent.FAREWELL
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Csend!", "Stop!", "Robi, stop!", "stop stop", "Hagyd abba!", "Hagyd abba, légyszi!",
+        "Elég volt!", "Jó, elég volt, köszönöm.", "Állj!", "allj", "Állj, csend!",
+    ],
+)  # fmt: skip
+def test_stops(text: str) -> None:
+    assert classify(text, first=False) is classify(text, first=True) is Intent.STOP
 
 
 @pytest.mark.parametrize(
@@ -60,10 +70,11 @@ def test_hello_opens_a_conversation(text: str) -> None:
     assert classify(text, first=False) is Intent.FAREWELL
 
 
-def test_every_quick_phrase_ends_the_conversation() -> None:
+def test_every_quick_phrase_ends_the_listening() -> None:
     """The endpoint rules give them the shortest wait, so no model may make them long."""
     for phrase in QUICK_PHRASES:
-        assert classify(phrase, first=False) is classify(phrase, first=True) is Intent.FAREWELL
+        found = classify(phrase, first=False)
+        assert found is classify(phrase, first=True) and found in (Intent.FAREWELL, Intent.STOP)
 
 
 def test_other_farewells_are_never_a_hello() -> None:

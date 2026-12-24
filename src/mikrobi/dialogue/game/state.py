@@ -21,6 +21,7 @@ _STOPS = phrases(
 )  # fmt: skip
 # "What breaks when you name it?" has this answer, so in a game the model decides what is meant.
 _ANSWERS = phrases("csend")
+_SIGNS = phrases("stop", "állj")  # As it is with these, if they are the solution or begin it.
 
 _FORMAT = (
     "A válaszod legvégére ilyenkor írj egy jelentést, amelyet a program kivesz, így senki sem "
@@ -67,11 +68,6 @@ def stops(text: str) -> bool:
     return "?" not in text and is_request(folded(text), _STOPS)
 
 
-def answers(text: str) -> bool:
-    """It would end a conversation, but may solve a riddle."""
-    return is_request(folded(text), _ANSWERS)
-
-
 class Game:
     def __init__(self, asked: Asked | None) -> None:
         self._asked = asked
@@ -86,6 +82,17 @@ class Game:
     @property
     def running(self) -> bool:
         return self._open is not None
+
+    def stopped_by(self, text: str) -> bool:
+        return self.running and stops(text) and not self.may_solve(text)
+
+    def may_solve(self, text: str) -> bool:
+        """Without a game it would be a stop, but here it may be the answer."""
+        if self._open is None:
+            return False
+        solution = folded(self._open.solution)
+        signs = {sign for sign in _SIGNS if any(word.startswith(sign[0]) for word in solution)}
+        return is_request(folded(text), _ANSWERS | signs)
 
     def note(self) -> str:
         """For the reply that starts now. Until commit() it counts as cut off."""

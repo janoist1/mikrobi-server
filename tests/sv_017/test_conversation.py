@@ -156,6 +156,23 @@ async def test_a_cancelled_farewell_ends_no_conversation() -> None:
         assert not rig.talk.history.started
 
 
+@pytest.mark.parametrize("stop", ["Stop!", "Állj!", "Csend!", "Elég volt!", "Hagyd abba!"])
+async def test_a_stop_ends_the_listening_but_no_conversation(stop: str) -> None:
+    async with conversation() as rig:
+        play = "Játsszuk azt, hogy te vagy az autó, én a rendőr!"
+        await rig.ask(play)
+        await rig.run()
+        await rig.ask(stop)
+        assert (await rig.run())[-1] == "turn_end:ok:idle"
+        assert rig.mouth.said[-1] == "Rendben." and len(rig.brain.prompts) == 1
+        assert rig.talk.conversation == 0
+        rig.greet()
+        await rig.run()
+        await rig.ask("Indulhatsz!")
+        await rig.run()
+        assert play in rig.brain.prompts[1].context
+
+
 @pytest.mark.parametrize("how", ["greeting", "time", "farewell", "words"])
 async def test_wordless_noise_is_counted_within_one_listening(how: str) -> None:
     async with conversation() as rig:

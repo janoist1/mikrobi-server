@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from mikrobi.dialogue.game.state import Asked, Game, about, answers, stops
+from mikrobi.dialogue.game.state import Asked, Game, about
 from mikrobi.dialogue.game.tags import Kind, Tag
 from mikrobi.dialogue.story.tale import GO_ON, TALE, Exchanges, asks_tale, chain, excerpt, told
 from mikrobi.dialogue.story.tempo import Tempo, only_tempo
@@ -24,7 +24,7 @@ class Plan:
 
 
 def _talked(exchanges: Exchanges) -> list[int]:
-    """Our own answers to a call or a farewell say nothing about what was talked about.
+    """Our own answers to a call, a farewell or a stop say nothing about what was talked about.
 
     Neither does a reply about a device, of which nothing is left. A gap has no question.
     """
@@ -63,12 +63,12 @@ class Modes:
         return self.latest.heard(playing=self.game.running)
 
     def stops(self, question: str) -> bool:
-        """It ends a game. Without one the same words may be a farewell."""
-        return self.game.running and stops(question)
+        """It ends a game. Without one the same words may be a farewell or a stop."""
+        return self.game.stopped_by(question)
 
     def takes(self, question: str) -> bool:
-        """A farewell that belongs to the running game."""
-        return self.stops(question) or self.game.running and answers(question)
+        """A farewell or a stop that belongs to the running game."""
+        return self.stops(question) or self.game.may_solve(question)
 
     def silent(self, plan: Plan, report: Tag | None) -> tuple[str, ...]:
         """What to say for a reply that was nothing but its report. Empty if it was not even that."""
@@ -90,7 +90,7 @@ class Modes:
         return Plan(self.tempo.style(tale=False))
 
     def plan(self, question: str, exchanges: Exchanges) -> Plan:
-        """Pre: `question` is no call, and a farewell only if the game takes() it."""
+        """Pre: `question` is no call, and a farewell or a stop only if the game takes() it."""
         if self.stops(question):
             return Plan(self.tempo.style(tale=False), say=self.game.result())
         changed = self.tempo.adjust(question, playing=self.game.running)

@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -120,6 +120,30 @@ def test_the_number_of_turns_is_a_limit_too(wall: Wall) -> None:
         assert not day.over
         day.start_turn()
     assert day.over and day.closed and day.notice() == spend.SPENT
+
+
+def test_a_turn_refused_while_the_model_rests_does_not_count(wall: Wall) -> None:
+    day = Day(20 * EURO, 2, wall)
+    for _ in range(spend.FAILURES):
+        day.answered(False)
+    for _ in range(5):
+        assert not day.closed
+        day.start_turn()
+        assert day.recognize(SECOND_OF_SPEECH) and day.refused() == spend.DOWN
+    assert (
+        day.account.turns == 0 and day.account.spent == 5 * len(SECOND_OF_SPEECH) * spend.PER_BYTE
+    )
+    day.start_turn()
+    wall.at += timedelta(days=1)
+    assert day.refused() == spend.DOWN and day.account.turns == 0, "it began yesterday"
+
+
+def test_a_turn_refused_for_the_money_counts(wall: Wall) -> None:
+    day = Day(EURO, 99, wall)
+    while day.left >= spend.ANSWER:
+        assert day.synthesize(100)
+    day.start_turn()
+    assert day.refused() == spend.SPENT and day.account.turns == 1
 
 
 def test_the_next_day_starts_at_midnight_in_budapest(wall: Wall) -> None:

@@ -55,6 +55,7 @@ TEXT_BYTES = 4_608
 
 CALLED = ("Igen?", "Hallgatlak!", "Mondd csak!")
 FAREWELLS = ("Rendben, szia!", "Jó, akkor pihenek.", "Szia, majd szólj!")
+STOPPED = ("Rendben.",)
 FILLERS = (
     "Hadd gondolkozzam egy kicsit.",
     "Egy kis türelmet kérek.",
@@ -270,6 +271,8 @@ class Turn[S: Segment]:
             frame = await self._canned(Role.ANSWER, FAREWELLS, Next.SLEEP)
             self.drained()  # Nobody else tells if there was nothing to play.
             return frame
+        if intent is Intent.STOP and not talk.modes.takes(text):
+            return await self._canned(Role.ANSWER, STOPPED, Next.IDLE)
         if (work := talk.command(text)) is not None:
             if not asks_again(text):  # Else it may be the question that is said again.
                 talk.drop_question()
