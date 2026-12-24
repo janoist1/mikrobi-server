@@ -243,3 +243,52 @@ TALK = _set(
     "szeretnék akarok akarom tudsz tudnál"
 )
 """A sentence with one of these asks or wants something. It is no answer."""
+
+
+# --- Cards ------------------------------------------------------------------------------------
+
+_CARD_NAMES = {
+    name: number
+    for number, names in enumerate(
+        (
+            "egyes első", "kettes második", "hármas harmadik", "négyes negyedik", "ötös ötödik",
+            "hatos hatodik", "hetes hetedik", "nyolcas nyolcadik", "kilences kilencedik",
+            "tízes tizedik", "tizenegyes tizenegyedik", "tizenkettes tizenkettedik",
+        ),
+        1,
+    )
+    for name in folded(names)
+}  # fmt: skip
+MOST_CARDS = 12
+"""No name for a further one."""
+_CARD = ("kartya", "lap", "par", "kep")
+_CARD_FILLERS = _SMALL | _set(
+    "és meg aztán utána majd kártya kártyát kártyákat lap lapot lapokat számú as es os ös est ast "
+    "fordítsd fordítom fordítsuk fordíts fel nézzük mutasd nyisd legyenek is jöhet jöjjön választom"
+)
+
+
+def _card(word: str) -> int | None:
+    stems = (word.removesuffix(end) for end in ("", "at", "et", "t") if word.endswith(end))
+    named = next((_CARD_NAMES[stem] for stem in stems if stem in _CARD_NAMES), None)
+    return number(word) if named is None else named
+
+
+def cards(said: Words, count: int) -> tuple[list[int], Words]:
+    """The numbers of cards from 1, and the words that have nothing to do with one."""
+    said = tuple(fold(word) for word in said)
+    found: list[int] = []
+    left: Words = ()
+    for at, word in enumerate(said):
+        value = _card(word)
+        if word == ONE and "".join(said[at + 1 : at + 2]).startswith(_CARD):  # "a card"
+            continue
+        if word == "egyet" and said[at - 1 : at] == ("fel",):  # "turn one up"
+            left += (word,)
+        elif value is None:
+            left += () if word in _CARD_FILLERS else (word,)
+        elif value > count and value < 100 and all(1 <= n <= count for n in divmod(value, 10)):
+            found += divmod(value, 10)  # Two cards are often written as one number.
+        else:
+            found.append(value)
+    return found, left
