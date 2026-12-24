@@ -925,6 +925,22 @@ Change the volume and tell the battery when somebody says so, without the model 
 - **Verify** A table of sentences without punctuation, lost and late answers, reconnect, and the C++ sim robot against the server.
 - **Source** Own work. `contracts/tools/base` is the wire side.
 
+### SV-074 · Volume orders as people really say them
+
+**S · 45 min** · **SIM-only** · **Bench** 0 min · **Owner** 0 min · **Calendar** 0 min
+
+**Needs** SV-072, SV-031 · **Lane** Tools
+
+**Own** `src/mikrobi/tools/robot/`, `tests/sv_072/`
+
+**Status** Implemented against the sim robot, see [evidence](evidence/SV-074.md). The check on the robot is open.
+
+Understand half of the scale, reasons, complaints and polite forms, and go on with a tale in the same sentence.
+
+- **Accept** "Fél hangerő" is 50 %. Remarks and sentences of a quiz, a tale or home control change nothing. The model never claims a change.
+- **Verify** The sentence table of SV-072 in both directions, the whole server with a tale and a reconnect, and the C++ sim robot.
+- **Source** Own work, after the review of SV-072.
+
 ### SV-032 · Apply allowlisted HA actions
 
 **M · 40 min** · **SIM-only** · **Bench** 0 min · **Owner** 0 min · **Calendar** 0 min
