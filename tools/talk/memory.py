@@ -13,8 +13,8 @@ It works on memory/ of the live providers and never on memory-doubles/. A runnin
 file, so this refuses until that is stopped. It asks no provider: `day ... again` only marks
 the day, and the next live run makes its notes when nobody talks.
 
-The text goes to a terminal and nowhere else, so a pipe or a file is refused. What the user reads is
-Hungarian. mikrobi.memory.context tells what a delete takes with it.
+The text goes to a terminal and nowhere else, so a pipe or a file is refused.
+mikrobi.memory.context tells what a delete takes with it.
 """
 
 import asyncio
@@ -32,29 +32,30 @@ from mikrobi.storage.store import Place, StorageError, opened
 from tools.talk import folder
 from tools.talk.talk import Stop
 
-USAGE = """Használat a repó mappájából: .venv/bin/python -m tools.talk.memory <privát mappa> <parancs>
-  list                          amit a család kért megjegyezni, a napok és a rövid emlékek
-  add "<mondat>"                új megjegyzendő
-  change <szám> "<mondat>"      egy megjegyzendő javítása
-  day <ÉÉÉÉ-HH-NN>              egy nap beszélgetései és emlékei
-  day <ÉÉÉÉ-HH-NN> again        a nap emlékei készüljenek el újra a következő éles futáskor
-  delete fact <szám>            egy megjegyzendő, és minden forduló és emlék, amelyik ugyanezt mondja
-  delete note <szám>            egy rövid emlék
-  delete turn <ÉÉÉÉ-HH-NN> <szám>   egy forduló, és a napjának emlékei
-  delete day <ÉÉÉÉ-HH-NN>       egy egész nap az emlékeivel
-  delete all                    minden, a megjegyzendők és a feltett találós kérdések is
+USAGE = """Usage, in the repository: .venv/bin/python -m tools.talk.memory <private folder> <command>
+  list                          what the family asked to remember, the days and their notes
+  add "<sentence>"              a new fact
+  change <number> "<sentence>"  correct a fact
+  day <YYYY-MM-DD>              the conversations and notes of a day
+  day <YYYY-MM-DD> again        the next live run makes the notes of the day again
+  delete fact <number>          a fact, and every turn and note that says the same
+  delete note <number>          a note
+  delete turn <YYYY-MM-DD> <number>   a turn, and the notes of its day
+  delete day <YYYY-MM-DD>       a whole day with its notes
+  delete all                    everything, also the facts and the riddles that were asked
 
-Törlés előtt kiírja, hány fordulót és emléket érint, és rákérdez. A futó szerver magánál tartja a fájlt, ezért előbb állítsd le (Ctrl-C). Törlés után a nap emlékei a
-megmaradt fordulókból készülnek el újra, a következő éles futáskor."""
+Before a delete it says how many turns and notes will go, and asks. A running server holds the file,
+so stop that first (Ctrl-C). After a delete the next live run makes the notes of the day again from
+the turns that are left."""
 REJECTED = {
-    "EMPTY": "Ebben nincs megjegyezhető szöveg.",
-    "LONG": "Ez túl hosszú, írd le rövidebben.",
-    "FULL": "Ez már nem fér a robot fejébe. Előbb törölj valamit.",
+    "EMPTY": "There is no text to remember in this.",
+    "LONG": "This is too long. Write it shorter.",
+    "FULL": "The memory is full. Delete something first.",
 }
 STORAGE = {
-    "IN_USE": "A szerver éppen fut, és magánál tartja a fájlt. Állítsd le, aztán próbáld újra.",
-    "FOLDER": "A memory almappa nem csak a tiéd, vagy nem mappa. Ez kell neki: chmod 700",
-    "SCHEMA": "A fájlt egy újabb változat írta, ez a program nem ismeri.",
+    "IN_USE": "The server is running and holds the file. Stop it, then try again.",
+    "FOLDER": "The folder memory is not yours alone, or not a folder. Run: chmod 700",
+    "SCHEMA": "A newer version wrote the file, and this program does not know it.",
 }
 
 
@@ -79,47 +80,47 @@ class Desk:
                 await self._list()
             case ["add", text]:
                 new, _ = await self._context.add(text)
-                print("Megjegyeztem." if new else "Ez már megvan.")
+                print("Remembered." if new else "This is there already.")
             case ["change", number, text]:
                 _require(await self._context.change(_number(number), text))
-                print("Kijavítva.")
+                print("Changed.")
             case ["day", day]:
                 await self._day(_date(day))
             case ["day", day, "again"]:
                 if not await self._context.again(self._place, _date(day)):
-                    raise Stop("Ez a nap még tart, vagy nincs róla semmi.")
-                print("A nap emlékei a következő éles futáskor készülnek el, amikor csend van.")
+                    raise Stop("This day is not over, or there is nothing about it.")
+                print("The next live run makes the notes of this day, when nobody talks.")
             case ["delete", *what]:
                 await self._delete(what)
             case _:
                 raise Stop(USAGE)
 
     async def _list(self) -> None:
-        print("Amit a család kért megjegyezni:")
+        print("What the family asked to remember:")
         for fact in self._context.facts:
             show(f"  {fact.n}. {fact.text} ({fact.day})")
         if not self._context.facts:
-            print("  (semmi)")
+            print("  (nothing)")
         notes = await self._context.notes(self._place)
-        print("Napok:")
+        print("Days:")
         days = await self._memory.days()
         for day in sorted({*days, *(note.day for note in notes)}):
-            print(f"  {day}, forduló: {len(await self._memory.read(day))}")
+            print(f"  {day}, turns: {len(await self._memory.read(day))}")
             for note in notes:
                 if note.day == day:
-                    show(f"    emlék {note.n}. {note.text}")
+                    show(f"    note {note.n}. {note.text}")
         if not days:
-            print("  (semmi)")
+            print("  (nothing)")
 
     async def _day(self, day: str) -> None:
         turns = await self._memory.read(day)
         _require(turns)
         for number, turn in enumerate(turns, 1):
-            show(f"{number}. Kérdés: {turn.question}")
-            show(f"   Válasz: {turn.answer or '(nem hallatszott)'}")
+            show(f"{number}. Question: {turn.question}")
+            show(f"   Answer: {turn.answer or '(not heard)'}")
         for note in await self._context.notes(self._place):
             if note.day == day:
-                show(f"emlék {note.n}. {note.text}")
+                show(f"note {note.n}. {note.text}")
 
     async def _delete(self, what: list[str]) -> None:
         context, place = self._context, self._place
@@ -147,29 +148,29 @@ class Desk:
                 _confirm(len(turns), sum(note.day == day for note in notes))
                 await context.delete_day(place, day)
             case ["all"]:
-                print("Minden törlődik, a megjegyzendők és a feltett találós kérdések is.")
+                print("Everything will be deleted, also the facts and the riddles that were asked.")
                 days = [await self._memory.read(day) for day in await self._memory.days()]
                 _confirm(sum(map(len, days)), len(notes))
                 await context.delete_everything()
             case _:
                 raise Stop(USAGE)
-        print("Törölve.")
+        print("Deleted.")
 
 
 def _require(found: object) -> None:
     if not found:
-        raise Stop("Ilyen nincs.")
+        raise Stop("There is no such thing.")
 
 
 def _confirm(turns: int, notes: int) -> None:
-    print(f"Végleg törlődik: {turns} forduló és {notes} rövid emlék.")
-    if input("Ha biztos, írd be, hogy igen: ") != "igen":
-        raise Stop("Nem törlődött semmi.")
+    print(f"Deleted for good: turns: {turns}, notes: {notes}.")
+    if input("If you are sure, type yes: ") != "yes":
+        raise Stop("Nothing was deleted.")
 
 
 def _number(text: str) -> int:
     if not text.isascii() or not text.isdigit() or not 0 < len(text) < 10 or int(text) == 0:
-        raise Stop("A sorszám egy pozitív szám, ahogy a lista mutatja.")
+        raise Stop("The number has to be positive, as the list shows it.")
     return int(text)
 
 
@@ -179,7 +180,7 @@ def _date(text: str) -> str:
             return text
     except ValueError:
         pass
-    raise Stop("A napot így írd: 2030-03-01")
+    raise Stop("Write the day like this: 2030-03-01")
 
 
 async def work(data: Path, words: list[str]) -> None:
@@ -200,25 +201,25 @@ def main(args: list[str]) -> int:
     private, words = Path(args[0]), args[1:]
     try:
         if not on_terminal():
-            raise Stop("A család szövegei csak terminálban jelennek meg, fájlba vagy csőbe nem.")
+            raise Stop("The family's texts are shown only in a terminal, not in a file or a pipe.")
         if not private.is_dir():
-            raise Stop("A privát mappa nincs meg.")
+            raise Stop("The private folder does not exist.")
         folder.require_unpublished(private)
         data = private / folder.MEMORY
         if words[0] == "add":
             data.mkdir(mode=0o700, exist_ok=True)
         elif not data.is_dir():
-            raise Stop("A robot még semmit nem jegyzett meg.")
+            raise Stop("The robot has not remembered anything yet.")
         asyncio.run(work(data, words))
         return 0
     except Rejected as error:
         print(REJECTED[error.reason])
     except StorageError as error:
-        print(STORAGE.get(error.reason, f"A fájl nem használható ({error.reason})."))
+        print(STORAGE.get(error.reason, f"The file cannot be used ({error.reason})."))
     except (Stop, folder.FolderError) as reason:
         print(reason)
     except (EOFError, KeyboardInterrupt):
-        print("\nMegszakítottad.")
+        print("\nYou stopped it.")
     return 1
 
 

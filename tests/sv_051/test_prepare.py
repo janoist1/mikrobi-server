@@ -100,23 +100,32 @@ def test_a_planted_link_is_not_followed(addon: Addon, tmp_path: Path) -> None:
     assert outside.read_text() == "untouched"
     (addon.config / "persona.txt").unlink()
     (addon.config / "persona.txt").symlink_to(outside)
-    with pytest.raises(SetupError, match="persona.txt nem olvasható"):
+    with pytest.raises(SetupError, match="persona.txt cannot be read"):
         addon.prepare()
 
 
 @pytest.mark.parametrize(
     "options,reason",
     [
-        ([], "hiányosak vagy hibásak"),
-        ({"providers": "doubles"}, "hiányosak vagy hibásak"),
-        (OPTIONS | {"providers": "azure"}, "hiányosak vagy hibásak"),
-        (OPTIONS | {"daily_turns": True}, "hiányosak vagy hibásak"),
-        (OPTIONS | {"providers": "live"}, "Kitöltetlen beállítás: speech_key, speech_region, gat"),
-        (LIVE | {"gateway_key": None}, "Kitöltetlen beállítás: gateway_key"),
-        (LIVE | {"speech_key": "bad key"}, "Hibás beállítás.*: speech_key, speech_region"),
+        ([], "incomplete or wrong"),
+        ({"providers": "doubles"}, "incomplete or wrong"),
+        (OPTIONS | {"providers": "azure"}, "incomplete or wrong"),
+        (OPTIONS | {"daily_turns": True}, "incomplete or wrong"),
+        (OPTIONS | {"providers": "live"}, "Empty options: speech_key, speech_region, gat"),
+        (LIVE | {"gateway_key": None}, "Empty options: gateway_key"),
+        (
+            LIVE | {"speech_key": "bad key"},
+            "one of these options is wrong: speech_key, speech_region",
+        ),
         # Plain HTTP would carry what the child said, and the key, over the network.
-        (LIVE | {"gateway_url": "http://gateway:4000/v1"}, "Hibás beállítás.*: gateway_url"),
-        (LIVE | {"gateway_url": "http://127.0.0.1:4000/v1"}, "Hibás beállítás.*: gateway_url"),
+        (
+            LIVE | {"gateway_url": "http://gateway:4000/v1"},
+            "one of these options is wrong: gateway_url",
+        ),
+        (
+            LIVE | {"gateway_url": "http://127.0.0.1:4000/v1"},
+            "one of these options is wrong: gateway_url",
+        ),
     ],
 )
 def test_a_wrong_option_is_named_and_not_quoted(
@@ -138,11 +147,11 @@ def test_missing_and_wrong_files(addon: Addon) -> None:
         addon.prepare()
     (addon.config / "home.toml").unlink()
     (addon.config / "persona.txt").write_bytes(bytes(prepare.MAX_BYTES + 1))
-    with pytest.raises(SetupError, match="túl nagy"):
+    with pytest.raises(SetupError, match="is larger than"):
         addon.prepare()
     (addon.config / "persona.txt").unlink()
     (addon.config / "server.key").unlink()
-    with pytest.raises(SetupError, match="hiányzik: server.key"):
+    with pytest.raises(SetupError, match="Missing in .*: server.key"):
         addon.prepare()
     with pytest.raises(FileNotFoundError):
         prepare.prepare(addon.config, addon.config)

@@ -4,7 +4,7 @@ One T25S of household h1, as tools/talk/home_server.py, but for all day: no type
 after some minutes, no launcher. In place of the limits of one run it has those of a day
 (spend.py). prepare.py reads the options and files, status.py is behind the ingress.
 
-What is wrong with them is told in Hungarian before the start, exit status 2. From then on stdout
+What is wrong with them is printed before the start, exit status 2. From then on stdout
 has the events of home_server.py, one JSON object per line, numbers and fixed words only. SIGTERM
 drains: the robot gets goodbye(shutdown), the memory and the spend are written.
 """
@@ -110,10 +110,10 @@ def main(place: Place) -> int:
     try:
         ready = prepare(place.data, place.config, loopback=place.loopback)
     except (SetupError, FolderError) as reason:
-        print(f"Nem indult el. {reason}", flush=True)
+        print(f"Not started. {reason}", flush=True)
         return EXIT_CONFIG
     except Exception as error:  # Its text could quote a value.
-        print(f"Nem indult el ({type(error).__name__}).", flush=True)
+        print(f"Not started ({type(error).__name__}).", flush=True)
         return EXIT_FAILED
     contain_output()
     report_failures()

@@ -183,12 +183,12 @@ def private_files(folder: Path) -> list[Path]:
 
 @pytest.mark.asyncio
 async def test_the_trial_run_ends_by_itself(sim: Build, folder: Path, tracked: Tracked) -> None:
-    session = await talk.converse(talk.Plan(sim.sim, "doubles", (), talk.PROBA))
+    session = await talk.converse(talk.Plan(sim.sim, "doubles", (), talk.REHEARSAL))
     said = outcome.summary(session, False)
-    assert said.startswith("Kiléptél.")
-    assert "teljes forduló: 3, üres: 0, megszakítás: 2, hibás: 0" in said
-    assert "0 EUR (helyi dublőrök)" in said and "első hang (lehet töltelék is): középen" in said
-    assert "A szem követte" in said
+    assert said.startswith("You quit.")
+    assert "complete turns: 3, empty: 0, cancels: 2, failed: 0" in said
+    assert "0 EUR (local doubles)" in said and "first sound (may be a filler): median" in said
+    assert "Did the eyes show" in said
     assert tracked.gone() and not list(folder.iterdir())
 
 
@@ -197,12 +197,12 @@ async def test_a_limit_ends_the_run(
     sim: Build, folder: Path, tracked: Tracked, capsys: pytest.CaptureFixture[str]
 ) -> None:
     session = await talk.converse(talk.Plan(sim.sim, CAPPED, (), ENDLESS))
-    assert "Elfogyott a keret" in capsys.readouterr().out
+    assert "The limit is reached" in capsys.readouterr().out
     said = outcome.summary(session, True)
-    assert said.startswith("A keret elfogyott.")
-    assert "teljes forduló: 1" in said, "the last turn was cut"
-    assert "felismerés 0,010 EUR" in said and "szintézis  0,016 EUR" in said
-    assert "modell     ismeretlen" in said and "nélkül 0,026 EUR" in said
+    assert said.startswith("The limit was reached.")
+    assert "complete turns: 1" in said, "the last turn was cut"
+    assert "recognition  0.010 EUR" in said and "synthesis    0.016 EUR" in said
+    assert "model        unknown" in said and "without the model 0.026 EUR" in said
     assert tracked.gone() and not list(folder.iterdir())
 
 
@@ -213,7 +213,7 @@ async def test_the_length_ends_the_run_too(
     steps = ("wait online", "sleep 60000")
     plan = talk.Plan(sim.sim, "doubles", (), steps, length_s=1)
     session = await talk.converse(plan)
-    assert session.ended == "A keret elfogyott."
+    assert session.ended == "The limit was reached."
     assert tracked.gone() and not list(folder.iterdir())
 
 
@@ -236,8 +236,8 @@ async def test_a_killed_server_leaves_nothing(
     started: list[asyncio.subprocess.Process] = []
     monkeypatch.setattr(talk, "start", start)
     session = await talk.converse(talk.Plan(sim.sim, "doubles", (), ENDLESS))
-    assert "váratlanul leállt" in session.failure
-    assert "ismeretlen, a szerver nem adott záró" in outcome.summary(session, True)
+    assert "stopped unexpectedly" in session.failure
+    assert "unknown, the server gave no final report" in outcome.summary(session, True)
     # Nobody waits for the children of a killed server: the signal needs a moment to end them.
     assert tracked.gone(within_s=2) and not list(folder.iterdir())
 
@@ -258,7 +258,7 @@ async def test_a_stop_while_the_server_starts_starts_no_robot(
 
     monkeypatch.setattr(talk, "start", start)
     robot = fake(tmp_path, "sleep 1")
-    with pytest.raises(talk.Stop, match="a mikrofon zárva maradt"):
+    with pytest.raises(talk.Stop, match="the microphone stayed closed"):
         await talk.converse(talk.Plan(robot, "doubles", ("--microphone",)))
     assert len(commands) == 1 and "addon.v1" in commands[0]
     assert tracked.gone() and not list(folder.iterdir())
@@ -277,7 +277,7 @@ async def test_a_stop_beside_the_ready_line_starts_no_robot(
 
     monkeypatch.setattr(talk, "robot_command", stopped)
     robot, opened = fake(tmp_path, f"touch {tmp_path / 'opened'}"), tmp_path / "opened"
-    with pytest.raises(talk.Stop, match="a mikrofon zárva maradt"):
+    with pytest.raises(talk.Stop, match="the microphone stayed closed"):
         await talk.converse(talk.Plan(robot, "doubles", ("--microphone",)))
     assert not opened.exists() and tracked.gone() and not list(folder.iterdir())
     assert signal.getsignal(signal.SIGINT) is before
@@ -288,7 +288,7 @@ async def test_a_server_that_does_not_start_says_why(folder: Path, tmp_path: Pat
     """The live set without its settings. The names of the variables are not repeated."""
     with pytest.raises(talk.Stop) as raised:
         await talk.converse(talk.Plan(fake(tmp_path, "exit 0"), "tools.talk.live:live", ()))
-    assert "nem indult el (settings_rejected" in str(raised.value)
+    assert "did not start (settings_rejected" in str(raised.value)
     assert "MIKROBI" not in str(raised.value)
 
 
@@ -301,10 +301,10 @@ async def test_the_summary_survives_a_crash_of_the_robot(folder: Path, tmp_path:
     lines = "; ".join(f"echo '{json.dumps(line)}'" for line in said)
     robot = fake(tmp_path, f"{lines}; exit 3")
     session = await talk.converse(talk.Plan(robot, CAPPED, ()))
-    assert "hibával állt le (3)" in session.failure
+    assert "stopped with an error (3)" in session.failure
     shown = outcome.summary(session, True)
-    assert "teljes forduló: 1, üres: 0, megszakítás: 1, hibás: 0" in shown
-    assert "felismerés 0,010 EUR" in shown and "együtt     ismeretlen" in shown
+    assert "complete turns: 1, empty: 0, cancels: 1, failed: 0" in shown
+    assert "recognition  0.010 EUR" in shown and "total        unknown" in shown
 
 
 def test_a_robot_that_ignores_the_request_is_killed(tmp_path: Path, tracked: Tracked) -> None:
@@ -354,7 +354,7 @@ def test_the_end_of_the_launcher_ends_all(
     if number == signal.SIGKILL:
         assert not private_files(folder)
     else:
-        assert launcher.returncode == 0 and said.startswith("Megszakítottad.")
+        assert launcher.returncode == 0 and said.startswith("You stopped it.")
         assert not list(folder.iterdir())
 
 
@@ -399,7 +399,7 @@ def test_missing_settings_are_named(folder: Path) -> None:
     )
     names = " ".join(name for name in (*live.SPEECH, *live.GATEWAY) if name != kept)
     assert done.returncode == 1
-    assert f"Hiányzó környezeti változók: {names}" in done.stdout.splitlines()
+    assert f"Missing environment variables: {names}" in done.stdout.splitlines()
     assert SECRETS[kept] not in done.stdout + done.stderr
 
 
@@ -427,7 +427,7 @@ def test_live_says_who_gets_what_and_starts(
 ) -> None:
     assert talk.main([]) == 0
     said = capsys.readouterr().out
-    for part in ("Azure Speech, felismerés", "gateway", "1 EUR, 15 perc, 10 forduló"):
+    for part in ("Azure Speech, recognition", "gateway", "1 EUR in all, 15 minutes, 10 turns"):
         assert part in said
     assert not any(value in said for value in SECRETS.values())
     (plan,) = owner
@@ -435,7 +435,7 @@ def test_live_says_who_gets_what_and_starts(
 
 
 def test_the_trial_run_opens_no_microphone(owner: list[talk.Plan]) -> None:
-    assert talk.main(["--proba"]) == 0
+    assert talk.main(["--rehearse"]) == 0
     (plan,) = owner
     assert plan.devices == ("--window", "--speaker") and not plan.secrets
     assert plan.providers == "doubles"
@@ -447,7 +447,7 @@ def test_only_the_trial_run_takes_a_driver_and_only_the_dummy(
     """With "disk" SDL would write what is played into a file and read the microphone from one."""
     monkeypatch.setenv("SDL_VIDEO_DRIVER", "dummy")
     monkeypatch.setenv("SDL_AUDIO_DRIVER", "disk")
-    assert (talk.main([]), talk.main(["--proba"])) == (0, 0)
+    assert (talk.main([]), talk.main(["--rehearse"])) == (0, 0)
     live_plan, trial_plan = owner
     assert live_plan.drivers == {} and trial_plan.drivers == {"SDL_VIDEO_DRIVER": "dummy"}
 
@@ -455,24 +455,24 @@ def test_only_the_trial_run_takes_a_driver_and_only_the_dummy(
 def test_a_failure_comes_after_the_summary(
     owner: list[talk.Plan], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    broken = outcome.Session(failure="Elromlott.")
+    broken = outcome.Session(failure="It broke.")
     monkeypatch.setattr(talk, "converse", lambda plan: broken)
-    assert talk.main(["--proba"]) == 1
+    assert talk.main(["--rehearse"]) == 1
     said = capsys.readouterr().out
-    assert 0 < said.index("Összegzés") < said.index("Becsült költség") < said.index("Elromlott.")
+    assert 0 < said.index("Summary") < said.index("Estimated cost") < said.index("It broke.")
 
 
 def test_a_small_cost_is_not_shown_as_nothing() -> None:
     shown = [outcome.euro(value) for value in (0, 0.00016, 0.00099, 0.001, 0.0256)]
-    under = "0,001 EUR alatt"
-    assert shown == ["0,000 EUR", under, under, "0,001 EUR", "0,026 EUR"]
+    under = "under 0.001 EUR"
+    assert shown == ["0.000 EUR", under, under, "0.001 EUR", "0.026 EUR"]
 
 
 def test_an_unmetered_gateway_is_never_shown_as_free() -> None:
-    assert "ismeretlen" in outcome.limits(True) and str(live.REQUESTS) in outcome.limits(True)
+    assert "unknown" in outcome.limits(True) and str(live.REQUESTS) in outcome.limits(True)
     counts = {"recognized_ms": 0, "synthesized_chars": 0}
-    assert "modell     ismeretlen" in outcome.cost(counts | {"model_units": "unknown"})
-    assert "modell     0,025 EUR" in outcome.cost(counts | {"model_units": 1_000})
+    assert "model        unknown" in outcome.cost(counts | {"model_units": "unknown"})
+    assert "model        0.025 EUR" in outcome.cost(counts | {"model_units": 1_000})
 
 
 def test_only_the_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -485,12 +485,14 @@ def test_only_the_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setenv(VARIABLE, str(tmp_path))
     for name, value in SECRETS.items():
         monkeypatch.setenv(name, value)
-    assert talk.main(["--ellenorzes"]) == 1
-    assert ["klónozd" in sentence for sentence in talk.missing("--proba")] == [True]
+    assert talk.main(["--check"]) == 1
+    assert ["Clone mikrobi-firmware" in sentence for sentence in talk.missing("--rehearse")] == [
+        True
+    ]
     for part in (".git", ".venv/bin/ninja"):
         (tmp_path / part).mkdir(parents=True)
-    assert talk.main(["--ellenorzes"]) == 0
-    assert talk.main(["--elo"]) == 2
+    assert talk.main(["--check"]) == 0
+    assert talk.main(["--live"]) == 2
 
 
 def test_sdl_is_verified_before_it_is_unpacked(sim: Build, tmp_path: Path) -> None:
@@ -506,10 +508,10 @@ def test_sdl_is_verified_before_it_is_unpacked(sim: Build, tmp_path: Path) -> No
     bad.mkdir()
     unpacked = talk.fetch(packed.as_uri(), digest, good)
     assert (unpacked / "LICENSE.txt").read_text() == "synthetic\n"
-    with pytest.raises(talk.Stop, match="ellenőrző összege"):
+    with pytest.raises(talk.Stop, match="The checksum"):
         talk.fetch(packed.as_uri(), talk.SDL_SHA256, bad)
     assert [path.name for path in bad.iterdir()] == ["source.tar.gz"]
-    with pytest.raises(talk.Stop, match="letöltése"):
+    with pytest.raises(talk.Stop, match="could not be downloaded"):
         talk.fetch((tmp_path / "absent.tar.gz").as_uri(), digest, bad)
     ledger = (sim.tree / "docs/provenance/firmware.toml").read_text()
     assert f'version = "3.4.22"\nsha256 = "{talk.SDL_SHA256}"' in ledger

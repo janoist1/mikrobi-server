@@ -135,7 +135,7 @@ def test_start_talk_stop_and_restart(
     assert 1 <= said[0] < said[1], "the restart forgot what was said"
 
 
-def test_a_wrong_folder_is_told_in_hungarian(folder: Path, tmp_path: Path) -> None:
+def test_a_wrong_folder_is_told(folder: Path, tmp_path: Path) -> None:
     (data := tmp_path / "data").mkdir()
     put(data / "options.json", json.dumps(OPTIONS).encode())
     (config := tmp_path / "config").mkdir()
@@ -148,5 +148,7 @@ def test_a_wrong_folder_is_told_in_hungarian(folder: Path, tmp_path: Path) -> No
         timeout=30,
     )
     assert done.returncode == 2 and done.stderr == ""
-    assert done.stdout.startswith("Nem indult el. A bővítmény mappájából hiányzik: server.toml")
+    assert done.stdout.startswith(
+        "Not started. Missing in the add-on's configuration folder: server.toml"
+    )
     assert os.listdir(data) == ["options.json"]

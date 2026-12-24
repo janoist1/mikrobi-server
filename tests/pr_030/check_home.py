@@ -98,11 +98,11 @@ def test_the_command_from_its_start_to_its_end(private: Path, number: int) -> No
     )
     try:
         assert launcher.stdout is not None
-        assert "készen áll" in launcher.stdout.readline()
+        assert "is ready" in launcher.stdout.readline()
         # In a thread, because `run` drops the current loop of its thread, which is the one of pytest.
         with ThreadPoolExecutor(1) as pool:
             pool.submit(asyncio.run, visit(port, private / "ca.crt")).result()
-        assert "kapcsolódott" in launcher.stdout.readline()
+        assert "has connected" in launcher.stdout.readline()
         launcher.send_signal(number)
         said, _ = launcher.communicate(timeout=30)
     finally:
@@ -120,8 +120,8 @@ def test_the_command_from_its_start_to_its_end(private: Path, number: int) -> No
     assert names[:3] == ["ready", "robot_connected", "turn_started"]
     if number != signal.SIGKILL:
         assert launcher.returncode == 0 and names[-1] == "stopped"
-        assert "Megszakítottad." in said and "forduló: 1, ebből köszönés: 1" in said
-        assert "0 EUR (helyi dublőrök)" in said and str(private) not in said
+        assert "You stopped it." in said and "turns: 1, greetings among them: 1" in said
+        assert "0 EUR (local doubles)" in said and str(private) not in said
 
 
 def test_a_folder_in_a_work_tree(private: Path, tmp_path: Path) -> None:
@@ -131,12 +131,12 @@ def test_a_folder_in_a_work_tree(private: Path, tmp_path: Path) -> None:
     ignored = tmp_path / ".gitignore"
     for rules in ("", "private/server.toml\nprivate/*.crt\nprivate/*.key\n"):
         ignored.write_text(rules)
-        with pytest.raises(FolderError, match="git repóban"):
+        with pytest.raises(FolderError, match="in a git repository"):
             require_unpublished(private)
     ignored.write_text("private/\n")
     require_unpublished(private)
     subprocess.run([*git, "add", "-f", f"private/{FILES[0]}"], env=environment(), check=True)
-    with pytest.raises(FolderError, match="git repóban"):
+    with pytest.raises(FolderError, match="in a git repository"):
         require_unpublished(private)
 
 
@@ -145,7 +145,7 @@ def test_a_certificate_of_another_authority(private: Path, tmp_path: Path) -> No
     _, certificate, key = issue(tmp_path / "other")
     put(private / "server.crt", certificate.read_bytes())
     put(private / "server.key", key.read_bytes())
-    with pytest.raises(FolderError, match="nem fogadná el"):
+    with pytest.raises(FolderError, match="would not accept"):
         load(private, loopback=True)
 
 
@@ -153,7 +153,7 @@ def test_a_key_that_needs_a_password_fails_without_asking(private: Path) -> None
     locked = "rsa -in server.key -aes256 -passout pass:invented -out locked.key"
     openssl(private, locked)
     put(private / "server.key", (private / "locked.key").read_bytes())
-    with pytest.raises(FolderError, match="nem használható együtt"):
+    with pytest.raises(FolderError, match="cannot be used together"):
         load(private, loopback=True)
 
 

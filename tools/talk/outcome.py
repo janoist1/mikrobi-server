@@ -14,14 +14,14 @@ LENGTH_S = live.LENGTH_US // 1_000_000
 EURO_PER_RECOGNIZED_MS = 1 / 3_600_000
 EURO_PER_CHARACTER = 16 / 1e6
 EURO_PER_MODEL_UNIT = 25 / 1e6  # As if all of it were output.
-QUESTIONS = """Ezekre válaszolj magadnak, és írd fel:
-  [ ] Megértette, amit mondtál?
-  [ ] Jól hallható és érthető volt a válasz?
-  [ ] A válasz után magától figyelt tovább, és ment a folytatás?
-  [ ] A szóköz lezárta a kérdést, illetve elhallgattatta a választ?
-  [ ] A megszakítás (c) azonnali volt, és semmi régi nem szólt utána?
-  [ ] Megszakítás után ment az újrapróbálás?
-  [ ] A szem követte, hogy figyel, gondolkodik vagy beszél?"""
+QUESTIONS = """Answer these for yourself and write it down:
+  [ ] Did it understand what you said?
+  [ ] Was the reply loud and clear?
+  [ ] Did it go on listening by itself after the reply, and did the follow-up work?
+  [ ] Did the space key end the question, and silence the reply?
+  [ ] Did cancel (c) work at once, and did nothing old play after that?
+  [ ] Did another try work after a cancel?
+  [ ] Did the eyes show whether it listens, thinks or speaks?"""
 
 
 @dataclass
@@ -56,25 +56,25 @@ class Session:
 
 def euro(value: float) -> str:
     if 0 < value < 0.001:
-        return "0,001 EUR alatt"
-    return f"{value:.3f}".replace(".", ",") + " EUR"
+        return "under 0.001 EUR"
+    return f"{value:.3f} EUR"
 
 
 def limits(unmetered: bool) -> str:
     attempt = ((TALE_UNITS - TALE_TOKENS) * 5 + TALE_TOKENS * 25) / 1e6
     model = (
-        "  A gateway nem jelent fogyasztást, ezért a modell költsége ismeretlen. Csak a kérések\n"
-        f"  száma korlátozza: legfeljebb {live.REQUESTS}."
+        "  The gateway reports no usage, so the cost of the model is unknown. Only the number of\n"
+        f"  requests limits it: at most {live.REQUESTS}."
         if unmetered
-        else f"  A modell egy kérése legfeljebb {euro(attempt)}, ha a gateway betartja a max_tokens\n"
-        "  korlátot. Ha nem, az az egy kérés többe is kerülhet, és utána a próba véget ér."
+        else f"  One request to the model costs at most {euro(attempt)} if the gateway keeps to\n"
+        "  max_tokens. If not, that one request may cost more, and the trial ends after it."
     )
     return (
-        "Keret: "
-        + ("a beszédszolgáltatásra " if unmetered else "összesen ")
-        + f"legfeljebb 1 EUR, {LENGTH_S // 60} perc, {live.TURNS} forduló,\n"
-        f"  {live.RECOGNIZED_US // 60_000_000} perc felismert hang és {live.SYNTHESIZED_CHARS} "
-        f"karakter szintézis. Listaárral számolva, áfa nélkül.\n{model}"
+        "Limit: at most 1 EUR "
+        + ("for speech" if unmetered else "in all")
+        + f", {LENGTH_S // 60} minutes, {live.TURNS} turns,\n"
+        f"  {live.RECOGNIZED_US // 60_000_000} minutes of recognized audio and "
+        f"{live.SYNTHESIZED_CHARS} synthesized characters. At list prices, without VAT.\n{model}"
     )
 
 
@@ -96,20 +96,20 @@ def waits(events: list[dict[str, Any]], end: str) -> list[float]:
 
 def cost(trial: Mapping[str, Any]) -> str:
     if not trial:
-        return "  Becsült költség: 0 EUR (helyi dublőrök)"
+        return "  Estimated cost: 0 EUR (local doubles)"
     speech = trial["recognized_ms"] * EURO_PER_RECOGNIZED_MS
     voice = trial["synthesized_chars"] * EURO_PER_CHARACTER
     units = trial["model_units"]
     known = units != "unknown"  # An accepted report is missing, so there is no upper bound.
     model = units * EURO_PER_MODEL_UNIT if known else 0
     return (
-        "  Becsült költség, felső becslés listaárral, áfa nélkül:\n"
-        f"    felismerés {euro(speech)} ({trial['recognized_ms'] / 1_000:.0f} s)\n"
-        f"    szintézis  {euro(voice)} ({trial['synthesized_chars']} karakter)\n"
+        "  Estimated cost, an upper bound at list prices, without VAT:\n"
+        f"    recognition  {euro(speech)} ({trial['recognized_ms'] / 1_000:.0f} s)\n"
+        f"    synthesis    {euro(voice)} ({trial['synthesized_chars']} characters)\n"
         + (
-            f"    modell     {euro(model)} ({units} token)\n    együtt     "
+            f"    model        {euro(model)} ({units} tokens)\n    total        "
             if known
-            else "    modell     ismeretlen\n    együtt     ismeretlen, a modell nélkül "
+            else "    model        unknown\n    total        unknown, without the model "
         )
         + euro(speech + voice + model)
     )
@@ -118,15 +118,15 @@ def cost(trial: Mapping[str, Any]) -> str:
 def summary(session: Session, live_run: bool) -> str:
     report = next((line for line in session.robot if line.get("type") == "report"), None)
     lines = [session.ended, ""] if session.ended else []
-    lines.append("Összegzés")
+    lines.append("Summary")
     if report is None:  # It crashed. Its events tell the same, apart from a broken turn.
         report = Counter(str(line.get("name")) for line in session.robot)
-        lines.append("  A robot nem adott záró jelentést, ezek az eseményeiből vannak:")
+        lines.append("  The robot gave no final report. This is from its events:")
     names = {
-        "teljes forduló": ("turns_completed", "turn_ok"),
-        "üres": ("turns_empty", "turn_empty"),
-        "megszakítás": ("cancels", "cancel"),
-        "hibás": (
+        "complete turns": ("turns_completed", "turn_ok"),
+        "empty": ("turns_empty", "turn_empty"),
+        "cancels": ("cancels", "cancel"),
+        "failed": (
             *("turns_failed", "turns_broken", "turns_busy", "turns_expired"),
             *("turn_failed", "peer_cancel", "turn_busy", "turn_expired"),
         ),
@@ -134,19 +134,17 @@ def summary(session: Session, live_run: bool) -> str:
     counts = {name: sum(report.get(key, 0) for key in keys) for name, keys in names.items()}
     lines.append("  " + ", ".join(f"{name}: {count}" for name, count in counts.items()))
     # The robot does not say the role of a stream, so a filler looks like an answer.
-    phases = {"szöveg": "transcript", "első hang (lehet töltelék is)": "play"}
+    phases = {"text": "transcript", "first sound (may be a filler)": "play"}
     for name, event in phases.items():
         if found := waits(session.robot, event):
             middle, worst = f"{median(found):.0f}", f"{max(found):.0f}"
             lines.append(
-                f"  A kérdés lezárásától, {name}: középen {middle} ms, legrosszabb {worst} ms"
+                f"  From the end of the question, {name}: median {middle} ms, worst {worst} ms"
             )
     if live_run and not session.trial:
-        lines.append("  Becsült költség: ismeretlen, a szerver nem adott záró jelentést")
+        lines.append("  Estimated cost: unknown, the server gave no final report")
     else:
         lines.append(cost(session.trial))
     if session.trial.get("reason") == "usage":
-        lines.append(
-            "  A gateway egy kérésnél nem jelentett elfogadható fogyasztást, ezért állt le."
-        )
+        lines.append("  It stopped because the gateway reported no acceptable usage for a request.")
     return "\n".join(lines if session.failure else [*lines, "", QUESTIONS])

@@ -1,6 +1,6 @@
 # Sourced by the entries in this folder, from the root of the repository. It makes .venv.
 if ! command -v uv >/dev/null; then
-    echo 'Hiányzik a uv, ezzel telepíthető: brew install uv' >&2
+    echo 'uv is missing. Install it with: brew install uv' >&2
     exit 1
 fi
 # The provider keys of this shell are none of uv's business.
@@ -11,6 +11,6 @@ locked() {
 }
 if ! { locked --no-build --no-install-project --inexact && locked --offline --no-build-isolation; }
 then
-    echo 'Nem készült el a Python-környezet, a uv fenti üzenete mondja meg, miért.' >&2
+    echo 'The Python environment was not made. The message of uv above says why.' >&2
     exit 1
 fi

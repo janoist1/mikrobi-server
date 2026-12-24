@@ -1,8 +1,8 @@
 """The owner's try-out: a conversation with the sim robot in a window. Start it with talk.sh.
 
     tools/talk/talk.sh                live: real providers, microphone, after a typed yes
-    tools/talk/talk.sh --proba        the same processes and window with doubles, no microphone
-    tools/talk/talk.sh --ellenorzes   only looks whether everything is there
+    tools/talk/talk.sh --rehearse     the same processes and window with doubles, no microphone
+    tools/talk/talk.sh --check        only looks whether everything is there
 
 It builds the pinned SDL and the robot of the pinned firmware revision into build/talk, starts
 `python -m addon.v1` and the robot, and ends both. live.py owns the settings and the limits.
@@ -14,8 +14,6 @@ It builds the pinned SDL and the robot of the pinned firmware revision into buil
   so they are deleted even if the server was killed.
 - Both end when their stdin closes, so also if this process is killed. The robot has no such rule
   of its own, and it would go on with an open microphone. A shell beside it has it instead.
-
-What the user reads is Hungarian.
 """
 
 import asyncio
@@ -59,7 +57,7 @@ WORK = ROOT / "build/talk"
 JOBS = "4"
 
 SETTINGS = (*live.SPEECH, *live.GATEWAY, live.LOOPBACK_HTTP, live.UNMETERED)
-# Only --proba passes them on, and only as "dummy", for a run without a screen. Others, such as
+# Only --rehearse passes them on, and only as "dummy", for a run without a screen. Others, such as
 # "disk", would save the audio.
 SDL_DRIVERS = ("SDL_VIDEO_DRIVER", "SDL_AUDIO_DRIVER")
 READY_S = 30
@@ -79,21 +77,21 @@ wait "$robot"
 """
 
 # A question, the automatic follow-up, a cancel and a retry.
-PROBA = (
+REHEARSAL = (
     *("wait online", "greet", "wait playing", "wait listening", "say c3", "wait playing"),
     *("wait listening", "say c31", "wait playing", "sleep 300", "cancel", "wait idle"),
     *("talk c3", "wait playing", "wait listening", "quit"),
 )
 CLIPS = (3, 31)
 
-KEYS = """Billentyűk a robot ablakában:
-  szóköz  beszélgetés indítása, a kérdés lezárása, vagy a válasz félbeszakítása
-  g  köszönés    w  ébresztés    c  megszakítás    q  kilépés
-Ebben a terminálban a Ctrl-C is mindent leállít."""
+KEYS = """Keys in the window of the robot:
+  space  start a conversation, end the question, or interrupt the reply
+  g  greeting    w  wake    c  cancel    q  quit
+Ctrl-C in this terminal stops everything too."""
 
 
 class Stop(Exception):
-    """The reason in Hungarian, for the user."""
+    """The reason, for the user."""
 
 
 @dataclass(frozen=True)
@@ -113,7 +111,7 @@ class Plan:
 def missing(mode: str) -> list[str]:
     """One sentence for each thing that is not there."""
     found = [
-        f"Hiányzik ez a program: {name}."
+        f"This program is missing: {name}."
         for name in ("git", "clang", "clang++", "openssl")
         if shutil.which(name) is None
     ]
@@ -121,17 +119,19 @@ def missing(mode: str) -> list[str]:
         checkout = find_checkout()
         revision = json.loads(LOCK.read_text())["firmware"]["revision"]
         if not (checkout / ".venv/bin/ninja").exists():
-            found.append("A firmware repóban nincs .venv, futtasd ott ezt: uv sync --locked")
+            found.append("The firmware repository has no .venv. Run there: uv sync --locked")
         try:
             git(checkout, "cat-file", "-e", f"{revision}^{{commit}}")
         except Mismatch:
-            found.append(f"A firmware repóban nincs meg a {revision[:12]} commit: git fetch kell.")
+            found.append(
+                f"The firmware repository lacks commit {revision[:12]}. Run there: git fetch"
+            )
     except Mismatch:
         found.append(
-            "Nincs meg a firmware: klónozd a mikrobi-firmware repót a szerver repója mellé, "
-            f"vagy add meg a helyét a {VARIABLE} változóban."
+            "The firmware is missing. Clone mikrobi-firmware beside the server repository, "
+            f"or set {VARIABLE} to its place."
         )
-    if mode != "--proba":
+    if mode != "--rehearse":
         found += unset()
     return found
 
@@ -141,9 +141,9 @@ def unset() -> list[str]:
     try:
         live.settings(os.environ)
     except live.SettingsError as error:
-        found = [f"Hiányzó környezeti változók: {error.missing}"] if error.missing else []
+        found = [f"Missing environment variables: {error.missing}"] if error.missing else []
         if error.unusable:
-            found.append(f"Ezek közül valamelyik értéke használhatatlan: {error.unusable}")
+            found.append(f"One of these has a value that cannot be used: {error.unusable}")
         return found
     return []
 
@@ -161,7 +161,7 @@ def run(step: str, *command: str, log: Path) -> None:
             stderr=subprocess.STDOUT,
         )
     if done.returncode:
-        raise Stop(f"Nem sikerült: {step}. A részletek itt vannak: {log.relative_to(ROOT)}")
+        raise Stop(f"This step failed: {step}. See {log.relative_to(ROOT)}")
 
 
 def fetch(url: str, digest: str, work: Path) -> Path:
@@ -171,9 +171,9 @@ def fetch(url: str, digest: str, work: Path) -> Path:
         with urlopen(url, timeout=60) as source, archive.open("wb") as target:
             shutil.copyfileobj(source, target)
     except OSError as error:
-        raise Stop(f"Nem sikerült az SDL letöltése ({type(error).__name__}).") from None
+        raise Stop(f"SDL could not be downloaded ({type(error).__name__}). Try again.") from None
     if sha256(archive.read_bytes()).hexdigest() != digest:
-        raise Stop("A letöltött SDL ellenőrző összege nem egyezik, ezért nem használom fel.")
+        raise Stop("The checksum of the downloaded SDL is wrong, so it is not used.")
     with tarfile.open(archive) as packed:
         packed.extractall(work, filter="data")
     (unpacked,) = (path for path in work.iterdir() if path.is_dir())
@@ -185,13 +185,13 @@ def build_sdl(cmake: Path, ninja: Path, url: str = SDL_URL, digest: str = SDL_SH
     prefix = WORK / f"sdl-{digest[:16]}"
     if prefix.is_dir():
         return prefix
-    print("Az SDL letöltése és fordítása, csak az első alkalommal, néhány perc …", flush=True)
+    print("Downloading and building SDL. Only the first time, a few minutes ...", flush=True)
     log = WORK / "build.log"
     with TemporaryDirectory(prefix="sdl-", dir=WORK) as name:
         work, made = Path(name), Path(name) / "made"
         source = fetch(url, digest, work)
         run(
-            "az SDL beállítása",
+            "configure SDL",
             *(str(cmake), "-S", str(source), "-B", str(work / "objects"), "-G", "Ninja"),
             *(f"-DCMAKE_MAKE_PROGRAM={ninja}", "-DCMAKE_BUILD_TYPE=Release"),
             *("-DSDL_SHARED=ON", "-DSDL_STATIC=OFF", "-DSDL_TEST_LIBRARY=OFF"),
@@ -199,8 +199,8 @@ def build_sdl(cmake: Path, ninja: Path, url: str = SDL_URL, digest: str = SDL_SH
             log=log,
         )
         objects = str(work / "objects")
-        run("az SDL fordítása", str(cmake), "--build", objects, "--parallel", JOBS, log=log)
-        run("az SDL telepítése", str(cmake), "--install", objects, log=log)
+        run("build SDL", str(cmake), "--build", objects, "--parallel", JOBS, log=log)
+        run("install SDL", str(cmake), "--install", objects, log=log)
         made.rename(prefix)
     return prefix
 
@@ -217,20 +217,20 @@ def build() -> Path:
         materialize(checkout, revision, tree)
         check_contract(lock, tree)
     except Mismatch as error:
-        raise Stop(f"A firmware nem illik ehhez a szerverhez ({error}).") from None
+        raise Stop(f"The firmware does not fit this server ({error}).") from None
     tools = checkout / ".venv/bin"
     sdl = build_sdl(tools / "cmake", tools / "ninja")
-    print("A robot fordítása …", flush=True)
+    print("Building the robot ...", flush=True)
     objects = str(tree / "build/talk")
     run(
-        "a robot beállítása",
+        "configure the robot",
         *(str(tools / "cmake"), "-S", str(tree / "host"), "-B", objects, "-G", "Ninja"),
         *(f"-DCMAKE_MAKE_PROGRAM={tools / 'ninja'}", "-DCMAKE_BUILD_TYPE=Release"),
         *("-DMIKROBI_HOST_SDL=ON", f"-DSDL3_DIR={sdl / 'lib/cmake/SDL3'}"),
         log=log,
     )
     target = ("--parallel", JOBS, "--target", "mikrobi_sim_sdl")
-    run("a robot fordítása", str(tools / "cmake"), "--build", objects, *target, log=log)
+    run("build the robot", str(tools / "cmake"), "--build", objects, *target, log=log)
     return Path(objects) / "app/mikrobi_sim_sdl"
 
 
@@ -292,7 +292,7 @@ def stopping(stop: asyncio.Event) -> Iterator[Callable[[], None]]:
 
     def check() -> None:
         if asked:
-            raise Stop("Megszakítottad. A robot el sem indult, a mikrofon zárva maradt.")
+            raise Stop("You stopped it. The robot did not start and the microphone stayed closed.")
 
     # Ctrl-Z too: the robot is in another group, so its microphone would stay open.
     signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGTSTP)
@@ -325,11 +325,11 @@ async def facts_of(server: Process, stop: asyncio.Event) -> dict[str, Any]:
                     said += [str(facts[key]) for key in ("event", "error") if key in facts]
                 line = asyncio.create_task(server.stdout.readline())
     except TimeoutError:
-        said.append("időtúllépés")
+        said.append("timeout")
     finally:
         stopped.cancel()
         line.cancel()
-    raise Stop(f"A szerver nem indult el ({', '.join(said) or 'nem mondott okot'}).")
+    raise Stop(f"The server did not start ({', '.join(said) or 'it gave no reason'}).")
 
 
 async def watch(plan: Plan, session: Session, stop: asyncio.Event, *both: Process) -> str:
@@ -345,20 +345,20 @@ async def watch(plan: Plan, session: Session, stop: asyncio.Event, *both: Proces
     try:
         await asyncio.wait(waits.values(), timeout=plan.length_s, return_when="FIRST_COMPLETED")
         if not any(task.done() for task in ends):
-            print("Elfogyott a keret. Ez a forduló még befejeződhet, új már nem indul.", flush=True)
+            print("The limit is reached. This turn may still end, no new one starts.", flush=True)
             idle = asyncio.create_task(session.idle.wait())
             waits["idle"] = idle
             await asyncio.wait([*ends, idle], timeout=LAST_S, return_when="FIRST_COMPLETED")
         if waits["server"].done():
-            raise Stop("A szerver váratlanul leállt, ezért a beszélgetésnek vége.")
+            raise Stop("The server stopped unexpectedly, so the conversation is over.")
         if waits["robot"].done() and robot.returncode:
             raise Stop(
-                f"A robot hibával állt le ({robot.returncode}). A 3-as kód azt jelenti, hogy az "
-                "ablak, a hangszóró vagy a mikrofon nem nyitható meg."
+                f"The robot stopped with an error ({robot.returncode}). Code 3 means that the "
+                "window, the speaker or the microphone cannot be opened."
             )
         if stop.is_set():
-            return "Megszakítottad."
-        return "Kiléptél." if waits["robot"].done() else "A keret elfogyott."
+            return "You stopped it."
+        return "You quit." if waits["robot"].done() else "The limit was reached."
     finally:
         for task in waits.values():
             task.cancel()
@@ -409,33 +409,34 @@ async def converse(plan: Plan) -> Session:
 
 def announce(unmetered: bool) -> None:
     print(
-        "ÉLES PRÓBA. Ezek a szolgáltatók kapnak adatot:\n"
-        "  Azure Speech, felismerés      a mikrofon hangja, amíg a robot figyel\n"
-        "  A megadott gateway és modell  a felismert szöveg és a beszélgetés eddigi része\n"
-        "  Azure Speech, szintézis       a válasz szövege\n"
-        "Hangot és szöveget ez a program nem ment el, és a robot semmit nem kapcsol a házban.\n\n"
+        "LIVE TRIAL. These providers get data:\n"
+        "  Azure Speech, recognition     the sound of the microphone while the robot listens\n"
+        "  Your gateway and model        the recognized text and the conversation so far\n"
+        "  Azure Speech, synthesis       the text of the reply\n"
+        "This program stores no audio and no text, and the robot switches nothing in the house.\n\n"
         f"{limits(unmetered)}\n"
     )
 
 
 def main(args: list[str]) -> int:
     mode = args[0] if args else ""
-    if len(args) > 1 or mode not in ("", "--proba", "--ellenorzes"):
-        print("Használat: tools/talk/talk.sh [--proba | --ellenorzes]")
+    if len(args) > 1 or mode not in ("", "--rehearse", "--check"):
+        print("Usage: tools/talk/talk.sh [--rehearse | --check]")
         return 2
     try:
         if problems := missing(mode):
             print("\n".join(problems))
             return 1
-        if mode == "--ellenorzes":
-            print("Minden megvan. Az első indítás még letölti és lefordítja az SDL-t.")
+        if mode == "--check":
+            print("Everything is there. The first start still downloads and builds SDL.")
             return 0
         sim = build()
-        if mode == "--proba":
+        if mode == "--rehearse":
             dummies = {name: "dummy" for name in SDL_DRIVERS if os.environ.get(name) == "dummy"}
-            plan = Plan(sim, "doubles", ("--window", "--speaker"), PROBA, drivers=dummies)
+            plan = Plan(sim, "doubles", ("--window", "--speaker"), REHEARSAL, drivers=dummies)
             print(
-                "Próba dublőrökkel, mikrofon nélkül. Beszéd helyett sípolást hallasz.", flush=True
+                "Rehearsal with doubles, without a microphone. You hear beeps in place of speech.",
+                flush=True,
             )
         else:
             announce(live.settings(os.environ).unmetered)
@@ -452,7 +453,7 @@ def main(args: list[str]) -> int:
         print(reason)
         return 1
     except KeyboardInterrupt:
-        print("\nMegszakítottad.")
+        print("\nYou stopped it.")
         return 130
 
 

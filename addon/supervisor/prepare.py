@@ -12,7 +12,7 @@
 
 The process starts as root, because only root can read the options. It reads, gives /data/mikrobi
 to USER and becomes USER for good. Only then it writes, so root follows no link that the server
-may have left there. The keys stay in memory. What the owner reads is Hungarian.
+may have left there. The keys stay in memory.
 """
 
 import json
@@ -46,7 +46,7 @@ SETTINGS = {
 
 
 class SetupError(Exception):
-    """The reason in Hungarian. It names a file or an option and never quotes a value."""
+    """The reason, for the log. It names a file or an option and never quotes a value."""
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -76,13 +76,13 @@ def _read(path: Path) -> bytes:
     except FileNotFoundError:
         raise
     except OSError:
-        raise SetupError(f"A(z) {path.name} nem olvasható.") from None
+        raise SetupError(f"{path.name} cannot be read.") from None
     with open(descriptor, "rb") as file:
         if not S_ISREG(os.fstat(descriptor).st_mode):
-            raise SetupError(f"A(z) {path.name} nem sima fájl.")
+            raise SetupError(f"{path.name} is not a regular file.")
         raw = file.read(MAX_BYTES + 1)
     if len(raw) > MAX_BYTES:
-        raise SetupError(f"A(z) {path.name} túl nagy.")
+        raise SetupError(f"{path.name} is larger than {MAX_BYTES} bytes.")
     return raw
 
 
@@ -101,9 +101,9 @@ def options(raw: bytes) -> Options:
         ):
             raise ValueError
     except (ValueError, KeyError, TypeError, AttributeError):
-        raise SetupError("A bővítmény beállításai hiányosak vagy hibásak.") from None
+        raise SetupError("The options of the add-on are incomplete or wrong.") from None
     if not all(re.fullmatch(r"[\w-]{1,64}", reader, re.ASCII) for reader in readers):
-        raise SetupError("A page_users beállításba felhasználói azonosítók kellenek, vesszővel.")
+        raise SetupError("The option page_users needs user IDs, separated by commas.")
     if kind == "doubles":
         return Options(None, limit, turns, token, frozenset(readers))
     source = {name: str(found.get(option) or "") for option, name in SETTINGS.items()}
@@ -114,8 +114,8 @@ def options(raw: bytes) -> Options:
         lines = [
             f"{what}: {', '.join(named[name] for name in names.split())}"
             for what, names in (
-                ("Kitöltetlen beállítás", error.missing),
-                ("Hibás beállítás, legalább az egyik ezek közül", error.unusable),
+                ("Empty options", error.missing),
+                ("At least one of these options is wrong", error.unusable),
             )
             if names
         ]
@@ -143,7 +143,7 @@ def gather(config: Path) -> dict[str, bytes]:
         except FileNotFoundError:
             pass
     if missing := [name for name in FILES if name not in found]:
-        raise SetupError(f"A bővítmény mappájából hiányzik: {', '.join(missing)}")
+        raise SetupError(f"Missing in the add-on's configuration folder: {', '.join(missing)}")
     return found
 
 
@@ -188,11 +188,11 @@ def prepare(data: Path, config: Path, *, loopback: bool = False) -> Prepared:
     """SetupError or FolderError for what the owner has to change."""
     chosen, files, root = options(_read(data / "options.json")), gather(config), data / FOLDER
     if homes.FILE in files and not chosen.home_token:
-        raise SetupError(f"A {homes.FILE} mellé kell a home_token beállítás is.")
+        raise SetupError(f"{homes.FILE} also needs the option home_token.")
     become_user(root)
     private, memory = settle(root, files, chosen)
     home = load(private, loopback=loopback)
     if home.port != PORT and not loopback:
-        raise SetupError(f"A server.toml „port” bejegyzésének ennél a bővítménynél {PORT} kell.")
+        raise SetupError(f"For this add-on the entry port in server.toml has to be {PORT}.")
     device_names(private)
     return Prepared(chosen, home, root, private, memory)

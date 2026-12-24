@@ -1012,6 +1012,10 @@ One reader for private files, faster and steadier test groups, documents that sa
 
 **Status** First of three batches: the choice, words, endpoint, prompt and turn are in [the language pack](ARCHITECTURE.md#language-pack). Story, game, memory, home, robot and the speech markup are open. The v1 adapter has no such words.
 
+### SV-080 · English output of the tools and the add-on
+
+**Status** Done for `tools/talk`, `addon/supervisor` and their tests. The words of the owner's page are in `addon/supervisor/texts.py`.
+
 ### SV-032 · Apply allowlisted HA actions
 
 **M · 40 min** · **SIM-only** · **Bench** 0 min · **Owner** 0 min · **Calendar** 0 min

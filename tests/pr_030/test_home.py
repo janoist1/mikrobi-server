@@ -49,7 +49,7 @@ def started(
         command: Sequence[str], secrets: dict[str, str], log: io.TextIOBase, length_s: float | None
     ) -> home.Run:
         runs.append((command, secrets, length_s))
-        return run_of(ended="Megszakítottad.")
+        return run_of(ended="You stopped it.")
 
     monkeypatch.setattr(folder, "load", lambda path: load(path, loopback=True))
     monkeypatch.setattr(home, "require_address", lambda address, port: None)
@@ -71,7 +71,7 @@ def test_doubles_need_no_key_and_no_yes(
     (events,) = private.glob("events-*.jsonl")
     assert events.stat().st_mode & 0o777 == 0o600
     said = capsys.readouterr().out
-    assert events.name in said and "nem kapcsolódott" in said and BEARER not in said
+    assert events.name in said and "did not connect" in said and BEARER not in said
 
 
 def test_live_says_who_gets_data_and_starts(
@@ -84,7 +84,7 @@ def test_live_says_who_gets_data_and_starts(
         monkeypatch.setenv(name, value)
     assert home.main([str(tmp_path / "private"), "--providers", "live"]) == 0
     said = capsys.readouterr().out
-    assert "1 EUR, 15 perc, 10 forduló" in said and "a robot mikrofonjának hangja" in said
+    assert "1 EUR in all, 15 minutes, 10 turns" in said and "the robot's microphone" in said
     assert not any(value in said for value in (*SECRETS.values(), BEARER))
     assert len(started) == 1
     for command, secrets, length_s in started:
@@ -100,7 +100,7 @@ def test_live_needs_its_settings(
     args = [str(tmp_path / "private"), "--providers", "live"]
     assert home.main(args) == 1
     assert (
-        f"Hiányzó környezeti változók: {' '.join((*live.SPEECH, *live.GATEWAY))}"
+        f"Missing environment variables: {' '.join((*live.SPEECH, *live.GATEWAY))}"
         in capsys.readouterr().out
     )
     assert started == []
@@ -130,20 +130,21 @@ def test_the_command_line_allows_no_loopback(
 ) -> None:
     private = write(tmp_path / "private", loopback_files)
     assert home.main([str(private), "--providers", "doubles"]) == 1
-    assert "otthoni hálózat" in capsys.readouterr().out
+    assert "home network" in capsys.readouterr().out
     assert not list(private.glob("events-*"))
 
 
 def test_a_port_in_use() -> None:
     with socket.create_server(("127.0.0.1", 0)) as other:
         port = other.getsockname()[1]
-        with pytest.raises(talk.Stop, match="portot már használja"):
+        with pytest.raises(talk.Stop, match="already uses the port"):
             home.require_address("127.0.0.1", port)
     home.require_address("127.0.0.1", port)
 
 
 @pytest.mark.parametrize(
-    ("code", "part"), [(errno.EADDRNOTAVAIL, "nem az a címe"), (errno.EACCES, "PermissionError")]
+    ("code", "part"),
+    [(errno.EADDRNOTAVAIL, "does not have the address"), (errno.EACCES, "PermissionError")],
 )
 def test_an_address_that_this_mac_does_not_have(
     code: int, part: str, monkeypatch: pytest.MonkeyPatch
@@ -172,27 +173,27 @@ def test_the_summary_of_a_real_robot() -> None:
             turn(5, result="aborted", timeouts=1, gaps=2),
             {"event": "connection_failed", "error": "other"},
             closed,
-            ended="A keret elfogyott.",
+            ended="The limit was reached.",
         ),
         True,
     )
     for part in (
-        "A keret elfogyott.\n",
-        "kapcsolódás: 1, forduló: 5, ebből köszönés: 1",
-        "hangos válasz: 3, hang nélkül: 1, megszakadt: 1",
-        *("időtúllépés: 1", "hiányzó hang: 2", "Hibajelzés a szerverben: 1"),
-        "felismert szöveg: középen 200 ms, legrosszabb 300 ms",
-        "töltelék is): középen 1200 ms, legrosszabb 1500 ms",
-        *("felismerés 0,010 EUR", "modell     ismeretlen", "elfogadható fogyasztást"),
-        "Megértette, amit mondtál?",
+        "The limit was reached.\n",
+        "connections: 1, turns: 5, greetings among them: 1",
+        "spoken replies: 3, without sound: 1, aborted: 1",
+        *("timeouts: 1", "gaps in the audio: 2", "Faults in the server: 1"),
+        "recognized text: median 200 ms, worst 300 ms",
+        "filler): median 1200 ms, worst 1500 ms",
+        *("recognition  0.010 EUR", "model        unknown", "no acceptable usage"),
+        "Did it understand what you said?",
     ):
         assert part in said, part
-    assert "a modell első szava" not in said and "nem kapcsolódott" not in said
+    assert "first word of the model" not in said and "did not connect" not in said
 
 
 def test_an_unknown_cost_is_not_shown_as_nothing() -> None:
-    assert "ismeretlen, a szerver nem adott záró" in home.summary(run_of(), True)
-    assert "0 EUR (helyi dublőrök)" in home.summary(run_of(), False)
+    assert "unknown, the server gave no final report" in home.summary(run_of(), True)
+    assert "0 EUR (local doubles)" in home.summary(run_of(), False)
 
 
 def test_each_event_is_kept_at_once_and_marks_the_running_turn() -> None:
@@ -229,7 +230,7 @@ async def test_the_last_turn_may_end_after_the_limit(monkeypatch: pytest.MonkeyP
     await asyncio.sleep(0.2)
     assert not ending.done(), "the last turn was cut"
     run.hear_server(turn(10))
-    assert await asyncio.wait_for(ending, 5) == "A keret elfogyott."
+    assert await asyncio.wait_for(ending, 5) == "The limit was reached."
 
 
 @pytest.mark.asyncio
@@ -237,9 +238,9 @@ async def test_the_other_ends(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(home, "SETTLE_S", 0.01)
     run, server, stop = run_of(), Process(), asyncio.Event()
     run.idle.set()
-    assert await home.watch(run, cast(Any, server), stop, 0.01) == "A keret elfogyott."
+    assert await home.watch(run, cast(Any, server), stop, 0.01) == "The limit was reached."
     stop.set()
-    assert await home.watch(run, cast(Any, server), stop, None) == "Megszakítottad."
+    assert await home.watch(run, cast(Any, server), stop, None) == "You stopped it."
     server.ended.set()
-    with pytest.raises(talk.Stop, match="váratlanul leállt"):
+    with pytest.raises(talk.Stop, match="stopped unexpectedly"):
         await home.watch(run, cast(Any, server), asyncio.Event(), None)

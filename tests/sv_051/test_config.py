@@ -72,3 +72,19 @@ def test_every_limit_of_the_schema_pays_for_a_turn(limit: float) -> None:
 def test_every_option_has_a_hungarian_name() -> None:
     words = yaml.safe_load((FOLDER / "translations/hu.yaml").read_text())["configuration"]
     assert words.keys() == CONFIG["schema"].keys() and all(w["name"] for w in words.values())
+
+
+def test_only_the_texts_of_the_page_are_hungarian() -> None:
+    """The three sentences of spend.py are spoken, and move into the language pack."""
+    names = [*FOLDER.glob("*.py"), *(ROOT / "tools/talk").glob("*")]
+    found = {
+        path.name
+        for path in names
+        if path.is_file() and re.search("[áéíóöőúüű]", _without_examples(path.read_text()))
+    }
+    assert found == {"texts.py", "spend.py"}
+
+
+def _without_examples(text: str) -> str:
+    """The docstring of a module may show a command with a sentence of the family."""
+    return text.partition('"""\n\n')[2] if text.startswith('"""') else text

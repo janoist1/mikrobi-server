@@ -30,11 +30,11 @@ The Supervisor builds the image on the host. No registry is involved.
 
 The add-on's configuration folder needs `server.toml`, `ca.crt`, `server.crt` and `server.key`, as [folder.py](../../tools/talk/folder.py) describes them. `address` is the host's fixed address in the home network, `port` is 8770. The firmware has to be built with the same `server.toml` and `ca.crt`. Optional: `persona.txt`, and `home.toml` of [home-assistant.md](home-assistant.md). Its token goes into the option `home_token`, not into a file. From the add-on, Home Assistant is `http://homeassistant:8123`.
 
-They are read at each start, so a change needs a restart. What is wrong is told in the log in Hungarian, without the value.
+They are read at each start, so a change needs a restart. What is wrong is told in the log in English, without the value: `Not started. Missing in server.toml: bearer`.
 
 ## The owner's page
 
-**Mikrobi** in the side bar of Home Assistant. It is plain HTML without scripts and works on a phone.
+**Mikrobi** in the side bar of Home Assistant. It is plain HTML without scripts and works on a phone. Its words are Hungarian and all in [texts.py](../../addon/supervisor/texts.py).
 
 - **Állapot**: each robot with its state, version, volume and battery, the spend of the day, faults since the start, and which settings are filled in. Any user of Home Assistant who gets to the ingress can see this.
 - **Beszélgetések**: what was said, by robot and day, with a search. One turn, one day or everything can be deleted.

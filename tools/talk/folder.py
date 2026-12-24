@@ -13,7 +13,7 @@ The entries of server.toml are those of tools/build/server.py in the firmware re
 build is what has to agree with this server, so an entry that it refuses is refused here too.
 `bearer` is needed here, and a port below 1024 is refused: macOS keeps those for root.
 
-An error names a file or an entry and never quotes a value. What the user reads is Hungarian.
+An error names a file or an entry and never quotes a value.
 """
 
 import re
@@ -50,7 +50,7 @@ LOOPBACK = IPv4Network("127.0.0.0/8")
 
 
 class FolderError(ValueError):
-    """The reason in Hungarian, for the user."""
+    """The reason, for the user."""
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -68,25 +68,25 @@ def load(folder: Path, *, loopback: bool = False) -> Home:
     _private(folder)
     entries = _entries(folder / SETTINGS, loopback)
     if (folder / entries["anchor"]).resolve() != folder / ANCHOR:
-        raise FolderError(f"A {SETTINGS} „anchor” bejegyzésének a mellette lévő {ANCHOR} kell.")
+        raise FolderError(f"The entry anchor in {SETTINGS} has to be the {ANCHOR} beside it.")
     tls = _identity(folder, entries["host"])
     return Home(entries["host"], entries["address"], entries["port"], entries["bearer"], tls)
 
 
 def _private(folder: Path) -> None:
     for path in (folder, *(folder / name for name in FILES)):
-        what = "A privát mappa" if path == folder else f"A(z) {path.name}"
+        what = "The private folder" if path == folder else path.name
         try:
             found = path.lstat()
         except OSError:
-            raise FolderError(f"{what} nincs meg.") from None
+            raise FolderError(f"{what} does not exist.") from None
         if not (S_ISDIR if path == folder else S_ISREG)(found.st_mode):
-            raise FolderError(f"{what} nem {'mappa' if path == folder else 'sima fájl'}.")
+            raise FolderError(f"{what} is not a {'folder' if path == folder else 'regular file'}.")
         if found.st_uid != geteuid():
-            raise FolderError(f"{what} másik felhasználóé.")
+            raise FolderError(f"{what} belongs to another user.")
         if found.st_mode & 0o077:
             mode = "700" if path == folder else "600"
-            raise FolderError(f"{what} mások számára is elérhető. Ez kell neki: chmod {mode}")
+            raise FolderError(f"{what} is open to other users. Run: chmod {mode}")
 
 
 def require_unpublished(folder: Path) -> None:
@@ -107,11 +107,11 @@ def require_unpublished(folder: Path) -> None:
             text=True,
         )
     except OSError:
-        raise FolderError("Hiányzik ez a program: git.") from None
+        raise FolderError("This program is missing: git.") from None
     if set(names) - set(done.stdout.splitlines()):
         raise FolderError(
-            "A privát mappa egy git repóban van, és a git nem hagyja figyelmen kívül minden "
-            "fájlját. Tedd a repón kívülre."
+            "The private folder is in a git repository, and git does not ignore all of its files. "
+            "Move it out of the repository."
         )
 
 
@@ -121,11 +121,10 @@ def device_names(folder: Path) -> tuple[str, ...]:
         found = homes.load(folder.resolve(), frozenset({HOUSEHOLD}))
     except ValueError as error:
         raise FolderError(
-            f"A {' vagy a '.join(DEVICES)} nem használható ({error}). "
-            "A docs/ops/home-assistant.md írja le őket."
+            f"{' or '.join(DEVICES)} cannot be used ({error}). See docs/ops/home-assistant.md."
         ) from None
     names = [device.name for allowed in found.values() for device in allowed.known]
-    return (*names, *("az időjárás" for allowed in found.values() if allowed.weather))
+    return (*names, *("the weather" for allowed in found.values() if allowed.weather))
 
 
 def _address(text: str) -> bool:
@@ -149,11 +148,11 @@ def _entries(path: Path, loopback: bool) -> dict[str, Any]:
     try:
         entries = tomllib.loads(path.read_text())
     except (OSError, ValueError):
-        raise FolderError(f"A {SETTINGS} nem olvasható, vagy nem érvényes TOML.") from None
+        raise FolderError(f"{SETTINGS} cannot be read or is not valid TOML.") from None
     if missing := FIELDS.keys() - entries.keys():
-        raise FolderError(f"A {SETTINGS} fájlból hiányzik: {', '.join(sorted(missing))}")
+        raise FolderError(f"Missing in {SETTINGS}: {', '.join(sorted(missing))}")
     if entries.keys() - FIELDS.keys():
-        raise FolderError(f"A {SETTINGS} fájlban ismeretlen bejegyzés is van.")
+        raise FolderError(f"{SETTINGS} has an unknown entry.")
     wrong = [name for name, kind in FIELDS.items() if type(entries[name]) is not kind]
     if not wrong:
         host, source = entries["host"], entries["time_source"]
@@ -165,11 +164,11 @@ def _entries(path: Path, loopback: bool) -> dict[str, Any]:
         }
         wrong = [name for name, good in checks.items() if not good]
     if wrong:
-        raise FolderError(f"A {SETTINGS} fájlban hibás: {', '.join(wrong)}")
+        raise FolderError(f"Wrong in {SETTINGS}: {', '.join(wrong)}")
     if not _reachable(entries["address"], loopback):
         raise FolderError(
-            f"A {SETTINGS} „address” bejegyzése nem egy otthoni hálózat IPv4-címe. "
-            "Nyilvános vagy minden hálózatra szóló címen ez a szerver nem indul el."
+            f"The entry address in {SETTINGS} is not an IPv4 address of a home network. "
+            "This server does not start on a public address or on all networks."
         )
     return entries
 
@@ -182,14 +181,14 @@ def _identity(folder: Path, host: str) -> ssl.SSLContext:
         # With a password given, an encrypted key fails and does not ask at the terminal.
         server.load_cert_chain(folder / CERTIFICATE, folder / KEY, password="")
     except (OSError, ValueError):
-        raise FolderError(f"A {CERTIFICATE} és a {KEY} nem használható együtt.") from None
+        raise FolderError(f"{CERTIFICATE} and {KEY} cannot be used together.") from None
     client = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     try:
         anchor = (folder / ANCHOR).read_bytes()
         pem = b"-----BEGIN" in anchor
         client.load_verify_locations(cadata=anchor.decode("ascii") if pem else anchor)
     except (OSError, ValueError):
-        raise FolderError(f"A {ANCHOR} nem olvasható tanúsítvány.") from None
+        raise FolderError(f"{ANCHOR} is not a readable certificate.") from None
     up, down = ssl.MemoryBIO(), ssl.MemoryBIO()
     ends = (
         client.wrap_bio(down, up, server_hostname=host),
@@ -204,7 +203,7 @@ def _identity(folder: Path, host: str) -> ssl.SSLContext:
             end.do_handshake()
     except ssl.SSLError:
         raise FolderError(
-            f"A robot nem fogadná el a {CERTIFICATE} tanúsítványt. A {ANCHOR} kiadójától kell "
-            "lennie, a „host” névre, és ma is érvényesnek."
+            f"The robot would not accept {CERTIFICATE}. It has to be issued by {ANCHOR} for the "
+            "name in the entry host, and be valid today."
         ) from None
     return server

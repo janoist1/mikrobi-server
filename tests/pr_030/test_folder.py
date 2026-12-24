@@ -35,7 +35,7 @@ def test_nobody_else_may_reach_it(private: Path, name: str) -> None:
     for others in (0o040, 0o004, 0o010, 0o002):
         path.chmod(mode | others)
         said = refused(private)
-        assert "chmod" in said and (path.name if name != "." else "mappa") in said
+        assert "chmod" in said and (path.name if name != "." else "folder") in said
     path.chmod(mode)
     load(private, loopback=True)
 
@@ -43,9 +43,9 @@ def test_nobody_else_may_reach_it(private: Path, name: str) -> None:
 @pytest.mark.parametrize("name", FILES)
 def test_a_missing_or_linked_file(private: Path, tmp_path: Path, name: str) -> None:
     moved = (private / name).rename(tmp_path / "moved")
-    assert f"{name} nincs meg" in refused(private)
+    assert f"{name} does not exist" in refused(private)
     (private / name).symlink_to(moved)
-    assert f"{name} nem sima fájl" in refused(private)
+    assert f"{name} is not a regular file" in refused(private)
 
 
 @pytest.mark.parametrize(
@@ -61,14 +61,14 @@ def test_a_missing_or_linked_file(private: Path, tmp_path: Path, name: str) -> N
 def test_a_wrong_entry_is_named_and_not_quoted(private: Path, name: str, value: object) -> None:
     settle(private, **{name: value})
     said = refused(private)
-    assert said == f"A server.toml fájlban hibás: {name}"
+    assert said == f"Wrong in server.toml: {name}"
 
 
 def test_missing_and_unknown_entries(private: Path) -> None:
     settle(private, bearer=None, port=None)
-    assert refused(private).endswith("hiányzik: bearer, port")
+    assert refused(private) == "Missing in server.toml: bearer, port"
     settle(private, secretive="value")
-    assert "ismeretlen" in refused(private) and "secretive" not in refused(private)
+    assert "unknown" in refused(private) and "secretive" not in refused(private)
     put(private / "server.toml", b"bearer = secret")
     assert "TOML" in refused(private)
 
@@ -87,20 +87,20 @@ def test_only_a_home_network(private: Path) -> None:
             assert load(private).address == str(address)
         for address in (network[0] - 1, network[-1] + 1):
             settle(private, address=address)
-            assert "otthoni" in refused(private) and str(address) not in refused(private)
+            assert "home network" in refused(private) and str(address) not in refused(private)
     others = ("0.0.0.0", "255.255.255.255", "192.0.2.1", "169.254.0.1", "::1", "fd00::1", "a.test")
     for text in (*others, "", "10.1", "010.0.0.1"):
         settle(private, address=text)
-        assert "otthoni" in refused(private)
+        assert "home network" in refused(private)
 
 
 def test_loopback_is_for_tests_only(private: Path) -> None:
-    assert "otthoni" in refused(private, loopback=False)
+    assert "home network" in refused(private, loopback=False)
 
 
 def test_the_robot_would_have_to_accept_the_certificate(private: Path) -> None:
     settle(private, host="other.test")
-    assert "nem fogadná el" in refused(private)
+    assert "would not accept" in refused(private)
     settle(private, anchor="server.crt")
     assert "anchor" in refused(private)
     settle(private)
