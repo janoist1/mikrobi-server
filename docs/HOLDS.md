@@ -14,7 +14,7 @@ SV-083. The numbers are in one table, `src/mikrobi/media/endpoint/policy.py`. Th
 2. Judge the words so far at each partial result. What follows the last "várj" or "jaj" is judged alone for the short holds:
    - the last words ask for time ("várj", "gondolkodom", "ööö"): 4500 ms, whatever comes before them
    - the sentence cannot end here ("és", "mert", "huszon", a comma, three dots): at least 1800 ms
-   - the whole text is "nem tudom", "feladom", "segíts", "állj" or the right answer: 600 ms
+   - in a quiz or riddle the whole text is "nem tudom", "feladom", "segíts", "állj" or the right answer: 600 ms. Together only "állj" and its like. In talk none of them, because "Nem tudom ... hogy hívják" goes on
    - a whole move in a game ("B3", "fent jobbra", two cards) or an order such as "hangosabban": 960 ms
    - "igen" after a yes/no question: 800 ms, also after an offer in a game ("Adjak tippet?"). "Nem": 1200 ms, but in a game the full hold, so that "Nem... várj, a kutya!" stays one turn
    - any other sentence: 960 ms in talk and after a yes/no question, 1800 in a quiz, 2500 in a riddle, 2000 together
@@ -44,7 +44,8 @@ Simulated speech, `tests/sv_083/test_pauses.py`: pauses in steps of 20 ms, all p
 | riddle, "gondolkodom" | 940 | 4500 | 988 | 4540 |
 | riddle, "ööö" | 1820 | 4500 | 1852 | 4540 |
 | sum, "húsz" | 940 | 2520 | 988 | 2556 |
-| anywhere, "nem tudom" | 940 | 600 | 988 | 636 |
+| talk, "nem tudom" | 940 | 940 | 988 | 988 |
+| riddle, "nem tudom" | 940 | 600 | 988 | 636 |
 | riddle, the right answer | 940 | 600 | 988 | 636 |
 | riddle, "fent jobbra" | 940 | 940 | 988 | 988 |
 | anywhere, "stop" | 460 | 460 | 508 | 508 |
@@ -52,4 +53,4 @@ Simulated speech, `tests/sv_083/test_pauses.py`: pauses in steps of 20 ms, all p
 ## Not proven
 
 No real child, microphone or recognizer took part. The recognizer may report the end of a word later or earlier than the voice detector. Then rule 5 makes the short holds longer, and never shorter.
-"Nem tudom", "segíts" and "állj" are the only words after which talk got a shorter hold (960 to 600 ms). "Nem tudom ... hogy hívják" with a pause over 600 ms is now cut.
+In talk no words got a shorter hold than before, except a bare "igen" after a yes/no question.

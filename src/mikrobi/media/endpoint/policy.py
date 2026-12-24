@@ -10,7 +10,8 @@ Silence after the last word in ms, before the turn ends, old -> new:
     only a name                       2000         2000         2000         2000 -> 2500 2000
     a voice, but no words yet         1200         1200         1200 -> 1800 1200 -> 2500 1200 -> 2000
     "wait", "I am thinking", "er"     960 or 1800 -> 4500, everywhere
-    "I do not know", "help", "stop it"  960 -> 600, everywhere
+    "I do not know", "help"           as a sentence in talk; 960 -> 600 in a quiz or riddle
+    "stop it"                         960          960          960 -> 600   960 -> 600   960 -> 600
     the right answer                  -            -            960 -> 600   960 -> 600   -
     "yes" to an offer in a game       -            -            960 -> 800   960 -> 800   -
     a whole move, "louder"            960          960          960          960          960

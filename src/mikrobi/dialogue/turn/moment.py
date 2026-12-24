@@ -25,7 +25,13 @@ PRETEND = 6
 LONGEST = 12
 """Words of an answer or an order. With more of them only the end is judged."""
 SURE = pack.pauses.GIVE_UP | pack.pauses.HELP | pack.requests.STOPS
-SURE_IN_A_GAME = SURE | pack.game.STOPS | pack.pauses.IN_A_GAME
+SURE |= pack.game.STOPS | pack.pauses.IN_A_GAME
+SURE_IN = {
+    Situation.QUIZ: SURE,
+    Situation.RIDDLE: SURE,
+    Situation.TOGETHER: pack.requests.STOPS,
+}
+"""Nothing in talk, where "I do not know" is often only the start of a sentence."""
 COMMANDS = pack.pauses.COMMANDS | pack.requests.SAY_AGAIN
 
 
@@ -63,7 +69,7 @@ def moment(modes: Modes, history: History) -> Moment:
     mode = None if modes.game.open is None else _game(modes.game.open)
     situation = mode.situation if mode else _guess(question, history, tale, yes_or_no)
     agrees = yes_or_no and (mode.offers if mode else situation is Situation.YES_NO)
-    sure = SURE_IN_A_GAME if situation in (Situation.QUIZ, Situation.RIDDLE) else SURE
+    sure = SURE_IN.get(situation, frozenset())
 
     def meaning(text: str) -> Kind | None:
         if pack.pauses.thinks(text):

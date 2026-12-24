@@ -39,6 +39,7 @@ def windows(ms: int) -> int:
 def test_each_situation_has_its_holds(situation: Situation) -> None:
     now, sentence = MOMENTS[situation], SENTENCE[situation]
     assert now.situation is situation
+    game = situation in (QUIZ, RIDDLE)
     for text, ms in {
         "Egy piros autó": sentence,
         "Egy piros autó és": max(1800, sentence),
@@ -47,10 +48,10 @@ def test_each_situation_has_its_holds(situation: Situation) -> None:
         "": max(1200, sentence),
         "Stop": 450,
         "Csend.": 450,
-        "Nem tudom": 600,
-        "Feladom!": 600,
-        "Segíts, kérlek!": 600,
-        "Állj!": 600,
+        "Nem tudom": 600 if game else sentence,
+        "Feladom!": 600 if game else sentence,
+        "Segíts, kérlek!": 600 if game else sentence,
+        "Állj!": 600 if game or situation is TOGETHER else 960,
         "Hangosabban!": 960,
         "Várj": 4500,
         "Gondolkodom...": 4500,
