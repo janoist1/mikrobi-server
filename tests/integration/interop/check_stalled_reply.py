@@ -26,6 +26,7 @@ PAUSE_MS = 3_000
 SAMPLES_MS = 24
 # The server keeps a robot one packet and one late timer ahead, and two packets start it.
 BUFFERED_MS = 120
+HELD_MS = 200  # The robot waits as long for the packets of a start before it plays (FW-076).
 LATE_MS = 60  # Timers of this machine, block rounding and a new prime after the pause.
 
 spoken = script((question(31), (LONG,)))
@@ -81,7 +82,7 @@ async def test_a_stall_pauses_the_reply_and_loses_nothing(sim: Build, packet: in
     assert not wrong, pauses
 
 
-@pytest.mark.parametrize("packet", (3, 12, 20))  # A pause at packet 2 needs a pin with FW-076.
+@pytest.mark.parametrize("packet", (2, 3, 12, 20))
 async def test_a_pause_of_seconds_loses_nothing(sim: Build, packet: int) -> None:
     """SV-070. Robot 1 still gets its reports through, robot 2 has no network at all."""
     async with serving(SPOKEN) as server:
@@ -91,4 +92,5 @@ async def test_a_pause_of_seconds_loses_nothing(sim: Build, packet: int) -> None
             listen(sim, server, 2, packet, PAUSE_MS, both=True),
         )
     pauses = [found - smooth - PAUSE_MS for found in paused]
-    assert all(-BUFFERED_MS <= extra <= LATE_MS for extra in pauses), pauses
+    early = BUFFERED_MS + (HELD_MS if packet == 2 else 0)
+    assert all(-early <= extra <= LATE_MS for extra in pauses), pauses

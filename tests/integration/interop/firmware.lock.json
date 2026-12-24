@@ -1,7 +1,7 @@
 {
   "firmware": {
     "repository": "janoist1/mikrobi-firmware",
-    "revision": "1d28b363dd6c789cf8eeb6b5546165f4a4b8e90d"
+    "revision": "a0c72dfc717b30080bbc8750e46bb5b6b1fb05fc"
   },
   "contract": {
     "revision": "v1.0",
