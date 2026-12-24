@@ -13,15 +13,15 @@ def test_the_devices_are_named_before_the_start(
 ) -> None:
     assert folder.device_names(tmp_path) == ()
     home.announce(False, ())
-    assert "a robot semmit nem kapcsol" in capsys.readouterr().out
+    assert "The robot switches nothing" in capsys.readouterr().out
     private = configure(tmp_path / "private", "http://127.0.0.1:1")
     names = folder.device_names(private)
     home.announce(False, names)
     said = capsys.readouterr().out
-    assert "lámpa, fűtés, nappali hőmérséklet" in said and "semmit nem kapcsol" not in said
+    assert "lámpa, fűtés, nappali hőmérséklet" in said and "switches nothing" not in said
     weather = '[h1]\nurl = "{url}"\nweather = "weather.sky_one"\n'
     configure(private, "http://127.0.0.1:1", toml=weather)
-    assert folder.device_names(private) == ("az időjárás",)
+    assert folder.device_names(private) == ("the weather",)
     (private / "home-h1.token").chmod(0o644)
-    with pytest.raises(folder.FolderError, match=r"home\.toml vagy a home-h1\.token.*UNSAFE"):
+    with pytest.raises(folder.FolderError, match=r"home\.toml or home-h1\.token.*UNSAFE"):
         folder.device_names(private)

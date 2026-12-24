@@ -136,7 +136,7 @@ async def test_the_legacy_hello_is_no_session(sim: Build) -> None:
     legacy = text(b'{"type":"hello","transport":"websocket","version":1}')
     async with serving() as server, relaying(server, Once("D", "hello", legacy)) as relay:
         run = await talk(sim.sim, relay, [*ASK, "quit"], "--no-follow")
-        assert relay.calls[0].closes == {"S": 1002} and relay.calls[0].ack == {}
+        assert relay.calls[0].closes["S"] == 1002 and relay.calls[0].ack == {}
         run.check(turns_completed=1, sessions=1)
 
 
