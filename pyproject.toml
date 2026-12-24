@@ -155,7 +155,6 @@ branch_modules = [
     "src/mikrobi/tools/registry/registry.py",
     "src/mikrobi/tools/registry/wire.py",
     "src/mikrobi/tools/robot/control.py",
-    "src/mikrobi/tools/robot/hearing.py",
     "src/mikrobi/tools/robot/speech.py",
     "src/mikrobi/sessions/resume/ownership.py",
     "src/mikrobi/sessions/resume/records.py",
