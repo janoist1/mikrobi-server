@@ -158,14 +158,14 @@ type Recognize = Callable[[Session, Fence], Recognition]
 
 @dataclass(frozen=True, slots=True)
 class GoOn:
-    """The command is done, and the same sentence asks for the next part of a tale, or to say the
-    last answer again (AGAIN). A bare confirmation has no question: nobody wants to hear it again.
+    """The command is done, and the same sentence asks for a tale or its next part, for another
+    tempo, or to say the last answer again (AGAIN). A bare confirmation has no question: nobody wants to hear it again.
     """
 
     question: str
     """What asks for it, without the command."""
     answer: str
-    """What to say if there is no tale to go on with and nothing to say again."""
+    """What to say if there is no tale to tell and nothing to say again."""
 
 
 type Command = Callable[[str], Coroutine[Any, Any, str | GoOn] | None]

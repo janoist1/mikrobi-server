@@ -280,13 +280,16 @@ class Turn[S: Segment]:
             if answer.question == AGAIN and talk.modes.again()[0]:
                 return await self._again(text, following)
             if answer.question:
-                plan = talk.modes.go_on(answer.question, talk.history.exchanges())
-                if plan is not None:  # The tale itself sounds at the new volume.
-                    self._speaker.style = plan.style
+                plan = talk.modes.beside(answer.question, talk.history.exchanges())
+                self._speaker.style = plan.style
+                if plan.tale:  # It sounds at the new volume itself.
                     self._wire.answers(answer.question)
                     return await self._answer(
                         answer.question, plan, hurry, following, done=answer.answer
                     )
+                if plan.say:
+                    both = f"{answer.answer} {talk.phrase(plan.say)}"
+                    return await self._canned(Role.ANSWER, (both,), following)
             return await self._canned(Role.ANSWER, (answer.answer,), following)
         if asks_again(text):
             talk.history.started = True

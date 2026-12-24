@@ -11,6 +11,28 @@ def to(level: int) -> Volume:
     return Volume(to=level)
 
 
+ASIDE = (
+    ("Mesélj egy mesét halkabban!", DOWN, "Mesélj egy mesét!"),
+    ("mesélj egy mesét halkabban", DOWN, "mesélj egy mesét!"),
+    ("Halkabban mesélj egy mesét!", DOWN, "mesélj egy mesét!"),
+    ("Mesélj halkan egy mesét!", DOWN, "Mesélj egy mesét!"),
+    ("Mesélj egy mesét, de halkabban!", DOWN, "Mesélj egy mesét!"),
+    ("Halkabban, és mesélj egy mesét!", DOWN, "mesélj egy mesét!"),
+    ("Robi, mesélj egy kicsit halkabban egy mesét a rókáról!", LESS,
+     "Robi, mesélj egy mesét a rókáról!"),
+    ("Mondj egy rövid esti mesét sokkal hangosabban!", Volume(by=40),
+     "Mondj egy rövid esti mesét!"),
+    ("Mesélj egy mesét lassabban és halkabban!", DOWN, "Mesélj egy mesét lassabban!"),
+    ("Folytasd lassabban és halkabban!", DOWN, "Folytasd lassabban!"),
+    ("folytasd halkabban és lassabban", DOWN, "folytasd lassabban!"),
+    ("Folytasd a mesét halkabban és lassabban!", DOWN, "Folytasd a mesét lassabban!"),
+    ("Mesélj lassabban és hangosabban!", UP, "Mesélj lassabban!"),
+    ("Beszélj lassabban és halkabban!", DOWN, "Beszélj lassabban!"),
+    ("Halkabban és lassabban!", DOWN, "lassabban!"),
+    ("Hangosabban! Lassabban!", UP, "Lassabban!"),
+    ("Kicsit halkabban kérek mesét, egy", LESS, "kérek mesét, egy!"),
+)  # fmt: skip
+
 # As a recognizer may write them, most without punctuation.
 VOLUMES: tuple[tuple[str, Volume], ...] = (
     ("hangosabban", UP),
@@ -135,6 +157,8 @@ VOLUMES: tuple[tuple[str, Volume], ...] = (
     ("Halkabban! Mert alszik a baba.", DOWN),
     ("halkabban, mert csendet kérek", DOWN),
     ("ismételd meg hangosabban", UP),
+    # SV-077: a tale or another tempo beside it. ASIDE tells what is left of each.
+    *((said, volume) for said, volume, _ in ASIDE),
 )
 
 BATTERIES = (
@@ -170,7 +194,6 @@ OTHERS = (
     "robi",
     "halkabban beszélj a kutyáról",
     "beszélj halkabban a kutyáról",
-    "mesélj egy mesét halkabban",
     "mesélj a kutyáról aki halkabban ugat",
     "ki beszél hangosabban",
     "melyik állat hangosabb",
@@ -278,6 +301,23 @@ OTHERS = (
     "Halkabban, mert alszik a baba. Hány óra van?",
     "halkabban mert alszik a baba és ne mesélj",
     "Halkabban, mert alszik a baba. Szép ez a mese.",
+    # SV-077: the word is about somebody in the tale, or about no tale at all.
+    "mesélj egy mesét egy sárkányról aki halkabban beszél",
+    "mesélj egy mesét a halkabban ugató kutyáról",
+    "Mesélj egy mesét arról, hogy ki beszél hangosabban!",
+    "mesélj egy hangosabb mesét",
+    "ne mesélj egy mesét hangosan",
+    "Mesélj egy mesét, de ne halkabban!",
+    "Mesélj egy mesét, nem halkabban!",
+    "mesélj egy mesét hangosabban vagy halkabban",
+    "Mesélj egy mesét halkabban, és kapcsold le a lámpát!",
+    "láttam egy mesét hangosabban",
+    "anya halkabban olvas mesét",
+    "ne folytasd lassabban és halkabban",
+    "a nyúl gyorsabban és halkabban fut",
+    "ki fut gyorsabban és halkabban",
+    "mi történt halkabban",
+    "Lassabban, de ne halkabban!",
     "szeretnék hangosabb lenni",
     "szeretnék hangosabban beszélni",
 )

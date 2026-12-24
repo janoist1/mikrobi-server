@@ -74,6 +74,18 @@ _GO_ON = phrases(
 _GO_BACK = _words("folytasd folytassad folytassuk folytatnád tovább")
 _THE_TALE = _words("mesét meséd mesédet történetet sztorit")
 
+# All that may stand in a request of which every word is known. Its topic is "a rókáról".
+_PLAIN = (
+    (_ASK - _words("hallgassunk halljunk"))
+    | _AROUND
+    | _BARE
+    | _BESIDE
+    | _ARTICLES
+    | _GO_BACK
+    | _THE_TALE
+    | _words("és de mondd meséld olvasni")
+)
+
 _YES = POLITE | phrases("igen", "jó", "na", "rendben", "persze", "légy szíves")
 
 HEAD, TAIL = 400, 1_800  # Characters: who is in it, and where it stopped.
@@ -98,6 +110,25 @@ def asks_tale(text: str) -> bool:
     if any(_names_tale(part) for part in parts):
         return True
     return any(map(_just_tell, parts)) and all(_just_tell(p) or _says_nothing(p) for p in parts)
+
+
+def only_telling(text: str) -> bool:
+    """A tale is asked for by its name, or a tempo is, with nothing else that `text` could mean.
+
+    So a word that stood beside it can only tell how the robot has to speak.
+    """
+    spoken = folded(text)
+    bare = without_tempo(spoken)
+    if bare != spoken and _goes_on(text):
+        return True
+    if not (_goes_back(text) or (asks_tale(text) and any(map(_is_tale, spoken)))):
+        return False
+    topics = {
+        word
+        for article, word in zip(bare, bare[1:], strict=False)
+        if article in _ARTICLES and word.endswith("rol")
+    }
+    return all(word in _PLAIN | topics or _is_tale(word) for word in bare)
 
 
 def _is_tale(word: str) -> bool:

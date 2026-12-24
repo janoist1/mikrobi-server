@@ -31,7 +31,7 @@ code is its state, and each step runs only after the one before it returned:
     farewell -> "Rendben, szia!"   -> turn_end(ok, sleep)     no model
     command  -> what it answers    -> turn_end(ok, listen)    no model
     say it again -> the last answer -> turn_end(ok, listen)  no model
-    command with GoOn -> the next part of the tale, if there is one, in place of what it answers
+    command with GoOn -> a tale or its next part, if there is one, in place of what it answers
     question -> [filler] -> answer -> turn_end(ok, listen)
     question while `talk.refusal` tells why not -> those words -> turn_end(ok, idle)  no model
     tempo    -> "Jó, lassítok."   -> turn_end(ok, listen)    no model
@@ -57,8 +57,8 @@ Invariants
     `talk.command` judges each question first. Its work runs inside the turn, so a cancel
     can come before or after its effect. Neither the command nor its answer enters the
     history, and no Plan is made for it: an open riddle stays open, and a tale can go on
-    after it. Only for GoOn ("folytasd hangosabban") the same turn goes on with the tale, as if
-    its `question` alone had been asked.
+    after it. Only for GoOn ("folytasd hangosabban", "mesélj egy mesét halkabban") the same turn
+    goes on with the tale and the tempo, as if its `question` alone had been asked.
     `talk.refusal` is asked last, right before the model would be, so nothing above waits for the
     model or for its budget. A refusal leaves the history, the tale and the game as they were.
     What is said again is the text that was heard, in a game the reply with the open question, of a

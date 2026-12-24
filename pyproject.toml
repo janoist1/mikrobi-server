@@ -499,8 +499,8 @@ critical_patterns = [
 ]
 "mikrobi.tools.robot" = [
     "collections.abc.Callable", "collections.abc.Coroutine", "dataclasses.dataclass",
-    "mikrobi.__init__", "mikrobi.dialogue.phrases", "mikrobi.dialogue.turn", "mikrobi.tools.home", "typing.Any",
-    "typing.Protocol",
+    "mikrobi.__init__", "mikrobi.dialogue.phrases", "mikrobi.dialogue.story", "mikrobi.dialogue.turn",
+    "mikrobi.tools.home", "typing.Any", "typing.Protocol",
 ]
 "mikrobi.tools.home" = [
     "asyncio.TaskGroup", "collections.abc.Callable", "collections.abc.Coroutine",

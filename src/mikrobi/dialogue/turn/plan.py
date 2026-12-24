@@ -105,6 +105,16 @@ class Modes:
         note = self.game.note() if playing else ""
         return Plan(self.tempo.style(tale=False), note=note, say=say, game=playing)
 
+    def beside(self, question: str, exchanges: Exchanges) -> Plan:
+        """As plan(), for what a command has left of its sentence. No model is asked but for a
+        tale, and an open riddle stays open without one."""
+        changed = self.tempo.adjust(question, playing=self.game.running)
+        if (tale := self.go_on(question, exchanges)) is not None:
+            return tale
+        if asks_tale(question):
+            return self._tale(TALE)
+        return Plan(self.tempo.style(tale=False), say=changed)
+
     def go_on(self, question: str, exchanges: Exchanges) -> Plan | None:
         """The next part of a tale, or None if `question` goes on with none. Then nothing changes."""
         tale = told(question, [exchanges[at] for at in _talked(exchanges)])

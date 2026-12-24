@@ -11,6 +11,7 @@ from mikrobi.dialogue.phrases import (
     phrases,
     without,
 )
+from mikrobi.dialogue.story.tale import only_telling
 from mikrobi.dialogue.turn.again import AGAIN, ASKS, BESIDE, asks_again
 from mikrobi.tools.home.speech import numeral
 
@@ -122,6 +123,9 @@ _TURN |= _set("hangosítanál hangosítani halkítanál halkítani")
 # These two may also be an answer or a remark, so they need a verb or the volume.
 _LOUD, _SOFT = _set("hangosabb"), _set("halkabb")
 _ALOUD, _HUSHED = _set("hangosan"), _set("halkan")  # Only with one of these, or "tudnál".
+_HOW_LOUD = _set("hangosabban halkabban hangosan halkan")
+_JOINS = phrases("és", "de")
+_NOT = _set("ne nem se sem")
 _SPEAK = _set("beszélj beszéljél beszélnél mesélj meséljél mesélnél") | _GO_ON
 _UP = _set("feljebb följebb nagyobb nagyobbra több növeld növeljed emeld erősebb")
 _DOWN = _set(
@@ -290,7 +294,11 @@ def _asks(spoken: Words) -> Request | None:
 
 
 def find(text: str) -> Request | None:
-    """The one thing that `text` asks of the robot itself, with nothing else beside it."""
+    """The one thing that `text` asks of the robot itself. goes_on() has what stands beside it."""
+    return _alone(text) or _beside(text)[0]
+
+
+def _alone(text: str) -> Request | None:
     text = _halved(text)
     extra = _SAID | BESIDE if asks_again(text) else _SAID
     parts, whole = clauses(text), folded(text)
@@ -299,6 +307,32 @@ def find(text: str) -> Request | None:
     # A comma may also stand inside of it, or inside of its reason, but no end of a sentence.
     ways = (parts, [whole], plain, [_plain(folded(sentence)) for sentence in sentences])
     return next((one for way in ways if (one := _only(way, extra)) is not None), None)
+
+
+def _beside(text: str) -> tuple[Volume | None, str]:
+    """The volume in a request for a tale or another tempo, and that request without it.
+
+    "Mesélj egy mesét halkabban!" The rest has to be such a request with every word known, so
+    "egy mesét a kutyáról, aki halkabban ugat" is no order.
+    """
+    tokens = text.split()
+    keys = ["".join(folded(token)) for token in tokens]
+    at = next((at for at, key in enumerate(keys) if key in _HOW_LOUD), None)
+    if at is None:
+        return None, ""
+    start = at
+    if keys[start - 1 : start] and keys[start - 1] in _SMALL | _LARGE:
+        start -= 2 if keys[: start - 1][-1:] == ["egy"] else 1
+    wish = "beszelj", *keys[start : at + 1]
+    before, after = tokens[:start], tokens[at + 1 :]
+    if before and keys[start - 1] in _NOT:
+        return None, ""
+    if before and folded(before[-1]) in _JOINS:
+        before.pop()
+    elif after and folded(after[0]) in _JOINS:
+        after.pop(0)
+    rest = " ".join(before + after).rstrip(" .,;:!?…") + "!"
+    return (_volume(wish), rest) if only_telling(rest) else (None, "")
 
 
 def _halved(text: str) -> str:
@@ -318,9 +352,11 @@ def _halved(text: str) -> str:
 
 
 def goes_on(text: str) -> str:
-    """What stands beside an order: the next part of a tale, the last answer again, or nothing."""
+    """What stands beside an order: a tale, its next part, a tempo, the last answer or nothing."""
     if asks_again(text):
         return AGAIN
+    if _alone(text) is None:
+        return _beside(text)[1]
     said = {word for part in clauses(text) for word in _plain(part)}
     if not said & _GO_ON:
         return ""

@@ -202,6 +202,55 @@ async def test_the_part_after_a_volume_order_belongs_to_the_tale(
         assert prompts[2].tale and "«Volt egy róka. Elment az erdőbe.»" in prompts[2].note
 
 
+@pytest.mark.parametrize(
+    "both,level,slower,heard",
+    [
+        ("Mesélj egy mesét halkabban!", 20, False, "Mesélj egy mesét!"),
+        ("Folytasd lassabban és halkabban!", 20, True, "Folytasd lassabban!"),
+        ("Mesélj lassabban és hangosabban!", 60, True, "Mesélj lassabban!"),
+    ],
+)
+async def test_the_volume_the_tempo_and_the_tale_in_one_sentence(
+    both: str,
+    level: int,
+    slower: bool,
+    heard: str,
+    loopback_tls: Tls,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    prompts: list[Prompt] = []
+    parts = Parts("Volt egy róka.", "Elment az erdőbe.", "Talált egy medvét.")
+    said = scripted(prompts, TELL, both, GO_ON, reply=parts)
+    async with lab(loopback_tls, monkeypatch, providers=said, data=tmp_path / "data") as room:
+        robot = await equipped(room, "status", "volume")
+        await turn(room, robot)
+        robot.log.clear()
+        await turn(room, robot)
+        assert calls(robot) == [("status", {}), ("volume", {"level": level})]
+        assert captions(robot) == ["Elment az erdőbe."]
+        assert prompts[1].tale and prompts[1].text == heard
+        served = room.served(robot).adapter
+        assert served is not None
+        style = served._talk.modes.tempo.style(tale=False)  # type: ignore[attr-defined]
+        assert style.rate == (-10 if slower else 0)
+        await turn(room, robot)
+        told = "Elment az erdőbe." if heard == TELL else "Volt egy róka. Elment az erdőbe."
+        assert f"«{told}»" in prompts[2].note
+
+
+async def test_without_a_tale_the_volume_and_the_tempo_change(
+    loopback_tls: Tls, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prompts: list[Prompt] = []
+    said = scripted(prompts, "Beszélj lassabban és halkabban!")
+    async with lab(loopback_tls, monkeypatch, providers=said) as room:
+        robot = await equipped(room, "status", "volume")
+        await turn(room, robot)
+        assert " ".join(captions(robot)) == "Rendben, húsz százalék. Rendben, lassabban beszélek."
+        assert prompts == []
+
+
 async def test_without_a_tale_only_the_volume_changes(
     loopback_tls: Tls, monkeypatch: pytest.MonkeyPatch
 ) -> None:
