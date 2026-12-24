@@ -116,7 +116,7 @@ def test_guesses_go_through_the_check() -> None:
         (PAIRS, "35", False, False), (PAIRS, "harmincöt", False, False),
         (PAIRS.heard("három")[0], "35", False, False), (PAIRS, "3 5", True, False),
         (PAIRS, "három és öt", True, False), (DOZEN, "tizen", False, False),
-        (DOZEN, "tizenkettő", True, True),
+        (DOZEN, "tizenkettő", True, True), (DOZEN, "harminc", False, False),
         (PAIRS, "kettő, három, négy", False, False), (WORD, "a kancsó", True, True),
         (WORD, "bögre", False, False), (WORD, "a kancsó vagy", False, False),
         (WORD, "a kancsó, mert", False, True), (QUIZ, "a borz", True, False),
