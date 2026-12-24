@@ -1,0 +1,47 @@
+# The manifest of the Supervisor add-on. docs/ops/supervisor.md says how it gets to the host.
+name: Mikrobi v1
+version: "0.1.0"
+slug: mikrobi_v1
+description: Beszélgető robot szervere
+arch:
+  - aarch64
+# No `image`: the Supervisor builds it on the host. Nothing is ever published.
+startup: application
+boot: manual
+timeout: 20
+# The robot's port. Its Host header names it, so the host has to open the same number.
+ports:
+  8770/tcp: 8770
+ports_description:
+  8770/tcp: A robot TLS-kapcsolata
+# The status page. Not in `ports`, so only the Supervisor gets there.
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:robot-happy-outline
+panel_title: Mikrobi
+watchdog: http://[HOST]:[PORT:8099]/livez
+# Everything that is not listed keeps its default, which is off: no host network, no privileges,
+# no devices, no access to the Supervisor or to Home Assistant.
+host_network: false
+hassio_api: false
+homeassistant_api: false
+apparmor: true
+map:
+  - type: addon_config
+    read_only: true
+# The memory is a database, so the add-on stops while a backup is made.
+backup: cold
+options:
+  providers: doubles
+  daily_limit_eur: 2.0
+  daily_turns: 300
+schema:
+  providers: list(doubles|live)
+  daily_limit_eur: float(0.5,20)
+  daily_turns: int(1,1000)
+  speech_key: password?
+  speech_region: str?
+  gateway_url: url?
+  gateway_model: str?
+  gateway_key: password?
+  home_token: password?

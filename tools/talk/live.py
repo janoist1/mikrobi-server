@@ -71,6 +71,7 @@ from mikrobi.identity.admission import Admission
 from mikrobi.identity.principals import Redacted
 from mikrobi.identity.quotas import Budget, Ledger, Quota, Reservation
 from mikrobi.media.input.vad import WINDOW, EnergyVad
+from mikrobi.memory.context.digest import Ask
 from mikrobi.providers.asr.azure import load_sdk, serve
 from mikrobi.providers.asr.ports import (
     BYTES_PER_MS,
@@ -81,8 +82,8 @@ from mikrobi.providers.asr.ports import (
     Recognizer,
 )
 from mikrobi.providers.asr.worker import AzureConfig, WorkerRecognizer
+from mikrobi.providers.gateway.client import Account, open_gateway
 from mikrobi.providers.gateway.client import Config as GatewayConfig
-from mikrobi.providers.gateway.client import open_gateway
 from mikrobi.providers.gateway.stream import TALE_UNITS
 from mikrobi.providers.tts.azure import Config as VoiceConfig
 from mikrobi.providers.tts.azure import open_azure
@@ -348,12 +349,27 @@ async def live(clock: Clock) -> AsyncIterator[Chosen]:
         synthesized_chars=SYNTHESIZED_CHARS,
     )
     purse = Purse(clock, trial, unmetered=chosen.unmetered)
+    async with opened(clock, chosen, purse, Aside(purse)) as (providers, digest):
+        announcing = get_running_loop().create_task(_announce(clock, trial))
+        try:
+            yield Chosen(providers, trial, digest)
+        finally:
+            announcing.cancel()
+            await wait({announcing})
+            purse.report("trial_closed", reason=purse.reason if trial.over else "stopped")
+
+
+@asynccontextmanager
+async def opened(
+    clock: Clock, chosen: Settings, turns: Account, notes: Account
+) -> AsyncIterator[tuple[Providers, Ask]]:
+    """The providers themselves. The two accounts pay for the requests to the model."""
     async with (
         Workers(clock, linked=serve, warm=load_sdk, child_slots=CHILDREN) as workers,
         open_azure(chosen.synthesis, VOICE, clock) as synthesizer,
-        open_gateway(chosen.gateway, purse, clock) as gateway,
+        open_gateway(chosen.gateway, turns, clock) as gateway,
         # Its own connections, so that no turn ever finds the gateway busy with a digest.
-        open_gateway(chosen.gateway, Aside(purse), clock) as background,
+        open_gateway(chosen.gateway, notes, clock) as background,
     ):
 
         def recognizer(session: Session, clock: Clock, fence: Fence) -> Recognizer:
@@ -362,12 +378,4 @@ async def live(clock: Clock) -> AsyncIterator[Chosen]:
                 session, WorkerRecognizer(session, clock, fence, port, chosen.recognition)
             )
 
-        announcing = get_running_loop().create_task(_announce(clock, trial))
-        try:
-            yield Chosen(
-                Providers(recognizer, gateway, synthesizer), trial, errands(background, clock)
-            )
-        finally:
-            announcing.cancel()
-            await wait({announcing})
-            purse.report("trial_closed", reason=purse.reason if trial.over else "stopped")
+        yield Providers(recognizer, gateway, synthesizer), errands(background, clock)

@@ -12,7 +12,7 @@ COPY src src
 # Offline, so the build backend can only be the one inside the hash-pinned uv.
 RUN uv sync --locked --no-dev --no-editable --offline
 
-FROM python:3.12.12-slim-trixie@sha256:f3fa41d74a768c2fce8016b98c191ae8c1bacd8f1152870a3f9f87d350920b7c
+FROM python:3.12.12-slim-trixie@sha256:f3fa41d74a768c2fce8016b98c191ae8c1bacd8f1152870a3f9f87d350920b7c AS runtime
 # opuslib-next loads this library with ctypes. A Debian update that replaces the version fails
 # the build here and needs a new notice review.
 RUN apt-get update \

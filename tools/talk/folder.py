@@ -32,7 +32,6 @@ from addon.v1 import homes
 from addon.v1.persona import FILE as PERSONA
 from mikrobi.identity.principals import Redacted
 from mikrobi.storage.store import FILE
-from tests.integration.interop.firmware import environment
 
 SETTINGS, ANCHOR, CERTIFICATE, KEY = "server.toml", "ca.crt", "server.crt", "server.key"
 FILES = (SETTINGS, ANCHOR, CERTIFICATE, KEY)
@@ -92,6 +91,8 @@ def _private(folder: Path) -> None:
 
 def require_unpublished(folder: Path) -> None:
     """A work tree is fine only if git ignores each file, so also none that it tracks already."""
+    from tests.integration.interop.firmware import environment  # Not in the add-on image.
+
     folder = folder.resolve()
     if not any((parent / ".git").exists() for parent in (folder, *folder.parents)):
         return

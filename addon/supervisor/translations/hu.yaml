@@ -1,0 +1,24 @@
+configuration:
+  providers:
+    name: Üzemmód
+    description: "doubles: előre megírt válaszok, ingyen. live: valódi beszélgetés, pénzbe kerül."
+  daily_limit_eur:
+    name: Napi keret (EUR)
+    description: Listaárral számolt felső becslés, áfa nélkül. Ha elfogyott, a robot megmondja, és éjfélig nem beszélget.
+  daily_turns:
+    name: Legtöbb forduló naponta
+  speech_key:
+    name: Azure Speech kulcs
+  speech_region:
+    name: Azure Speech régió
+  gateway_url:
+    name: A modell átjárója
+    description: Az alapcím, https-sel.
+  gateway_model:
+    name: Modell
+    description: Legfeljebb 5 EUR a bemenet és 25 EUR a kimenet millió tokenenként, különben a napi keret nem igaz.
+  gateway_key:
+    name: Az átjáró kulcsa
+  home_token:
+    name: Home Assistant token
+    description: Csak a home.toml fájlhoz kell, egy rendszergazdai jog nélküli felhasználóé.

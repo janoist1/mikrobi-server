@@ -28,7 +28,7 @@ from importlib import import_module
 
 from addon.speech.doubles import Step, offline
 from addon.speech.path import Providers
-from addon.speech.trial import Trial
+from addon.speech.trial import Allowance
 from mikrobi.dialogue.prompt import Prompt
 from mikrobi.memory.context.digest import Ask
 from mikrobi.providers.asr.double import Script
@@ -39,7 +39,7 @@ from mikrobi.sessions.core.ports import Clock
 @dataclass(frozen=True, slots=True, repr=False)
 class Chosen:
     providers: Providers
-    trial: Trial | None
+    trial: Allowance | None
     """None only for a set that costs nothing. It has no default, so that nobody forgets it."""
     digest: Ask | None = None
     """Asks the model for the notes of a day, inside the budget of the set. None makes none, so

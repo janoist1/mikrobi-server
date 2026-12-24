@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Protocol
 
 from mikrobi.providers.asr.ports import (
     BYTES_PER_MS,
@@ -17,6 +18,32 @@ from mikrobi.sessions.core.session import Session
 
 SENDS = 2
 """How often one segment may be written: SV-015 repeats it once if the connection drops."""
+
+
+class Allowance(Protocol):
+    """What talk.py and the meters ask before a provider is paid. Trial is that of one run."""
+
+    @property
+    def over(self) -> bool:
+        """No turn may start."""
+        ...
+
+    def start_turn(self) -> None: ...
+
+    def recognize(self, pcm: bytes) -> bool:
+        """Charge the audio, or refuse it as a whole."""
+        ...
+
+    def synthesize(self, chars: int) -> bool: ...
+
+    def unspoken(self, chars: int) -> None:
+        """Take back a charge whose text no provider got."""
+        ...
+
+    def notice(self) -> str | None:
+        """What to say in place of a turn that may not start, with the money for it. None says
+        nothing."""
+        ...
 
 
 class Trial:
@@ -86,11 +113,17 @@ class Trial:
         self._refused = self._refused or not fits
         return fits
 
+    def unspoken(self, chars: int) -> None:
+        self.synthesized_chars_left += chars
+
+    def notice(self) -> str | None:
+        return None
+
 
 class MeteredRecognizer:
     """A write beyond the trial fails the turn."""
 
-    def __init__(self, recognizer: Recognizer, trial: Trial) -> None:
+    def __init__(self, recognizer: Recognizer, trial: Allowance) -> None:
         self._recognizer = recognizer
         self._trial = trial
 
@@ -112,7 +145,7 @@ class MeteredRecognizer:
 class MeteredSynthesizer:
     """A segment beyond the trial is refused. The dialogue then ends the turn visibly."""
 
-    def __init__(self, synthesizer: Synthesizer, trial: Trial) -> None:
+    def __init__(self, synthesizer: Synthesizer, trial: Allowance) -> None:
         self._synthesizer = synthesizer
         self._trial = trial
 
@@ -140,5 +173,5 @@ class MeteredSynthesizer:
             # SV-015: a refusal with a live fence has requested nothing. It is retried.
             # A request that failed has fenced the turn, and may be billed.
             if not entered and session.live(fence):
-                self._trial.synthesized_chars_left += chars
+                self._trial.unspoken(chars)
             raise

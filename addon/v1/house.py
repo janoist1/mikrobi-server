@@ -44,6 +44,7 @@ class House:
     """`households` with `devices` robots each. A new secret for each robot of each House.
 
     A given `secret` is for a House with one robot. Two robots never share one.
+    No robot is admitted any more `days` after the start.
     """
 
     def __init__(
@@ -53,11 +54,13 @@ class House:
         *,
         board: Board = Board.SIM,
         secret: str | None = None,
+        days: int = 1,
     ) -> None:
         if households < 1 or devices < 1 or households * devices > MAX_ROBOTS:
             raise ValueError(f"1 to {MAX_ROBOTS} robots")
         if secret is not None and households * devices != 1:
             raise ValueError("a secret belongs to one robot")
+        self._valid_ms = days * DAY_MS
         self.robots = tuple(
             Robot(f"h{home}", f"d{device}", token_urlsafe(32) if secret is None else secret, board)
             for home in range(1, households + 1)
@@ -72,7 +75,9 @@ class House:
                 Device(robot.name, robot.household, robot.principal, robot.board, UNITS)
             )
             # From an hour ago, so that a robot with a slower clock is not in its future.
-            valid = Credential(Digest.of(robot.secret), 1, now_ms - 3_600_000, now_ms + DAY_MS)
+            valid = Credential(
+                Digest.of(robot.secret), 1, now_ms - 3_600_000, now_ms + self._valid_ms
+            )
             directory.enroll(robot.principal, robot.board, valid)
 
     def write(self, root: Path) -> None:

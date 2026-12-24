@@ -7,8 +7,8 @@ As addon/speech/path.py. Its Speech starts its turns itself, and here the adapte
 
 Invariants
     A turn is charged before it asks a provider. Audio and text are charged on their way to one.
-    Once the trial is over a new turn ends with cancel(timeout) and asks nobody. A turn that
-    runs already may use what is left.
+    Once the trial is over a new turn ends with cancel(timeout) and asks nobody, or it says the
+    notice of the trial and nothing else. A turn that runs already may use what is left.
     A turn is otherwise the one of SV-017 itself, so nothing that the adapter tells it is lost.
 """
 
@@ -16,7 +16,8 @@ from asyncio import TaskGroup
 from collections.abc import Iterable
 from itertools import takewhile
 
-from addon.speech.trial import MeteredRecognizer, MeteredSynthesizer, Trial
+from addon.speech.trial import Allowance, MeteredRecognizer, MeteredSynthesizer
+from addon.v1.notice import Notice
 from addon.v1.providers import Chosen
 from mikrobi.dialogue.prompt import PERSONA
 from mikrobi.dialogue.turn.history import Recall
@@ -59,7 +60,7 @@ class Refused:
 class Budgeted:
     """A Dialogue that starts no turn beyond the trial."""
 
-    def __init__(self, talk: Dialogue[Segment], trial: Trial) -> None:
+    def __init__(self, talk: Dialogue[Segment], trial: Allowance) -> None:
         self._talk = talk
         self._trial = trial
 
@@ -68,10 +69,16 @@ class Budgeted:
         return self._talk.conversation
 
     def listen(self, wire: Wire, *, manual: bool) -> Turn[Segment] | Refused:
-        return self._talk.listen(wire, manual=manual) if self._charged() else Refused()
+        if self._charged():
+            return self._talk.listen(wire, manual=manual)
+        words = self._trial.notice()
+        return Refused() if words is None else Notice.of_upload(self._talk, wire, words, manual)
 
     def greet(self, wire: Wire) -> Turn[Segment] | Refused:
-        return self._talk.greet(wire) if self._charged() else Refused()
+        if self._charged():
+            return self._talk.greet(wire)
+        words = self._trial.notice()
+        return Refused() if words is None else Notice(self._talk, wire, None, words)
 
     def _charged(self) -> bool:
         if self._trial.over:

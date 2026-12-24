@@ -124,7 +124,7 @@ jobs:
             build/gate-evidence/interop.json
           if-no-files-found: error
 
-  # Builds the ARM64 base image and runs its smoke test. Nothing is pushed or uploaded.
+  # Builds the ARM64 base image and the add-on on top, and runs their smoke tests. Nothing is pushed or uploaded.
   image:
     timeout-minutes: 20
     runs-on: ubuntu-24.04-arm
@@ -137,3 +137,6 @@ jobs:
           python-version-file: .python-version
       - name: Build and check the image
         run: addon/build/build.sh
+      # Without the Speech SDK, which no image from here may contain.
+      - name: Build and check the add-on image
+        run: addon/supervisor/check.sh
