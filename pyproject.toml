@@ -110,7 +110,6 @@ branch_modules = [
     "src/mikrobi/language/hu/numbers.py",
     "src/mikrobi/language/hu/pauses.py",
     "src/mikrobi/language/hu/volume.py",
-    "src/mikrobi/language/hu/weather.py",
     "src/mikrobi/language/request.py",
     "src/mikrobi/language/text.py",
     "src/mikrobi/identity/admission.py",
