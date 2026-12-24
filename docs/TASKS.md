@@ -961,6 +961,22 @@ Say the last answer again, tell the date, the time and the weather, and end with
 - **Verify** Sentence tables in both directions, cancel, reconnect, two households, and a fake Home Assistant that fails, hangs and is old.
 - **Source** Own work. The documented Home Assistant REST API is the other side.
 
+### SV-076 · Answer as fast with every feature on
+
+**S · 45 min** · **SIM-only** · **Bench** 0 min · **Owner** 0 min · **Calendar** 0 min
+
+**Needs** SV-053, SV-075 · **Lane** Dialogue
+
+**Own** `tests/sv_076/`
+
+**Status** Measured with doubles on the Mac, nothing had to be fixed, see [evidence](evidence/SV-076.md). The Raspberry Pi and a real model are open.
+
+Measure what history, facts, notes, home control and weather add between the end of speech and the first sound.
+
+- **Accept** Less than 20 ms of our own time per turn on the Mac. An ordinary question waits for no store and no home, and what changes from turn to turn stands after what does not.
+- **Verify** A bench by hand with an empty store and one of a year, and a test that counts.
+- **Source** Own work.
+
 ### SV-032 · Apply allowlisted HA actions
 
 **M · 40 min** · **SIM-only** · **Bench** 0 min · **Owner** 0 min · **Calendar** 0 min
