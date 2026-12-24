@@ -31,7 +31,6 @@ SOFTWARE.
 
 from collections.abc import Iterable
 from enum import StrEnum
-from itertools import pairwise
 from unicodedata import normalize
 
 
@@ -161,7 +160,7 @@ def classify(
     # The recognizer's question mark tells "ez mi?" from an unfinished "mondd meg, mi".
     if raw.endswith("?") and len(spoken) <= 6:
         return Kind.COMPLETE
-    if any(pair == ("jegyezd", "meg") for pair in pairwise(spoken)):
+    if " jegyezd meg " in f" {' '.join(spoken)} ":
         return Kind.INCOMPLETE  # People think in the middle: "..., hogy a kutyám neve ... Bodri".
     while _is_name(spoken[-1], known):  # "rajzolj egy, Robi" is as open as "rajzolj egy".
         spoken = spoken[:-1]
