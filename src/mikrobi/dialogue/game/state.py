@@ -132,10 +132,7 @@ class Game:
             return
         self._silent = 0
         before = self._open
-        if before is not None and tag.right is not None:
-            closed = tag.kind is Kind.OVER or folded(tag.solution) != folded(before.solution)
-            self.total += closed
-            self.right += closed and tag.right
+        self._count(tag)
         if tag.kind is Kind.OVER:
             self.end()
             return
@@ -145,6 +142,19 @@ class Game:
         if new and self._asked is not None:
             self._asked.add(tag.kind, tag.solution)
         self._open = tag
+
+    def _count(self, tag: Tag) -> None:
+        if self._open is not None and tag.right is not None:
+            closed = tag.kind is Kind.OVER or folded(tag.solution) != folded(self._open.solution)
+            self.total += closed
+            self.right += closed and tag.right
+
+    def close(self, tag: Tag) -> tuple[str, ...]:
+        """The result, for a last reply that has no words. Empty without a game."""
+        if not self.running:
+            return ()
+        self._count(tag)
+        return self.result()
 
     def result(self) -> tuple[str, ...]:
         """The last words of a game that somebody ended. It is over after this."""

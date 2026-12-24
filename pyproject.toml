@@ -532,8 +532,8 @@ critical_patterns = [
 "mikrobi.memory" = ["collections.abc.Iterable", "dataclasses.dataclass"]
 "mikrobi.memory.asked" = ["collections.abc.Callable", "mikrobi.__init__", "mikrobi.storage"]
 "mikrobi.memory.history" = [
-    "collections.abc.Callable", "dataclasses.dataclass", "datetime.datetime",
-    "datetime.timedelta", "datetime.tzinfo", "json.dumps", "json.loads", "mikrobi.__init__",
+    "collections.abc.Callable", "collections.abc.Sequence", "dataclasses.dataclass",
+    "datetime.datetime", "datetime.timedelta", "datetime.tzinfo", "json.dumps", "json.loads", "mikrobi.__init__",
     "mikrobi.identity", "mikrobi.storage", "zlib.compress", "zlib.decompress",
 ]
 "mikrobi.voice" = ["dataclasses.dataclass", "typing.Protocol"]

@@ -97,16 +97,17 @@ class Reply:
         self.playback: Playback | None = None
         self.output: OutputStream | None = None
         self.token: Fence | None = None
-        self.segments: list[tuple[int, str]] = []  # Where each one starts, and its text.
-        self.end: int | None = None
+        self.segments: list[str] = []
+        self.ends: list[int] = []  # Of their words. The one that plays has none yet.
 
     def spoken(self, played: int) -> str:
-        """The segments of which the device has played the last sample."""
-        ends = [start for start, _ in self.segments[1:]]
-        ends += [] if self.end is None else [self.end]
-        return " ".join(
-            text for (_, text), end in zip(self.segments, ends, strict=False) if end <= played
-        )
+        """The segments of which the device has played the last word."""
+        heard = zip(self.segments, self.ends, strict=False)
+        return " ".join(text for text, end in heard if end <= played)
+
+    def words_end(self, sample: int) -> None:
+        if len(self.ends) < len(self.segments):
+            self.ends.append(sample)
 
 
 class _Pull:
@@ -177,11 +178,16 @@ class TurnWire:
     def cue(self, sample: int, emoji: str | None, caption: str) -> None:
         reply = self._opening
         assert reply is not None
-        reply.segments.append((sample, caption))
+        reply.words_end(sample)  # Of the one before, if nobody has told.
+        reply.segments.append(caption)
         if "expressions" in self._link.caps:
             fields: dict[str, Any] = {"emotion": EMOTIONS.get(emoji or "", "neutral")}
             fields["caption"] = shorten(caption)
             self._send("cue", stream=reply.stream, sample=sample, **fields)
+
+    def words_end(self, sample: int) -> None:
+        assert self._opening is not None
+        self._opening.words_end(sample)
 
     async def play(
         self, role: Role, audio: AsyncIterator[bytes], progress: Callable[[int], None]
@@ -200,7 +206,7 @@ class TurnWire:
             return header.encode(p.payload, link.streams.down)
 
         def media_end(packets: int, samples: int) -> str:
-            reply.end = samples
+            reply.words_end(samples)
             return self.frame("media_end", stream=reply.stream, packets=packets, samples=samples)
 
         reply.output = OutputStream(

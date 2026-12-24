@@ -57,6 +57,18 @@ async def test_the_last_sentence_does_not_wait_for_the_report() -> None:
         await rig.run()
 
 
+async def test_a_reply_that_is_only_a_report_is_no_failure() -> None:
+    async with conversation() as rig:
+        await say(rig, PLAY, "[[találós|Fejen ül, mi az?|sapka|nyitott]]")
+        assert rig.mouth.said == ["Fejen ül, mi az?"]
+        assert rig.robot.flow[-1] == "turn_end:ok:listen" and rig.talk.modes.game.running
+        await say(rig, "Sapka!", "[[vége|||jó]]")
+        assert "eltaláltad" in "".join(rig.mouth.said) and not rig.talk.modes.game.running
+        assert rig.robot.flow[-1] == "turn_end:ok:listen"
+        await say(rig, "Hány óra van?", "[[vége|||jó]]")
+        assert rig.robot.flow[-1] == "turn_end:failed:idle", "nobody asked for a report"
+
+
 async def test_a_riddle_that_was_cut_off_is_not_the_open_one() -> None:
     async with conversation() as rig:
         await say(rig, PLAY, HAT)

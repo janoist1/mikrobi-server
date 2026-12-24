@@ -12,7 +12,7 @@ from tests.sv_017.rig import SECOND, Rig, conversation
 
 pytestmark = pytest.mark.asyncio
 TELL = "Mesélj egy mesét!"
-SLOW = Style(-12, 1_500)
+SLOW = Style(-12)
 
 
 def played(rig: Rig) -> list[str]:
@@ -37,7 +37,7 @@ async def test_a_tale_has_its_own_kind_voice_and_length() -> None:
 
 async def test_four_minutes_fit_into_one_turn() -> None:
     sentence = "A kis róka ment, mendegélt az erdőben, és nézte a csillagokat."
-    count = 240 * 24_000 // (len(sentence) * CHAR_SAMPLES) + 1
+    count = 240 * 24_000 // (len(sentence) * CHAR_SAMPLES + 36_000) + 1
     async with conversation() as rig:
         rig.brain.steps = tuple(f"{sentence} " for _ in range(count))
         await rig.ask(TELL)
@@ -70,6 +70,35 @@ async def test_go_on_starts_after_what_was_really_played() -> None:
         assert rig.mouth.styles[-1] == SLOW
 
 
+@pytest.mark.parametrize(
+    "ms,heard", [(600, ""), (800, "Volt egy róka."), (2_100, "Volt egy róka.")]
+)
+async def test_a_sentence_is_heard_before_its_pause(ms: int, heard: str) -> None:
+    """It takes 0.7 s, and then 1.5 s are silent."""
+    async with conversation() as rig:
+        rig.brain.steps = ("Volt egy róka. Elindult az erdőbe.",)
+        await rig.ask(TELL)
+        await rig.clock.advance(ms * 1_000)
+        rig.robot.act("cancel", reason="button")
+        await rig.run()
+        assert "".join(answer for _, answer in rig.talk.history.exchanges()) == heard
+        await rig.ask("Folytasd!")
+        await rig.run()
+        assert rig.brain.prompts[-1].tale == bool(heard)
+
+
+async def test_only_sentences_of_a_tale_are_followed_by_silence() -> None:
+    async with conversation() as rig:
+        for question, silence in ((TELL, 36_000), ("Hány lába van a póknak?", 0)):
+            rig.brain.steps = ("Egy, kettő; három. Négy.",)
+            await rig.ask(question)
+            await rig.run()
+            words = sum(map(len, rig.mouth.said)) * CHAR_SAMPLES
+            played = rig.robot.played("story" if silence else "answer")
+            assert played == [words + silence], "none after the last one"
+            rig.mouth.said.clear()
+
+
 async def test_tempo_alone_needs_no_model() -> None:
     async with conversation() as rig:
         await rig.ask("Hány lába van a póknak?")
@@ -91,7 +120,7 @@ async def test_tempo_after_a_tale_goes_on_with_it() -> None:
         await rig.run()
         await rig.ask("Lassabban!")
         await rig.run()
-        assert rig.brain.prompts[1].tale and rig.mouth.styles[-1] == Style(-22, 1_500)
+        assert rig.brain.prompts[1].tale and rig.mouth.styles[-1] == Style(-22)
 
 
 async def test_tempo_ends_with_the_conversation() -> None:

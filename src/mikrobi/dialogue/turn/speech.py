@@ -15,6 +15,7 @@ OPEN_REQUESTS = 2
 # its transport is lost, which is normally within milliseconds.
 PATIENCE_US = 1_000_000
 RETRY_US = 100_000
+SILENCE = bytes(4_800)  # 100 ms.
 FILLER_AHEAD = 4 * 48_000  # Bytes, 4 s. Longer than any of our phrases.
 
 
@@ -82,8 +83,9 @@ class Speaker[S: Segment]:
     ) -> None:
         self.clock = clock
         self.style = self._usual = style
-        """`style` is that of each segment that is requested from now on. A filler keeps the usual
-        one, because the pauses of a tale would only add to the wait."""
+        """`style` is that of the answer. The provider gets its rate. The pauses are ours, because
+        inside of its sound nobody could tell where the words of a sentence end. A filler keeps
+        the usual style."""
         self._session = session
         self._fence = fence
         self._voice = voice
@@ -110,7 +112,7 @@ class Speaker[S: Segment]:
         while line.parts is None and not (line.refused or line.done):
             try:
                 async with self._voice.synthesizer.speak(
-                    self._session, fence, line.segment, self.style
+                    self._session, fence, line.segment, Style(self.style.rate)
                 ) as parts:
                     line.parts = parts
                     self._signal.notify()
@@ -151,7 +153,7 @@ class Speaker[S: Segment]:
                 return
             try:
                 async with self._voice.synthesizer.speak(
-                    self._session, fence, segment, self._usual, filler=True
+                    self._session, fence, segment, Style(self._usual.rate), filler=True
                 ) as parts:
                     while (part := await anext(parts, None)) and not part.final:
                         await filler.offer(segment, part.pcm)
@@ -234,7 +236,8 @@ class Script[S: Segment]:
         self._signal = signal
         self._spoken = spoken
         self._lines: deque[Line[S]] = deque()
-        self._first: tuple[Line[S], bytes] | None = None
+        self._first: tuple[Line[S] | None, bytes] | None = None
+        self._pause = 0  # Bytes of silence before the next line.
         self._samples = 0
         self.waiting_since: int | None = None
         self.begun = False
@@ -274,14 +277,19 @@ class Script[S: Segment]:
                 self._spoken.close()
             raise StopAsyncIteration
         line, pcm = chunk
-        if not line.sounded:
+        if line is not None and not line.sounded:
             line.sounded = True
             self._wire.cue(self._samples, line.segment.emoji, line.segment.text)
         self._samples += len(pcm) // 2
         return pcm
 
-    async def _pull(self) -> tuple[Line[S], bytes] | None:
+    async def _pull(self) -> tuple[Line[S] | None, bytes] | None:
+        """The line is None for the silence between two of them."""
         while True:
+            if self._pause and (self._lines or not self.complete):
+                silence = SILENCE[: self._pause]
+                self._pause -= len(silence)
+                return None, silence
             await self._signal.until(lambda: bool(self._lines) or self.complete)
             if not self._lines:
                 return None
@@ -302,4 +310,7 @@ class Script[S: Segment]:
         line.done = True
         self._signal.notify()
         if self._spoken is not None and line.sounded:
+            self._wire.words_end(self._samples)
             self._spoken.say(self._samples, line.segment.text, line.segment.sentence_end)
+            if line.segment.sentence_end:
+                self._pause = self._speaker.style.pause_ms * 48

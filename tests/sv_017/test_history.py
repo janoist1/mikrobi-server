@@ -128,7 +128,7 @@ async def test_position_in_a_late_acknowledgement_counts() -> None:
     """The server cancels while the robot plays from its buffer."""
     async with conversation() as rig:
         rig.brain.steps = ("Első. Másodika. ", 9 * SECOND)
-        await rig.ask("Mesélj!")
+        await rig.ask("Mi újság?")
         rig.robot.playing = False
         await rig.run(1 * SECOND)
         assert rig.talk.history.context(1_000) == ""

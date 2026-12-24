@@ -69,6 +69,10 @@ class Wire(Protocol):
         """A segment starts at this sample of the playing stream. Its PCM follows."""
         ...
 
+    def words_end(self, sample: int) -> None:
+        """The words of the latest segment end here. Silence may follow before the next one."""
+        ...
+
     async def play(
         self, role: Role, audio: AsyncIterator[bytes], progress: Callable[[int], None]
     ) -> int:

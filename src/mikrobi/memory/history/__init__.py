@@ -1,6 +1,6 @@
 """SV-027 history interface 1. What was said at one place, by the day, also after a restart.
 
-    memory = await remembered(store, place, zone, utc_ms)    # one per place and store
+    memory = await remembered(store, place, zone, utc_ms, kept)    # one per place and store
 
     memory.begin(id, question)            # a new turn. The id is unique for ever
     memory.heard(id, answer)              # all that was really played of it so far
@@ -17,7 +17,8 @@ Invariants
     The store has every question that was understood, also if nothing of an answer was played.
     A turn belongs to the local day of its question and stays there, whatever the clock does.
     recent() has at most RECENT turns of the last days, and only those with an answer. So the
-    latest one may still be playing.
+    latest one may still be playing. Before them are the older turns that `kept` has chosen, at
+    most RECENT + 1. An empty pair stands for what is missing between them.
     A finished day is compressed once it is more than KEEP_DAYS old: at the start, and with
     the first turn of a day. A crash leaves it either as it was or compressed.
     A deleted turn never comes back, not even if its answer goes on playing.

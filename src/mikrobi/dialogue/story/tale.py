@@ -2,8 +2,17 @@
 
 from collections.abc import Sequence
 
-from mikrobi.dialogue.phrases import NAMES, Words, clauses, folded, is_request, phrases
-from mikrobi.dialogue.story.tempo import only_tempo
+from mikrobi.dialogue.phrases import (
+    NAMES,
+    POLITE,
+    Words,
+    clauses,
+    folded,
+    is_request,
+    phrases,
+    without,
+)
+from mikrobi.dialogue.story.tempo import only_tempo, without_tempo
 
 type Exchanges = Sequence[tuple[str, str]]
 """Question and the played part of its answer, oldest first."""
@@ -15,7 +24,7 @@ def _words(text: str) -> frozenset[str]:
 
 _NAMES = frozenset(name for (name,) in NAMES)
 _NOT = _words("ne nem se sem soha")
-_QUESTION = _words("ki mi mit milyen melyik hány mennyi miért mikor hol hogyan kinek")
+_QUESTION = _words("ki mi mit milyen melyik hány mennyi miért mikor hol hogyan kinek miről kiről")
 # Verbs that ask the robot. "Meséljek?" and "mesélt" are others.
 _TELL = _words("mesélj meséljél mesélnél mesélhetnél")
 _ASK = _TELL | _words(
@@ -25,10 +34,13 @@ _ASK = _TELL | _words(
 _RECITE = phrases("mondd el", "mondjad el", "meséld el")
 _OFFER = _words("jöhet jöhetne legyen")
 # Who asks like this and goes on with one of these wants something else than to listen.
-_OTHER_ACTS = _words("írni nézni rajzolni kitalálni")
+_OTHER_ACTS = _words("írni nézni rajzolni kitalálni ajánlani kérdezni játszani")
 _OWN_WISH = _words("szeretnék szeretnénk akarok akarunk")
 _OWN_ACTS = _words("mondani mesélni olvasni")
 _BESIDE = _words("is én te most ma már még inkább nagyon")
+_CAN = _words("tudsz tudnál")
+_ARTICLES = _words("a az azt ezt el")
+_JOINS = _words("és hanem de mert hogy vagy aki ami")
 _TALE = ("meset", "meseket", "mesit")  # Also "tündérmesét" and "népmesét".
 _STORY = _words("történetet sztorit")
 _NO_TALE = _words("Emesét")
@@ -45,7 +57,10 @@ _AROUND = _NOTHING | _words(
     "szia sziasztok helló halló oké igen hát figyelj köszi köszönöm unatkozom unatkozunk nem tudok "
     "tudunk aludni álmos vagyok vagyunk lefekvés van"
 )
-_BARE = _NAMES | _words("egy esti még akkor jó na kérlek légyszi szép rövid hosszú új másik most")
+_BARE = _NAMES | _words(
+    "egy esti még akkor jó na kérlek légyszi szép rövid hosszú új másik most nekem nekünk"
+)
+FAR = 3  # More words between the verb and the tale, and they do not belong together.
 
 # These go on with a tale only right after it, and then the whole request is one of them.
 _GO_ON = phrases(
@@ -53,10 +68,13 @@ _GO_ON = phrases(
     "mesélj tovább", "mesélj még", "mondd tovább", "mondjad tovább", "és tovább", "még",
     "aztán", "és aztán", "és utána", "mi történt", "és mi történt", "mi történt aztán",
     "mi történt utána", "és mi történt utána", "mi lett a vége", "és mi lett a vége",
-    "hol tartottunk", "meséld tovább", "nincs vége",
+    "hol tartottunk", "meséld tovább", "nincs vége", "folytasd onnan ahol abbahagytad",
+    "folytasd ahol abbahagytad", "folytasd onnan ahol tartottunk", "folytasd ahol tartottunk",
 )  # fmt: skip
-_GO_BACK = _words("folytasd folytassad folytassuk folytatnád fejezd tovább")
+_GO_BACK = _words("folytasd folytassad folytassuk folytatnád tovább")
 _THE_TALE = _words("mesét meséd mesédet történetet sztorit")
+
+_YES = POLITE | phrases("igen", "jó", "na", "rendben", "persze", "légy szíves")
 
 HEAD, TAIL = 400, 1_800  # Characters: who is in it, and where it stopped.
 
@@ -87,26 +105,42 @@ def _is_tale(word: str) -> bool:
 
 
 def _refused(before: Words) -> bool:
-    """A "nem" right before the verb. "Nem tudok aludni mondj egy mesét" is a request."""
-    while before and before[-1] in _BESIDE:
+    """A "nem" right before the word. "Nem tudok aludni mondj egy mesét" is a request."""
+    while before and before[-1] in _BESIDE | _BARE:
         before = before[:-1]
     return bool(before) and before[-1] in _NOT
 
 
 def _names_tale(spoken: Words) -> bool:
-    named = any(map(_is_tale, spoken))
-    if named and all(_is_tale(word) or word in _BARE for word in spoken):
+    tales = [at for at, word in enumerate(spoken) if _is_tale(word)]
+    if tales and all(_is_tale(word) or word in _BARE for word in spoken):
         return True  # "Egy mesét kérlek"
     said = set(spoken)
-    if said & _OTHER_ACTS or (said & _OWN_WISH and said & _OWN_ACTS):
+    if said & (_OTHER_ACTS | _QUESTION) or (said & _OWN_WISH and said & _OWN_ACTS):
         return False
-    for at, word in enumerate(spoken):
-        if word in _ASK or spoken[at : at + 2] in _RECITE:
-            offered = word in _OFFER and any(other.endswith("mese") for other in spoken)
-            before = spoken[:at]
-            if (named or offered) and not (_refused(before) or _QUESTION & set(before)):
-                return True
-    return False
+    offers = [at for at, word in enumerate(spoken) if word.endswith("mese")]
+    return any(
+        _asks_for(spoken, verb, tale)
+        for verb, word in enumerate(spoken)
+        if word in _ASK or spoken[verb : verb + 2] in _RECITE
+        for tale in (offers if word in _OFFER else tales)
+    )
+
+
+def _asks_for(spoken: Words, verb: int, tale: int) -> bool:
+    before = spoken[:verb]
+    if (
+        _refused(before)
+        or _refused(spoken[:tale])
+        or (before[-1:] == ("hogy",) and "nem" in before)
+    ):
+        return False
+    if verb < tale:
+        between = set(spoken[verb + 1 : tale]) - _BARE - _ARTICLES
+        return len(between) <= FAR and not between & _JOINS
+    # "Egy mesét kérek", but not "láttam egy mesét tudsz róla valamit".
+    start = {word for word in spoken[:tale] if word not in _AROUND | _BARE}
+    return verb == tale + 1 and not start and spoken[verb] not in _CAN
 
 
 def _just_tell(spoken: Words) -> bool:
@@ -136,36 +170,39 @@ def _says_nothing(spoken: Words) -> bool:
 def _goes_back(text: str) -> bool:
     """ "Folytasd a tegnapi mesét!" finds the last tale, whatever was said since."""
     return any(
-        word in _GO_BACK and _THE_TALE & set(part) and not _refused(part[:at])
+        word in _GO_BACK and _THE_TALE & set(part) and not _NOT & set(part[:at])
         for part in clauses(text)
         for at, word in enumerate(part)
     )
 
 
 def _goes_on(text: str) -> bool:
-    return is_request(folded(text), _GO_ON) or only_tempo(text)
+    return only_tempo(text) or is_request(without(without_tempo(folded(text)), _YES), _GO_ON)
+
+
+def chain(exchanges: Exchanges) -> list[int]:
+    """Which exchanges told the last tale: its request, and what went on with it."""
+    found: list[int] = []
+    for at, (question, _) in enumerate(exchanges):
+        if _goes_back(question):
+            found += [at] if found else []
+        elif _goes_on(question):
+            # Without its name a tale is only what was talked about just now.
+            found += [at] if found and found[-1] == at - 1 else []
+        elif asks_tale(question):
+            found = [at]
+    return found
 
 
 def told(text: str, exchanges: Exchanges) -> str:
     """All that was heard of the tale that `text` goes on with. Empty if it does not."""
     if not (named := _goes_back(text)) and not _goes_on(text):
         return ""
-    parts: list[str] = []  # From the last one back.
-    sure = 0  # So many of them stay, even if what follows leads to no tale.
-    for question, answer in reversed(exchanges):
-        back = _goes_back(question)
-        if back or _goes_on(question):
-            parts.append(answer)
-            if back:
-                named, sure = True, len(parts)
-        elif asks_tale(question):
-            first = [_whole(part) for part in (answer, *reversed(parts))]
-            return " ".join([*first[:-1], parts[0] if parts else answer])
-        elif not named:
-            return ""  # Without its name a tale is only what was talked about just now.
-        else:
-            del parts[sure:]
-    return ""
+    found = chain(exchanges)
+    if not found or not (named or found[-1] == len(exchanges) - 1):
+        return ""
+    *first, last = (exchanges[at][1] for at in found)
+    return " ".join([*map(_whole, first), last])
 
 
 def _whole(part: str) -> str:

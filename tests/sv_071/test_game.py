@@ -27,17 +27,39 @@ def test_a_report_is_taken_out_however_it_is_split() -> None:
     for size in range(1, len(text) + 1):
         tags = Tags()
         pieces = [text[at : at + size] for at in range(0, len(text), size)]
-        assert said(tags, *pieces) == "Fejen ül, de nem madár. | Na?"
+        assert said(tags, *pieces) == "Fejen ül, de nem madár. |Na?"
         assert tags.latest == Tag(Kind.RIDDLE, "Mi az?", "sapka", None)
 
 
-def test_only_double_brackets_open_a_report() -> None:
-    tags = Tags()
-    assert said(tags, "Egy [kettő] három [", " négy [") == "Egy [kettő] három [ négy ["
-    assert tags.latest is None
+def test_other_brackets_are_words() -> None:
+    for size in (1, 2, 50):
+        tags, text = Tags(), "Egy [kettő] három [ négy [1] öt [kv] hat [ta["
+        pieces = [text[at : at + size] for at in range(0, len(text), size)]
+        assert said(tags, *pieces) == text and tags.latest is None
 
 
-@pytest.mark.parametrize("text", ["Na? [[találós|Mi az?", "Na? [[találós|Mi az?|sapka|jó]"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Na? [találós|Mi az?|sapka|jó] Kész.",
+        "Na? [[találós|Mi az?|sapka|jó] Kész.",
+        "Na? [találós|Mi az?|sapka|jó]] Kész.",
+        "Na? [ [találós|Mi az?|sapka|jó] ] Kész.",
+        "Na? [[Találós kérdés|Mi az?|sapka|Jó.]] Kész.",
+        "Na? [Talalos|Mi az?|sapka|jó] Kész.",
+    ],
+)
+def test_a_careless_report_is_still_one(text: str) -> None:
+    """The solution must not be heard, nor the next question be lost."""
+    for size in (1, 3, len(text)):
+        tags = Tags()
+        assert said(tags, *(text[at : at + size] for at in range(0, len(text), size))) == (
+            "Na? |Kész."
+        )
+        assert tags.latest == Tag(Kind.RIDDLE, "Mi az?", "sapka", True)
+
+
+@pytest.mark.parametrize("text", ["Na? [[találós|Mi az?", "Na? [találós|Mi az?|sapka|jó"])
 def test_an_open_report_is_never_said(text: str) -> None:
     tags = Tags()
     assert said(tags, text) == "Na? |" and tags.latest is None

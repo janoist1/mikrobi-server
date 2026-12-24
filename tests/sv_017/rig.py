@@ -62,6 +62,9 @@ class V1:
     def cue(self, sample: int, emoji: str | None, caption: str) -> None:
         self._send("cue", stream=self.stream, sample=sample, emoji=emoji, caption=caption)
 
+    def words_end(self, sample: int) -> None:
+        pass
+
     async def play(
         self, role: Role, audio: AsyncIterator[bytes], progress: Callable[[int], None]
     ) -> int:

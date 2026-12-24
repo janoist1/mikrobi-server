@@ -1,6 +1,6 @@
 """The spoken turns of one place. The package contract states the rules."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, tzinfo
 from json import dumps, loads
@@ -10,6 +10,7 @@ from mikrobi.identity.principals import Redacted
 from mikrobi.storage.store import Place, Rows, Store
 
 RECENT = 12
+REACH = 500  # So many turns of the last days are looked at for the kept ones at a start.
 KEEP_DAYS = 3
 COLUMNS = "id, at_ms, question, answer"
 
@@ -22,46 +23,76 @@ class SpokenTurn(Redacted):
     answer: str
 
 
+GAP = SpokenTurn("", 0, "", "")  # Stands for forgotten turns, so that no others seem adjacent.
+
+type Kept = Callable[[Sequence[tuple[str, str]]], Sequence[int]]
+"""Which of these exchanges stay in reach when they are no longer recent."""
+
+
 async def remembered(
-    store: Store, place: Place, zone: tzinfo, utc_ms: Callable[[], int]
+    store: Store,
+    place: Place,
+    zone: tzinfo,
+    utc_ms: Callable[[], int],
+    kept: Kept = lambda exchanges: (),
 ) -> "Memory":
-    memory = Memory(store, place, zone, utc_ms)
+    memory = Memory(store, place, zone, utc_ms, kept)
     await memory.load()
     return memory
 
 
 class Memory:
-    def __init__(self, store: Store, place: Place, zone: tzinfo, utc_ms: Callable[[], int]) -> None:
+    def __init__(
+        self, store: Store, place: Place, zone: tzinfo, utc_ms: Callable[[], int], kept: Kept
+    ) -> None:
         self._store = store
         self._place = place
         self._zone = zone
         self._utc_ms = utc_ms
         self._today = ""
+        self._kept = kept
+        self._older: list[SpokenTurn] = []
+        """What is kept of the turns before `_recent`."""
         self._recent: dict[str, SpokenTurn] = {}
 
     async def load(self) -> None:
         """Pre: before the first turn."""
         self._today, limit = self._days(self._utc_ms())
 
-        def work(rows: Rows) -> list[SpokenTurn]:
+        def work(rows: Rows) -> tuple[list[SpokenTurn], list[SpokenTurn]]:
             latest = rows.select(
                 "turns",
                 COLUMNS,
                 "answer != '' AND day >= ?",
                 limit,
-                tail=f"ORDER BY n DESC LIMIT {RECENT}",
+                tail=f"ORDER BY n DESC LIMIT {REACH}",
             )
-            return [_turn(*row) for row in reversed(latest)]
+            return self._split([_turn(*row) for row in reversed(latest)])
 
-        self._recent = {turn.id: turn for turn in await self._store.run(self._place, work)}
+        self._older, recent = await self._store.run(self._place, work)
+        self._recent = {turn.id: turn for turn in recent}
         self._store.post(self._place, lambda rows: _archive(rows, limit))
+
+    def _split(self, turns: list[SpokenTurn]) -> tuple[list[SpokenTurn], list[SpokenTurn]]:
+        """What is kept of the older turns, and the recent ones."""
+        keep = set(self._kept([(turn.question, turn.answer) for turn in turns]))
+        older: list[SpokenTurn] = []
+        for at, turn in enumerate(turns[:-RECENT]):
+            if at in keep:
+                older.append(turn)
+            elif older and older[-1] is not GAP:
+                older.append(GAP)
+        # The beginning tells what it is. In the middle something may be missing.
+        return [*older[:1], *older[1:][-RECENT:]], turns[-RECENT:]
 
     def begin(self, id: str, question: str) -> None:
         now = self._utc_ms()
         day, limit = self._days(now)
         heard = [turn for turn in self._recent.values() if turn.answer]
         # The new one counts only once it is heard, so it pushes nothing out yet.
-        turns = [*heard[-RECENT:], SpokenTurn(id, now, question, "")]
+        if len(heard) > RECENT:
+            self._older, heard = self._split([*self._older, *heard])
+        turns = [*heard, SpokenTurn(id, now, question, "")]
         self._recent = {turn.id: turn for turn in turns}
         self._store.post(
             self._place,
@@ -84,9 +115,13 @@ class Memory:
         )
 
     def recent(self) -> tuple[tuple[str, str], ...]:
-        """Question and answer, oldest first."""
-        turns = self._recent.values()
-        return tuple((turn.question, turn.answer) for turn in turns if turn.answer)[-RECENT:]
+        """Question and answer, oldest first. Before the latest RECENT ones only what is kept."""
+        heard = [turn for turn in self._recent.values() if turn.answer]
+        if len(heard) > RECENT:
+            older, heard = self._split([*self._older, *heard])
+        else:
+            older = self._older
+        return tuple((turn.question, turn.answer) for turn in (*older, *heard))
 
     async def days(self) -> list[str]:
         def work(rows: Rows) -> list[str]:
@@ -101,7 +136,7 @@ class Memory:
 
     async def delete_turn(self, day: str, id: str) -> bool:
         """False if that day has no such turn."""
-        self._recent.pop(id, None)
+        self._forget(lambda turn: turn.id == id)
 
         def work(rows: Rows) -> bool:
             if rows.delete("turns", "day = ? AND id = ?", day, id):
@@ -116,14 +151,16 @@ class Memory:
         return await self._store.run(self._place, work)
 
     async def delete_day(self, day: str) -> None:
-        for id, turn in tuple(self._recent.items()):
-            if self._days(turn.at_ms)[0] == day:
-                del self._recent[id]
+        self._forget(lambda turn: self._days(turn.at_ms)[0] == day)
         await self._delete("day = ?", day)
 
     async def delete_all(self) -> None:
-        self._recent.clear()
+        self._forget(lambda turn: True)
         await self._delete("1")
+
+    def _forget(self, deleted: Callable[[SpokenTurn], bool]) -> None:
+        self._older = [GAP if deleted(turn) else turn for turn in self._older]
+        self._recent = {id: turn for id, turn in self._recent.items() if not deleted(turn)}
 
     async def _delete(self, where: str, *values: str) -> None:
         def work(rows: Rows) -> None:

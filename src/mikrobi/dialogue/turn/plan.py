@@ -3,8 +3,8 @@
 from dataclasses import dataclass
 
 from mikrobi.dialogue.game.state import Asked, Game, about, stops
-from mikrobi.dialogue.game.tags import Tag
-from mikrobi.dialogue.story.tale import GO_ON, TALE, Exchanges, asks_tale, excerpt, told
+from mikrobi.dialogue.game.tags import Kind, Tag
+from mikrobi.dialogue.story.tale import GO_ON, TALE, Exchanges, asks_tale, chain, excerpt, told
 from mikrobi.dialogue.story.tempo import Tempo, only_tempo
 from mikrobi.dialogue.turn.intent import Intent, classify
 from mikrobi.providers.tts.text import Style
@@ -20,6 +20,21 @@ class Plan:
     """One of these is the whole answer, and no model is asked."""
     game: bool = False
     """The note asks for a report."""
+
+
+def _talked(exchanges: Exchanges) -> list[int]:
+    """Our own answers to a call or a farewell say nothing about what was talked about."""
+    return [
+        at
+        for at, (question, _) in enumerate(exchanges)
+        if classify(question, first=False) is Intent.QUESTION
+    ]
+
+
+def last_tale(exchanges: Exchanges) -> list[int]:
+    """The exchanges that a memory has to keep, so that the tale can go on."""
+    talked = _talked(exchanges)
+    return [talked[at] for at in chain([exchanges[at] for at in talked])]
 
 
 class Modes:
@@ -38,6 +53,14 @@ class Modes:
         """It ends a game. Without one the same words may be a farewell."""
         return self.game.running and stops(question)
 
+    def silent(self, plan: Plan, report: Tag | None) -> tuple[str, ...]:
+        """What to say for a reply that was nothing but its report. Empty if it was not even that."""
+        if not plan.game or report is None:
+            return ()
+        if report.kind is not Kind.OVER:
+            return (report.question,)
+        return self.game.close(report)
+
     def played(self, plan: Plan, report: Tag | None) -> None:
         """The answer was played to its end."""
         if plan.game:
@@ -48,8 +71,7 @@ class Modes:
         if self.stops(question):
             return Plan(self.tempo.style(tale=False), say=self.game.result())
         changed = self.tempo.adjust(question, playing=self.game.running)
-        # Our own answers to those say nothing about what was talked about.
-        talked = [e for e in exchanges if classify(e[0], first=False) is Intent.QUESTION]
+        talked = [exchanges[at] for at in _talked(exchanges)]
         if tale := told(question, talked):
             return self._tale(GO_ON.format(told=excerpt(tale)))
         if asks_tale(question):

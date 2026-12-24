@@ -8,6 +8,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from mikrobi.dialogue.story.tale import told
+from mikrobi.dialogue.turn.plan import last_tale
 from mikrobi.memory.history import memory as module
 from mikrobi.memory.history.memory import RECENT, Memory, remembered
 from mikrobi.storage.store import FILE, Place, StorageError, Store, opened
@@ -37,7 +39,9 @@ class Home:
     @asynccontextmanager
     async def start(self) -> AsyncIterator[tuple[Store, Memory, Memory]]:
         async with opened(str(self.folder), self.lost.append) as store:
-            both = [await remembered(store, p, ZONE, self.calendar) for p in (HOME, OTHER)]
+            both = [
+                await remembered(store, p, ZONE, self.calendar, last_tale) for p in (HOME, OTHER)
+            ]
             yield store, both[0], both[1]
 
 
@@ -92,6 +96,48 @@ async def test_recent_is_bounded_and_the_same_after_a_restart(home: Home) -> Non
         before = memory.recent()
     async with home.start() as (_, memory, _other):
         assert memory.recent() == before
+
+
+TALE = [("Mesélj egy mesét!", "Volt egy róka."), ("Folytasd!", "Elindult.")]
+
+
+async def talk(memory: Memory, *exchanges: tuple[str, str], tag: str) -> None:
+    for number, (question, answer) in enumerate(exchanges):
+        memory.begin(f"{tag}{number}", question)
+        memory.heard(f"{tag}{number}", answer)
+
+
+async def test_the_last_tale_stays_in_reach(home: Home) -> None:
+    fact = ("Hány lába van a póknak?", "Nyolc.")
+    go_on = ("Folytasd!", "A pók sző is.")
+    async with home.start() as (_, memory, other):
+        await talk(memory, *TALE, fact, go_on, *[fact] * 30, tag="a")
+        assert told("Folytasd a tegnapi mesét!", memory.recent()) == "Volt egy róka. Elindult."
+        assert told("Folytasd!", memory.recent()) == ""
+        assert len(memory.recent()) == RECENT + 3 and other.recent() == ()
+    async with home.start() as (_, memory, _other):
+        assert told("Folytasd a mesét!", memory.recent()) == "Volt egy róka. Elindult."
+        await talk(memory, ("Mesélj még egyet!", "Volt egy medve."), *[fact] * 30, tag="b")
+        assert told("Folytasd a mesét!", memory.recent()) == "Volt egy medve."
+        await talk(memory, *[("Folytasd a mesét!", "Ment.")] * 40, *[fact] * 30, tag="c")
+        assert told("Folytasd a mesét!", memory.recent()).startswith("Volt egy medve. Ment.")
+        assert len(memory.recent()) <= 2 * RECENT + 1, "bounded"
+
+
+@pytest.mark.parametrize("what", ["turn", "day", "all"])
+async def test_a_deleted_tale_is_out_of_reach(home: Home, what: str) -> None:
+    async with home.start() as (_, memory, _other):
+        await talk(memory, TALE[0], *[("Hány óra van?", "Három.")] * 20, tag="a")
+        assert told("Folytasd a mesét!", memory.recent())
+        if what == "turn":
+            await memory.delete_turn("2030-03-01", "a0")
+        elif what == "day":
+            await memory.delete_day("2030-03-01")
+        else:
+            await memory.delete_all()
+        assert "róka" not in str(memory.recent())
+    async with home.start() as (_, memory, _other):
+        assert "róka" not in str(memory.recent())
 
 
 async def test_a_day_is_the_one_of_the_household(home: Home) -> None:

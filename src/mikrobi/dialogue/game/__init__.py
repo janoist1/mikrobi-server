@@ -16,7 +16,8 @@ The model ends a reply in a game with a report that nobody hears:
     [[vége|||eredmény]]
 
 Invariants
-    Nothing from "[[" to "]]" is ever spoken, stored or shown, also if it never closes.
+    Nothing of a report is ever spoken, stored or shown, also if it never closes or if the model
+    is careless with the brackets.
     A report only counts for a reply that was played to its end. After a cancel the note says so.
     A question counts once, when it closes. A malformed report changes nothing.
     A game ends with "elég", a tale, a report, two replies without one, or the conversation.

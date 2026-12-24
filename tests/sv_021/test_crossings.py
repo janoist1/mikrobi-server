@@ -140,7 +140,8 @@ async def test_a_drain_before_our_end_is_out_is_a_breach() -> None:
         room.peer.ready.clear()
         room.act.say()
         await settle()
-        assert room.act.wire.replies[0].end == 480, "media_end waits for the line"
+        output = room.act.wire.replies[0].output
+        assert output is not None and output._ended, "media_end waits for the line"
         room.peer.ready.set()
         await room.playout(1, 480, drained=True)
         assert room.closed == ("invalid_control", 1002) and room.act.finished == []

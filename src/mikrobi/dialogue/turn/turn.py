@@ -288,6 +288,10 @@ class Turn[S: Segment]:
         if not (answer.begun or answer.complete):
             await self._fill(answer)
         if not await answer.start():
+            if words := talk.modes.silent(plan, tags.latest):
+                if await self._say(kind, words):
+                    talk.modes.played(plan, tags.latest)
+                    return self._wire.turn_end(Outcome.OK, following)
             await self._say(kind, APOLOGIES)
             return self._wire.turn_end(Outcome.FAILED, Next.IDLE)
         spoken.progress(await self._reply(kind, answer, spoken.progress))

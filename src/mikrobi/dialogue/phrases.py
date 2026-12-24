@@ -83,3 +83,15 @@ def is_request(spoken: Words, commands: Iterable[Words]) -> bool:
         for start in _after(spoken, 0, _LEADS)
         for command in commands
     )
+
+
+def without(spoken: Words, extra: Iterable[Words]) -> Words:
+    """`spoken` with every phrase of `extra` taken out."""
+    left: Words = ()
+    at = 0
+    longest = sorted(extra, key=len, reverse=True)
+    while at < len(spoken):
+        size = next((len(p) for p in longest if spoken[at : at + len(p)] == p), 0)
+        left += () if size else spoken[at : at + 1]
+        at += size or 1
+    return left

@@ -12,9 +12,13 @@ _RATES = {**dict.fromkeys(("lassabban", "lassabbra", "lassits"), -1)}
 _RATES |= dict.fromkeys(("gyorsabban", "gyorsabbra", "gyorsits"), 1)
 _LONGER = phrases("hosszabb szünetekkel", "hosszabb szüneteket", "több szünettel")
 _SHORTER = phrases("rövidebb szünetekkel", "rövidebb szüneteket", "kevesebb szünettel")
-_NORMAL = phrases("normál tempóban", "rendes tempóban", "eredeti tempóban", "normál sebességgel")
+_NORMAL = phrases(
+    "normál tempóban", "normál tempóval", "rendes tempóban", "eredeti tempóban",
+    "normál sebességgel",
+)  # fmt: skip
+_NORMALLY = phrases("normálisan", "rendesen")  # Only with a verb: "beszélj rendesen".
 _POLITE = frozenset(word for phrase in POLITE for word in phrase)
-_DEGREE = frozenset(folded("egy kicsit picit sokkal még valamivel csak jóval el"))
+_DEGREE = frozenset(folded("egy kicsit picit sokkal még valamivel csak jóval el megint újra ismét"))
 _SPEAK = frozenset(
     folded(
         "beszélj beszéljél beszélnél beszélni mesélj meséljél meséld mesélnél mesélni tarts "
@@ -25,8 +29,12 @@ _SPEAK = frozenset(
 _SAY = _SPEAK | frozenset(folded("mondd mondjad mondjál mondanád mondani olvasd folytasd"))
 # After "lassabban". Another word makes it a sentence about somebody: "gyorsabban fut".
 _AFTER = _SAY | _DEGREE | _POLITE | frozenset(folded("a az és de mert mesét tovább nekem nekünk"))
-_BETWEEN = _DEGREE | frozenset(folded("a mesét nekem nekünk"))
+_BETWEEN = _DEGREE | frozenset(folded("a mesét nekem nekünk tovább"))
 _NOT = frozenset(folded("ne nem se sem"))
+_ASKS = frozenset(folded("hogy hogyan miért ki mi melyik mikor mennyivel"))
+# "Gyorsabban beszélni nehéz" asks for nothing without one of these.
+_CAN = frozenset(folded("tudnál tudsz lehetne kérlek"))
+_INFINITIVES = frozenset(folded("beszélni mesélni mondani"))
 
 SLOWER = ("Rendben, lassabban beszélek.", "Jó, lassítok.")
 FASTER = ("Rendben, gyorsabban beszélek.", "Jó, gyorsítok.")
@@ -51,22 +59,26 @@ def _find(spoken: Words, choices: frozenset[Words]) -> int:
 
 def _split(spoken: Words) -> tuple[Words, Words, Words]:
     """Before the wish, the wish, after it. Without a wish the last two are empty."""
-    for choices in (_LONGER, _SHORTER, _NORMAL):
+    for choices, size in ((_LONGER, 2), (_SHORTER, 2), (_NORMAL, 2), (_NORMALLY, 1)):
         if (at := _find(spoken, choices)) >= 0:
-            return spoken[:at], spoken[at : at + 2], spoken[at + 2 :]
+            return spoken[:at], spoken[at : at + size], spoken[at + size :]
     at = next((at for at, word in enumerate(spoken) if word in _RATES), len(spoken))
     return spoken[:at], spoken[at : at + 1], spoken[at + 1 :]
 
 
 def _bare(spoken: Words) -> bool:
     before, wish, after = _split(spoken)
+    if wish in _NORMALLY and not _SPEAK & {*before, *after}:
+        return False
     return bool(wish) and {*before, *after} <= _SPEAK | _DEGREE | _POLITE | {"es", "de", "a"}
 
 
 def _wishes(spoken: Words) -> bool:
     """A verb of speaking beside it, with little between them: "mesélj egy mesét lassabban"."""
     before, wish, after = _split(spoken)
-    if not wish or (after and after[0] not in _AFTER):
+    if not wish or (after and after[0] not in _AFTER) or _ASKS & set(before):
+        return False
+    if _INFINITIVES & set(spoken) and not _CAN & set(spoken):
         return False
     while before and before[-1] in _BETWEEN:
         before = before[:-1]
@@ -80,6 +92,15 @@ def only_tempo(text: str) -> bool:
     spoken = clauses(text)
     polite = _POLITE | {"jo", "na"}
     return any(map(_bare, spoken)) and all(_bare(part) or set(part) <= polite for part in spoken)
+
+
+def without_tempo(spoken: Words) -> Words:
+    """What is left of "folytasd egy kicsit lassabban". Pre: it is one request."""
+    before, wish, after = _split(spoken)
+    if wish:
+        while before and before[-1] in _DEGREE:
+            before = before[:-1]
+    return before + after
 
 
 class Tempo:
@@ -108,7 +129,7 @@ class Tempo:
 
     def _change(self, spoken: Words) -> tuple[str, ...]:
         before, wish, _ = _split(spoken)
-        if wish in _NORMAL:
+        if wish in _NORMAL | _NORMALLY:
             self.end()
             return NORMAL
         said: tuple[str, ...]

@@ -136,6 +136,8 @@ class History:
     def _earlier_lines(self, count: int, room: int) -> deque[str]:
         lines: deque[str] = deque()
         for question, answer in reversed(self.earlier):
+            if not answer:
+                break  # Something is missing here. What is older is kept for a tale only.
             line = f"Kérdés: {question}\nVálasz: {_short(answer)}"
             room -= json_bytes(line)
             if len(lines) == count or room < 0:

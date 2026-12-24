@@ -14,6 +14,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from addon.v1.house import ZONE, House
+from mikrobi.dialogue.turn.plan import last_tale
 from mikrobi.memory.asked.asked import Asked, recorded
 from mikrobi.memory.history.memory import Memory, remembered
 from mikrobi.runtime.diagnostics import report
@@ -39,7 +40,9 @@ async def remembering(
     zone, places = ZoneInfo(ZONE), [Place(robot.household, robot.name) for robot in house.robots]
     try:
         async with opened(str(data), failed) as store:
-            memories = {place: await remembered(store, place, zone, utc_ms) for place in places}
+            memories = {
+                place: await remembered(store, place, zone, utc_ms, last_tale) for place in places
+            }
             yield memories, {name: await recorded(store, name) for name in households}
     except StorageError as error:
         failed(error.reason)

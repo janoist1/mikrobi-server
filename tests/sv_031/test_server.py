@@ -53,6 +53,43 @@ async def test_a_tale_goes_on_after_a_restart_and_only_in_its_household(
     assert not other.tale and other.note == "" and "róka" not in other.context
 
 
+@pytest.mark.parametrize("lost", [False, True])
+async def test_a_tale_that_was_stopped_in_its_first_pause_goes_on(
+    lost: bool, loopback_tls: Tls, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The robot plays 0.7 s of words, and then 1.5 s of silence."""
+    prompts: list[Prompt] = []
+    providers = scripted(prompts, TELL, GO_ON, reply=(TALE,))
+    async with lab(loopback_tls, monkeypatch, providers=providers, data=tmp_path / "data") as room:
+        robot = room.robot()
+        await room.connect(robot)
+        await room.ask(robot, "manual")
+        await room.run(3 * SECOND // 2)
+        if lost:
+            assert await again(room, robot) == "context"
+        else:
+            robot.act("cancel", reason="button")
+            await room.rest()
+        await turn(room, robot)
+        assert prompts[1].tale and "«Volt egy róka.»" in prompts[1].note
+
+
+async def test_yesterdays_tale_goes_on_after_many_other_turns(
+    loopback_tls: Tls, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    prompts: list[Prompt] = []
+    data, by_name = tmp_path / "data", "Folytasd a tegnapi mesét!"
+    for said, turns in (((TELL,), 14), ((by_name,), 1)):
+        providers = scripted(prompts, *said, reply=("Volt egy róka.",))
+        async with lab(loopback_tls, monkeypatch, providers=providers, data=data) as room:
+            robot = room.robot()
+            await room.connect(robot)
+            for _ in range(turns):
+                await turn(room, robot)
+    assert prompts[0].tale and not prompts[1].tale
+    assert prompts[-1].tale and "«Volt egy róka.»" in prompts[-1].note
+
+
 class Styled(ToneSynthesizer):
     def __init__(self) -> None:
         self.styles: list[Style] = []
