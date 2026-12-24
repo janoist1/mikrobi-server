@@ -18,7 +18,7 @@ finish or fail the turn. There is no way to give a recognition up, and the turn
 does not end while one is open. Finish noise too, with voiced_us=0.
 
 Windows of the recognizer: 800 ms to start, less the audio that already waits,
-so about 300 ms after a pre-roll of 500 ms. 400 ms from the end of the audio to
+so about 300 ms after a pre-roll of 500 ms. 1.2 s from the end of the audio to
 the final text. 2 s for the whole retry. A missed final falls back to the last
 partial, marked as not final. A missed answer without text fails the turn.
 

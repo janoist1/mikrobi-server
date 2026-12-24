@@ -10,6 +10,7 @@ from mikrobi.identity.principals import Scope
 from mikrobi.providers.asr.double import Script, ScriptedRecognizer
 from mikrobi.providers.asr.phrases import PhraseSet
 from mikrobi.providers.asr.ports import ENDED, FAILED, Event, Failure, RecognitionError
+from mikrobi.providers.asr.turn import FINAL_US
 from tests.harness.clock import settle
 from tests.sv_006.test_session import waiting
 from tests.sv_012.bench import (
@@ -57,7 +58,7 @@ async def test_late_final_after_outcome_and_after_abort() -> None:
         task = finishing(heard)
         await settle()
         manual.emits[0](partial("igen", 100))
-        await t.clock.advance(400_000)
+        await t.clock.advance(FINAL_US)
         result = await task
         assert (result.text, result.final) == ("igen", False)
         manual.emits[0](final("Nem.", 100))
@@ -227,7 +228,7 @@ async def test_callbacks_from_a_thread_with_a_full_mailbox(end: Event) -> None:
         thread.join()
         await settle()
         assert not task.done()
-        await t.clock.advance(400_000)
+        await t.clock.advance(FINAL_US)
         if end is FAILED:
             with pytest.raises(RecognitionError, match="provider"):
                 await task
@@ -247,7 +248,7 @@ async def test_answer_races_the_expired_window(passes: int) -> None:
         await t.play(heard, 20)
         task = finishing(heard)
         await settle()
-        await t.clock.advance(399_999)
+        await t.clock.advance(FINAL_US - 1)
         wake_late(t.clock, 1)
         for _ in range(passes):
             await asyncio.sleep(0)
