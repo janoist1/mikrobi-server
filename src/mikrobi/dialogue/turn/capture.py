@@ -23,10 +23,13 @@ class Capture:
     Post: `end` is the one decision. Later input changes nothing.
     Inv: only received audio moves the position, so a stalled network never
     looks like silence. Audio that comes before the recognizer waits for it.
+    The first `called` samples hold the end of the wake phrase. Their sound is no
+    speech, so the time to start a question does not run out. Words in them count.
     """
 
-    def __init__(self, clock: Clock, listener: Listener, *, manual: bool) -> None:
+    def __init__(self, clock: Clock, listener: Listener, *, manual: bool, called: int = 0) -> None:
         self.manual = manual
+        self._called = called
         self.end: Endpoint | None = None
         self.samples = 0
         self.voiced_samples = 0
@@ -78,8 +81,10 @@ class Capture:
         if (heard := self._news()) and (end := self._listener.heard(heard)):
             return end
         for window in windows:
-            self._count(window)
-            if end := self._listener.vad(window.start, window.end, window.voiced):
+            voiced = window.voiced and window.start >= self._called
+            if voiced == window.voiced:
+                self._count(window)
+            if end := self._listener.vad(window.start, window.end, voiced):
                 return end
         # A voiced run may be the start of the first word.
         if self.manual or self.speech or self._run or self.samples < NO_SPEECH_SAMPLES:

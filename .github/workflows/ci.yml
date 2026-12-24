@@ -5,6 +5,9 @@ on:
     branches: [main, 'gate/**']
   pull_request:
   merge_group:
+  schedule:
+    - cron: '47 1 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: read

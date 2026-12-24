@@ -115,7 +115,7 @@ class Stage:
         self.acts: list[Act] = []
         self.conversation = 0
 
-    def listen(self, wire: TurnWire, *, manual: bool) -> Act:
+    def listen(self, wire: TurnWire, *, manual: bool, called: int = 0) -> Act:
         self.acts.append(Act(wire, manual=manual))
         return self.acts[-1]
 

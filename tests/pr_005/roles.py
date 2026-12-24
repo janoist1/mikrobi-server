@@ -97,7 +97,7 @@ class Device(Endpoint):
         self.turn.opener = "notice"
         self._send_turn("notify", kind=kind, ref="r1", args={})
 
-    def do_listen(self, mode: str, pre: int, work: int) -> None:
+    def do_listen(self, mode: str, pre: int, work: int, origin: str = "button") -> None:
         reserved = self.active and self.turn.phase == "reserved"
         refuse_unless(reserved or self._may_open(), "TRN-2")
         refuse_unless(self.speaker == "idle", "HDX-1")
@@ -106,7 +106,7 @@ class Device(Endpoint):
         self._open_stream("up", self._next_stream("up"))
         self.turn.phase, self.turn.mode, self.turn.pre = "capture", mode, pre
         self.turn.work = work
-        fields = {"origin": "button", "mode": mode, "pre_samples": pre}
+        fields = {"origin": origin, "mode": mode, "pre_samples": pre}
         self._send_turn("listen_open", stream=self.turn.upload, **fields)
 
     def _capture(self, work: int) -> Stream:

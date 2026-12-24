@@ -40,7 +40,7 @@ def turn(number: int, **fields: str | int) -> dict[str, Any]:
 def started(
     tmp_path: Path, loopback_files: Files, monkeypatch: pytest.MonkeyPatch
 ) -> list[tuple[Sequence[str], dict[str, str], float | None]]:
-    """Every run that would start. Loopback is allowed here, and a person sits at the terminal."""
+    """Every run that would start. Loopback is allowed here."""
     write(tmp_path / "private", loopback_files)
     load = folder.load
     runs: list[tuple[Sequence[str], dict[str, str], float | None]] = []
@@ -55,7 +55,6 @@ def started(
     monkeypatch.setattr(home, "require_address", lambda address, port: None)
     monkeypatch.setattr(home, "converse", converse)
     monkeypatch.setattr("asyncio.run", lambda run: run)
-    monkeypatch.setattr("sys.stdin.isatty", lambda: True, raising=False)
     for name in talk.SETTINGS:
         monkeypatch.delenv(name, raising=False)
     return runs
@@ -75,9 +74,7 @@ def test_doubles_need_no_key_and_no_yes(
     assert events.name in said and "nem kapcsolódott" in said and BEARER not in said
 
 
-@pytest.mark.parametrize("typed", ["igen", " IGEN ", "", "nem", "i"])
-def test_live_starts_only_after_a_typed_yes(
-    typed: str,
+def test_live_says_who_gets_data_and_starts(
     started: list[Any],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -85,22 +82,19 @@ def test_live_starts_only_after_a_typed_yes(
 ) -> None:
     for name, value in SECRETS.items():
         monkeypatch.setenv(name, value)
-    monkeypatch.setattr("builtins.input", lambda prompt: typed)
-    starts = typed.strip().lower() == "igen"
-    assert home.main([str(tmp_path / "private"), "--providers", "live"]) == (0 if starts else 1)
+    assert home.main([str(tmp_path / "private"), "--providers", "live"]) == 0
     said = capsys.readouterr().out
     assert "1 EUR, 15 perc, 10 forduló" in said and "a robot mikrofonjának hangja" in said
     assert not any(value in said for value in (*SECRETS.values(), BEARER))
-    assert len(started) == starts
+    assert len(started) == 1
     for command, secrets, length_s in started:
         assert command[-1] == "tools.talk.live:live" and length_s == live.LENGTH_US / 1_000_000
         assert secrets == SECRETS and not set(command) & set(SECRETS.values())
 
 
-def test_live_needs_its_settings_and_a_person(
+def test_live_needs_its_settings(
     started: list[Any],
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     args = [str(tmp_path / "private"), "--providers", "live"]
@@ -109,11 +103,6 @@ def test_live_needs_its_settings_and_a_person(
         f"Hiányzó környezeti változók: {' '.join((*live.SPEECH, *live.GATEWAY))}"
         in capsys.readouterr().out
     )
-    for name, value in SECRETS.items():
-        monkeypatch.setenv(name, value)
-    monkeypatch.setattr("sys.stdin.isatty", lambda: False, raising=False)
-    monkeypatch.setattr("builtins.input", lambda prompt: "igen")
-    assert home.main(args) == 1 and "terminálból" in capsys.readouterr().out
     assert started == []
 
 

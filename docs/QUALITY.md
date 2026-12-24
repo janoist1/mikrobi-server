@@ -2,6 +2,17 @@
 
 The server earns 10/10 when every required code gate passes and the release pair has evidence for every applicable [server and end-to-end scorecard](SCORECARD.md) row. Apply these rules as the build targets and harnesses land. An unavailable check stays open and blocks any promotion that requires it.
 
+## Lighter rules until the switch
+
+The owner asked on 2026-12-24 for less paperwork, only for now and without letting faults pile up. This section wins over the rest of this page and ends when the new stack has the features of the old one: before the first qualification on the robot (W5) it is deleted and every full rule holds again.
+
+- **Every change:** the affected tests, a new test for each repaired fault, types or warnings, formatting, and hosted CI. Never merge on red. A job that got no machine is run again, not excused.
+- **Reviewed by somebody other than the author:** secrets and identity, children's data and memory, updates and flash, the protocol, concurrency in the audio path. Other changes need no separate review.
+- **Not needed for a small change:** an evidence page, a ticket entry, mutation evidence, a scorecard row.
+- **Every night:** the whole gate, run by `tools/ci.sh`. A red night is repaired before new features start.
+- **After each block of features, at most a week apart:** one joint review of all that landed since the last one. Its serious findings come before new features.
+- **Brake:** two faults on the robot in one week that a dropped rule would have caught bring that rule back.
+
 ## Contracts before implementation
 
 PR-005 freezes the Mikrobi v1 document and voice vectors. PR-028 publishes a versioned machine-readable contract with JSON Schema Draft 2020-12 for bounded control objects and a declarative binary layout for offsets, widths, byte order, limits and directions. PR-016 owns companion-service schemas and fixtures. Pin the schema, vector revision and digest on both builds. Validate generated or hand-written Python and C++ bindings against the same schema. Keep independently checked expected bytes and denial fixtures. Exercise negotiated limits, ordering and other stateful constraints with executable conformance scenarios. Reject unsupported versions explicitly. [Protocol](PROTOCOL.md) · [Work breakdown](TASKS.md)

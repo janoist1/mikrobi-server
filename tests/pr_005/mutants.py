@@ -215,10 +215,10 @@ class FillerIsAnswer(Unchecked, Server):
 class SecondUpload(Unchecked, Device):
     """The microphone opens again in a turn that already had its upload."""
 
-    def do_listen(self, mode: str, pre: int, work: int) -> None:
+    def do_listen(self, mode: str, pre: int, work: int, origin: str = "button") -> None:
         if self.active and self.turn.phase == "thinking":
             self.turn.phase = "reserved"
-        super().do_listen(mode, pre, work)
+        super().do_listen(mode, pre, work, origin)
 
 
 class SecondTranscript(Unchecked, Server):
@@ -241,10 +241,10 @@ class CueAfterEnd(Unchecked, Server):
 class DuplexCapture(Unchecked, Device):
     """Capture opens during playback or while the speaker tail is still audible."""
 
-    def do_listen(self, mode: str, pre: int, work: int) -> None:
+    def do_listen(self, mode: str, pre: int, work: int, origin: str = "button") -> None:
         speaker, self.speaker = self.speaker, "idle"
         try:
-            super().do_listen(mode, pre, work)
+            super().do_listen(mode, pre, work, origin)
         finally:
             self.speaker = speaker
 

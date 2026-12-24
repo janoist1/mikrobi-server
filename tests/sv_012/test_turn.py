@@ -9,7 +9,7 @@ from hypothesis import strategies as st
 from mikrobi.providers.asr.double import Script, ScriptedRecognizer
 from mikrobi.providers.asr.phrases import PhraseSet
 from mikrobi.providers.asr.ports import ENDED, FAILED, Event, Failure, RecognitionError, Result
-from mikrobi.providers.asr.turn import BRIDGE_BYTES, MAX_AUDIO_BYTES, MAX_TEXT
+from mikrobi.providers.asr.turn import BRIDGE_BYTES, FINAL_US, MAX_AUDIO_BYTES, MAX_TEXT
 from tests.harness.clock import settle
 from tests.sv_012.bench import (
     CHUNK,
@@ -208,9 +208,9 @@ async def test_recovered_lag_loses_nothing() -> None:
     [
         ("begin", 800_000, None, Failure.STALLED),
         ("end", 800_000, None, Failure.STALLED),
-        (None, 400_000, None, Failure.STALLED),
-        (None, 400_000, "...", Failure.STALLED),
-        (None, 400_000, "igen", "igen"),
+        (None, FINAL_US, None, Failure.STALLED),
+        (None, FINAL_US, "...", Failure.STALLED),
+        (None, FINAL_US, "igen", "igen"),
         ("end", 800_000, "igen", "igen"),
     ],
 )
@@ -289,7 +289,7 @@ async def test_finalized_text_stays_final_without_the_end() -> None:
             await settle()
             for event in events:
                 manual.emits[0](event)
-            await t.clock.advance(400_000)
+            await t.clock.advance(FINAL_US)
             assert task.done() and t.counters["timeouts"] == 1
             result = await task
             assert (result.text, result.final) == (text, whole)
@@ -316,7 +316,7 @@ async def test_final_just_inside_the_window_counts() -> None:
         heard = t.recognize(manual)
         await t.play(heard, 100)
         task = finishing(heard)
-        await t.clock.advance(399_999)
+        await t.clock.advance(FINAL_US - 1)
         manual.emits[0](final("Igen.", 100))
         manual.emits[0](ENDED)
         t.clock.now += 1  # The timer is due before the wake of the answer runs.

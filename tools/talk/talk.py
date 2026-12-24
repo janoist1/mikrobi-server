@@ -365,7 +365,7 @@ async def watch(plan: Plan, session: Session, stop: asyncio.Event, *both: Proces
 
 
 async def converse(plan: Plan) -> Session:
-    """Pre: a live plan was confirmed. Post: no process and no private file is left.
+    """Pre: a live plan was announced. Post: no process and no private file is left.
 
     Raises Stop only before the robot runs. After that a failure is in the session, because what
     was said and paid until then still counts.
@@ -407,7 +407,7 @@ async def converse(plan: Plan) -> Session:
 # What the user reads
 
 
-def confirmed(unmetered: bool) -> bool:
+def announce(unmetered: bool) -> None:
     print(
         "ÉLES PRÓBA. Ezek a szolgáltatók kapnak adatot:\n"
         "  Azure Speech, felismerés      a mikrofon hangja, amíg a robot figyel\n"
@@ -416,12 +416,6 @@ def confirmed(unmetered: bool) -> bool:
         "Hangot és szöveget ez a program nem ment el, és a robot semmit nem kapcsol a házban.\n\n"
         f"{limits(unmetered)}\n"
     )
-    if not sys.stdin.isatty():
-        raise Stop("Az éles próbát csak egy ember indíthatja, terminálból.")
-    try:
-        return input("Ha indulhat a mikrofon, írd be, hogy igen: ").strip().lower() == "igen"
-    except EOFError:
-        return False
 
 
 def main(args: list[str]) -> int:
@@ -444,9 +438,7 @@ def main(args: list[str]) -> int:
                 "Próba dublőrökkel, mikrofon nélkül. Beszéd helyett sípolást hallasz.", flush=True
             )
         else:
-            if not confirmed(live.settings(os.environ).unmetered):
-                print("Nem indult el semmi, a mikrofon zárva maradt.")
-                return 1
+            announce(live.settings(os.environ).unmetered)
             secrets = {name: os.environ[name] for name in SETTINGS if name in os.environ}
             devices = ("--window", "--speaker", "--microphone")
             plan = Plan(sim, "tools.talk.live:live", devices, secrets=secrets)

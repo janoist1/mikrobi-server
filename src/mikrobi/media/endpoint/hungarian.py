@@ -4,7 +4,7 @@ Source: main/xiaozhi-server/core/providers/asr/turn_end.py at
 d1aba69bfca30668470611f6495ef3b90a7ada32. Modified for Mikrobi: a shorter
 list of quick commands, "?" makes a short clause complete instead of quick and
 "!" has no effect, trailing question words stay open, an address at the end is
-ignored, no regular expressions.
+ignored, a thing to remember stays open, no regular expressions.
 
 MIT License
 
@@ -160,6 +160,8 @@ def classify(
     # The recognizer's question mark tells "ez mi?" from an unfinished "mondd meg, mi".
     if raw.endswith("?") and len(spoken) <= 6:
         return Kind.COMPLETE
+    if " jegyezd meg " in f" {' '.join(spoken)} ":
+        return Kind.INCOMPLETE  # People think in the middle: "..., hogy a kutyám neve ... Bodri".
     while _is_name(spoken[-1], known):  # "rajzolj egy, Robi" is as open as "rajzolj egy".
         spoken = spoken[:-1]
     return Kind.INCOMPLETE if _is_open(spoken, known) else Kind.COMPLETE

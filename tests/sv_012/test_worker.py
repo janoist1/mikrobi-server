@@ -123,7 +123,7 @@ async def test_turn_over_one_leased_child(children: list[Stuck]) -> None:
         assert b.link.sent[0] == wire.pack_begin(CONFIG.key, CONFIG.region, ())
         assert len(b.link.sent) == 81 and children[0].actions == ["start"]
         # The lease outlives every window of the longest turn and the orderly exit.
-        longest = MAX_AUDIO_BYTES // BYTES_PER_MS * 1_000 + 800_000 + 400_000 + 2_000_000
+        longest = MAX_AUDIO_BYTES // BYTES_PER_MS * 1_000 + 800_000 + 1_200_000 + 2_000_000
         assert b.deadline >= longest + worker.EXIT_US
         b.link.reply(wire.pack_event(partial("igen", 900)))
         await settle()

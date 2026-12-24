@@ -164,6 +164,7 @@ VOLUMES: tuple[tuple[str, Volume], ...] = (
 BATTERIES = (
     "hány százalékon az akkud",
     "Hány százalékon az akkud?",
+    "Hány százalékban van az akkut?",  # Heard so on the robot.
     "hány százalékon áll az akkumulátorod",
     "robi mennyi az akkud",
     "mennyi akkud van még",

@@ -25,7 +25,7 @@ BRIDGE_US = 800_000
 BRIDGE_BYTES = 800 * BYTES_PER_MS
 ALARM_US = 500_000
 # Windows granted to the recognizer. Timers fire at them, never earlier.
-FINAL_US = 400_000
+FINAL_US = 1_200_000  # Usually 0.1 to 0.25 s. At 0.4 s a question of the owner was dropped.
 RETRY_US = 2_000_000
 # From an answer that is ready on the socket to the pump that acts on it, with one to spare.
 ANSWER_PASSES = 5

@@ -419,40 +419,22 @@ def owner(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[talk.Plan]:
     # The real one would drop the loop that the plugin keeps for the tests after these.
     monkeypatch.setattr("asyncio.run", lambda session: session)
     monkeypatch.setattr(talk, "missing", lambda mode: [])
-    monkeypatch.setattr("sys.stdin.isatty", lambda: True, raising=False)
     return plans
 
 
-@pytest.mark.parametrize(
-    "typed,starts", [("igen", True), ("", False), ("nem", False), ("i", False)]
-)
-def test_live_starts_only_after_a_typed_yes(
-    typed: str,
-    starts: bool,
-    owner: list[talk.Plan],
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+def test_live_says_who_gets_what_and_starts(
+    owner: list[talk.Plan], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr("builtins.input", lambda prompt: typed)
-    assert talk.main([]) == (0 if starts else 1)
+    assert talk.main([]) == 0
     said = capsys.readouterr().out
     for part in ("Azure Speech, felismerés", "gateway", "1 EUR, 15 perc, 10 forduló"):
         assert part in said
     assert not any(value in said for value in SECRETS.values())
-    assert [("--microphone" in p.devices, p.providers) for p in owner] == [
-        (True, "tools.talk.live:live")
-    ] * starts
+    (plan,) = owner
+    assert "--microphone" in plan.devices and plan.providers == "tools.talk.live:live"
 
 
-def test_live_needs_a_person(
-    owner: list[talk.Plan], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    monkeypatch.setattr("builtins.input", lambda prompt: "igen")
-    monkeypatch.setattr("sys.stdin.isatty", lambda: False, raising=False)
-    assert talk.main([]) == 1 and owner == []
-
-
-def test_the_trial_run_needs_no_yes_and_opens_no_microphone(owner: list[talk.Plan]) -> None:
+def test_the_trial_run_opens_no_microphone(owner: list[talk.Plan]) -> None:
     assert talk.main(["--proba"]) == 0
     (plan,) = owner
     assert plan.devices == ("--window", "--speaker") and not plan.secrets
@@ -463,7 +445,6 @@ def test_only_the_trial_run_takes_a_driver_and_only_the_dummy(
     owner: list[talk.Plan], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """With "disk" SDL would write what is played into a file and read the microphone from one."""
-    monkeypatch.setattr("builtins.input", lambda prompt: "igen")
     monkeypatch.setenv("SDL_VIDEO_DRIVER", "dummy")
     monkeypatch.setenv("SDL_AUDIO_DRIVER", "disk")
     assert (talk.main([]), talk.main(["--proba"])) == (0, 0)

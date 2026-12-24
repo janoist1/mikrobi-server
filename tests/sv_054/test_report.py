@@ -183,9 +183,10 @@ def test_late_result_that_the_session_refuses_is_not_stale(
 @pytest.mark.parametrize("trigger", ["local", "provider"])
 def test_socket_that_the_ack_limit_aborts_at_the_last_census(trigger: str) -> None:
     """The peer owes its ack 1 s after the commit. On an idle loop that is the same instant,
-    and in which order the two timers fire depends on who found the abort."""
+    and in which order the two timers fire depends on who found the abort and on how the sum of
+    the times rounds. Both orders have to be clean: 1011 is the ack limit, 1000 the normal end."""
     report, world, _ = judge(Case((("asr", "final"),), trigger=trigger), late_us=0, pass_us=0)
-    assert world.peer.closed == [1011] or trigger == "local"
+    assert world.peer.closed in ([1000], [1011])
     assert not report.failures
 
 
