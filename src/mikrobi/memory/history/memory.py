@@ -143,8 +143,15 @@ class Memory:
     async def days(self) -> list[str]:
         return await self._store.run(self._place, stored_days)
 
-    async def read(self, day: str) -> list[SpokenTurn]:
-        return await self._store.run(self._place, lambda rows: read_day(rows, day))
+    async def read(
+        self, day: str, wanted: Callable[[SpokenTurn], bool] = lambda turn: True
+    ) -> list[SpokenTurn]:
+        """`wanted` runs on the thread of the store."""
+
+        def work(rows: Rows) -> list[SpokenTurn]:
+            return [turn for turn in read_day(rows, day) if wanted(turn)]
+
+        return await self._store.run(self._place, work)
 
     async def delete_turn(self, day: str, id: str) -> bool:
         """False if that day has no such turn."""

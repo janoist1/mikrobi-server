@@ -16,7 +16,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from addon.supervisor.prepare import Prepared, SetupError, prepare
+from addon.supervisor.prepare import Prepared, SetupError, prepare, shown
 from addon.supervisor.spend import Day, Notes, opened_day
 from addon.supervisor.status import EVERYWHERE, SUPERVISOR, State, showing
 from addon.supervisor.status import PORT as STATUS_PORT
@@ -63,7 +63,7 @@ def daily(settings: live.Settings, day: Day) -> Open:
 async def serve(ready: Prepared, place: Place, stop: Event) -> None:
     home = replace(ready.home, address=place.address)
     house = House(1, 1, board=Board.T25S, secret=home.bearer, days=YEARS)
-    state = State()
+    state = State(readers=ready.options.readers, settings=shown(ready.options))
 
     async def talk(providers: Open, devices: Path | None) -> None:
         async with listening(

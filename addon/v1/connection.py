@@ -20,7 +20,7 @@ from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
 from hashlib import sha1
-from json import dumps
+from json import dumps, loads
 from secrets import token_hex
 
 from aiohttp.web import BaseRequest, Response, StreamResponse
@@ -33,7 +33,7 @@ from addon.v1.memory import Kept
 from addon.v1.providers import Chosen
 from addon.v1.reads import Desk, Reads
 from addon.v1.talk import open_talk
-from mikrobi.adapters.v1.control import ControlError
+from mikrobi.adapters.v1.control import ControlError, parse_control
 from mikrobi.adapters.v1.hello.admission import Handshake, native
 from mikrobi.adapters.v1.hello.negotiation import REQUIRED, Selection, Server
 from mikrobi.adapters.v1.turn.adapter import Adapter, Observed
@@ -43,7 +43,7 @@ from mikrobi.identity.principals import DevicePrincipal
 from mikrobi.media.input.stream import InputStream
 from mikrobi.memory.asked.asked import Asked
 from mikrobi.memory.history.memory import Memory
-from mikrobi.sessions.core.ports import Clock
+from mikrobi.sessions.core.ports import Clock, Frame
 from mikrobi.sessions.core.session import Session
 from mikrobi.sessions.resume.ownership import Owner, Owners
 from mikrobi.storage.store import Place
@@ -51,6 +51,24 @@ from mikrobi.tools.robot.control import commands
 
 SERVER = Server(REQUIRED | {"silence", "tools", "expressions", "resume"})
 WEBSOCKET_GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"  # RFC 6455, section 1.3
+
+
+@dataclass(slots=True)
+class Presence:
+    """What stays known of a robot that has gone."""
+
+    build: str
+    seen_ms: int
+    asleep: bool = False
+    """It said so with its goodbye."""
+
+
+def _sleeps(last: Frame) -> bool:
+    try:
+        message = parse_control(last)
+    except ControlError:
+        return False
+    return message.get("type") == "goodbye" and message.get("reason") in ("idle", "sleep")
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -73,6 +91,8 @@ class Shared:
     homes: Homes
     modes: dict[Place, Modes] = field(default_factory=dict)
     """Of each robot that has connected. One robot has one live session (SV-022)."""
+    presence: dict[Place, Presence] = field(default_factory=dict)
+    """Of each robot that has connected."""
     new_sid: Callable[[], str] = field(default=lambda: token_hex(16))
 
 
@@ -140,6 +160,8 @@ class Connection:
         self.link.violated = self._violated
         self._abort = self.link.abort
         self._sid: str | None = None
+        self._build = ""
+        self.place: Place | None = None
         self.session: Session | None = None
         self.adapter: Adapter | None = None
         self.desk: Desk | None = None
@@ -205,6 +227,7 @@ class Connection:
         hello = await socket.receive()
         if peer.receive(hello, raw_text=isinstance(hello, RawText)) is None:
             return
+        self._build = str(loads(hello)["build"])
         failure: Exception | None = None
         async with TaskGroup() as jobs:
             alive: Task[None] | None = None
@@ -253,10 +276,11 @@ class Connection:
         caps = frozenset(profile.caps)
         principal = peer.admission.principal
         assert isinstance(principal, DevicePrincipal)
-        scope, memory = principal.scope, shared.memories.get(Place.of(principal.scope))
+        scope, place = principal.scope, Place.of(principal.scope)
+        memory = shared.memories.get(place)
         recall, own = (memory.recent, memory.own) if memory else (tuple, tuple)
-        modes = shared.modes.setdefault(Place.of(scope), Modes(shared.asked[scope.household]))
-        family, spoken = shared.families.of(scope), shared.families.spoken
+        modes = shared.modes.setdefault(place, Modes(shared.asked[scope.household]))
+        family, spoken = shared.families.of(scope.household), shared.families.spoken
         hand = shared.homes.hand(scope, profile.sid)
         talk = open_talk(
             session,
@@ -276,7 +300,9 @@ class Connection:
         records = Kept(owner, memory, profile.sid, spoken) if memory else owner
         async with session.open():
             self.desk = shared.reads.open(session, peer.admission, profile.sid, caps)
-            self._sid, self.session = profile.sid, session
+            self._sid, self.session, self.place = profile.sid, session, place
+            shared.presence[place] = presence = Presence(self._build, shared.utc_ms())
+            frame: Frame = b""
             try:
                 self.adapter = adapter = Adapter(
                     socket,
@@ -301,6 +327,7 @@ class Connection:
                 raise
             finally:
                 shared.reads.close(self.desk)
+                presence.seen_ms, presence.asleep = shared.utc_ms(), _sleeps(frame)
 
     def _new_input(self, frame_ms: int, max_payload: int) -> InputStream:
         return InputStream(frame_ms, max_payload, vad_factory=self._shared.chosen.providers.vad)

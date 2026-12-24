@@ -14,7 +14,7 @@ ports:
   8770/tcp: 8770
 ports_description:
   8770/tcp: A robot TLS-kapcsolata
-# The status page. Not in `ports`, so only the Supervisor gets there.
+# The page of the owner. Not in `ports`, so only the Supervisor gets there.
 ingress: true
 ingress_port: 8099
 panel_icon: mdi:robot-happy-outline
@@ -45,3 +45,4 @@ schema:
   gateway_model: str?
   gateway_key: password?
   home_token: password?
+  page_users: str?

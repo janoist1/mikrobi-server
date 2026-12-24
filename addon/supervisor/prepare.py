@@ -17,6 +17,7 @@ may have left there. The keys stay in memory. What the owner reads is Hungarian.
 
 import json
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -54,6 +55,8 @@ class Options(Redacted):
     limit_eur: float
     turns: int
     home_token: str
+    readers: frozenset[str] = frozenset()
+    """The users of Home Assistant who may see what the family said."""
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -88,6 +91,7 @@ def options(raw: bytes) -> Options:
         found = json.loads(raw)
         kind, limit, turns = found["providers"], found["daily_limit_eur"], found["daily_turns"]
         token = found.get("home_token") or ""
+        readers = str(found.get("page_users") or "").replace(",", " ").split()
         if not (
             kind in ("doubles", "live")
             and type(limit) in (int, float)
@@ -97,11 +101,13 @@ def options(raw: bytes) -> Options:
             raise ValueError
     except (ValueError, KeyError, TypeError, AttributeError):
         raise SetupError("A bővítmény beállításai hiányosak vagy hibásak.") from None
+    if not all(re.fullmatch(r"[\w-]{1,64}", reader, re.ASCII) for reader in readers):
+        raise SetupError("A page_users beállításba felhasználói azonosítók kellenek, vesszővel.")
     if kind == "doubles":
-        return Options(None, limit, turns, token)
+        return Options(None, limit, turns, token, frozenset(readers))
     source = {name: str(found.get(option) or "") for option, name in SETTINGS.items()}
     try:
-        return Options(live.settings(source), limit, turns, token)
+        return Options(live.settings(source), limit, turns, token, frozenset(readers))
     except live.SettingsError as error:
         named = {name: option for option, name in SETTINGS.items()}
         lines = [
@@ -113,6 +119,19 @@ def options(raw: bytes) -> Options:
             if names
         ]
         raise SetupError("\n".join(lines)) from None
+
+
+def shown(options: Options) -> dict[str, str]:
+    """For the page. Of a secret it tells only whether there is one."""
+    kept = {True: "megadva, rejtve", False: "nincs megadva"}
+    found = {"Home Assistant token": kept[bool(options.home_token)]}
+    if options.live is not None:
+        found = {
+            "Modell": options.live.gateway.model,
+            "Az átjáró kulcsa": kept[True],
+            "Azure Speech kulcs": kept[True],
+        } | found
+    return found | {"Ennyien láthatják a beszélgetéseket": str(len(options.readers))}
 
 
 def gather(config: Path) -> dict[str, bytes]:

@@ -191,3 +191,26 @@ def test_root_reads_first_and_writes_only_as_the_user(
     addon.prepare()
     assert done == ["gather", "setgroups", "setgid", "setuid", "settle"]
     assert {"mikrobi", "private", "server.key", "stray"} <= owned
+
+
+def test_who_may_see_the_family_is_named_by_the_options(addon: Addon) -> None:
+    assert addon.prepare().options.readers == frozenset(), "nobody by itself"
+    addon.choose(OPTIONS | {"page_users": " 0123abcd, 4567-ef,"})
+    assert addon.prepare().options.readers == {"0123abcd", "4567-ef"}
+    addon.choose(OPTIONS | {"page_users": "Kis Zoé"})
+    with pytest.raises(SetupError, match="page_users") as caught:
+        addon.prepare()
+    assert "Zoé" not in str(caught.value)
+
+
+def test_the_page_gets_no_secret(addon: Addon) -> None:
+    addon.choose(LIVE | {"home_token": "synthetic-home-token", "page_users": "0123abcd"})
+    told = prepare.shown(addon.prepare().options)
+    assert told["Modell"] == "synthetic-model" and told["Home Assistant token"].startswith(
+        "megadva"
+    )
+    text = str(told)
+    assert not any(value in text for value in (*SECRETS.values(), "synthetic-home-token"))
+    assert "gateway.invalid" not in text and "0123abcd" not in text
+    addon.choose(OPTIONS)
+    assert prepare.shown(addon.prepare().options)["Home Assistant token"] == "nincs megadva"

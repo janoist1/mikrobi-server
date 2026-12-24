@@ -97,6 +97,11 @@ class Context:
         self._deletions = 0
         self.facts: list[Fact] = []
 
+    @property
+    def places(self) -> tuple[Place, ...]:
+        """The robots of the household."""
+        return tuple(self._memories)
+
     def _today(self) -> str:
         return next(iter(self._memories.values())).today()
 

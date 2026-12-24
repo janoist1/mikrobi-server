@@ -6,6 +6,7 @@ import threading
 from json import dumps
 from os import O_WRONLY, close, dup, dup2, write
 from os import open as open_descriptor
+from time import monotonic
 
 from mikrobi.runtime.config import ConfigError
 from mikrobi.runtime.lifecycle import AdmissionClosed, InvalidTransition
@@ -29,6 +30,8 @@ ERROR_NAMES: dict[type[BaseException], str] = {
 }
 
 _output = STDOUT
+tally: dict[str, tuple[int, float]] = {}
+"""How often each event was reported, and when last on the monotonic clock."""
 
 
 def contain_output() -> None:
@@ -50,6 +53,8 @@ def contain_output() -> None:
 
 def report(event: str, **fields: str | int) -> None:
     """Pass only state names, counts and type names. Exception text can quote payloads."""
+    count, _ = tally.get(event, (0, 0.0))
+    tally[event] = count + 1, monotonic()
     try:
         write(_output, (dumps({"event": event, **fields}) + "\n").encode())
     except OSError:

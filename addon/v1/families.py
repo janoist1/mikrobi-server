@@ -9,7 +9,6 @@ Events, with fixed words only: digest_made, and digest_failed with the name of t
 
 from collections.abc import Callable, Mapping
 
-from mikrobi.identity.principals import Scope
 from mikrobi.memory.asked.asked import Asked
 from mikrobi.memory.context.digest import Ask, Refused
 from mikrobi.memory.context.family import Context, known
@@ -29,9 +28,9 @@ class Families:
         self._contexts = contexts
         self._spoken_at = clock.now
 
-    def of(self, scope: Scope) -> Context | None:
+    def of(self, household: str) -> Context | None:
         """None if nothing is stored."""
-        return self._contexts.get(scope.household)
+        return self._contexts.get(household)
 
     def spoken(self) -> None:
         self._spoken_at = self._clock.now

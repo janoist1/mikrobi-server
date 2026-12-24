@@ -55,7 +55,7 @@ def test_options_and_schema() -> None:
     assert all(TYPES.fullmatch(kind) for kind in schema.values())
     assert {name for name, kind in schema.items() if not kind.endswith("?")} == set(options)
     assert set(schema) == {
-        *("providers", "daily_limit_eur", "daily_turns", "home_token"),
+        *("providers", "daily_limit_eur", "daily_turns", "home_token", "page_users"),
         *prepare.SETTINGS,
     }
     secret = {name for name in schema if name.endswith(("_key", "_token"))}

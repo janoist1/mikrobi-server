@@ -22,3 +22,6 @@ configuration:
   home_token:
     name: Home Assistant token
     description: Csak a home.toml fájlhoz kell, egy rendszergazdai jog nélküli felhasználóé.
+  page_users:
+    name: Ki láthatja a beszélgetéseket
+    description: Felhasználói azonosítók, vesszővel. A saját azonosítódat a Mikrobi oldal „Beszélgetések” lapja írja ki. Amíg üres, senki nem láthatja.

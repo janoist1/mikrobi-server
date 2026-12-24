@@ -13,6 +13,7 @@ from addon.v1.listener import listening
 from addon.v1.providers import SETS
 
 LOOPBACK = "127.0.0.1"
+NOON = 1_768_046_400_000
 pytestmark = pytest.mark.asyncio
 
 
@@ -37,18 +38,18 @@ async def test_health_and_the_page() -> None:
     async with showing(state, address=LOOPBACK, port=0, peer=LOOPBACK) as port:
         assert (await get(port, "/livez"))[0] == 200 and (await get(port, "/readyz"))[0] == 503
         assert "indul vagy leáll" in (await get(port))[1] and "próba" in (await get(port))[1]
-        listener: Any = SimpleNamespace(connections=[SimpleNamespace(session=object())])
-        state.listener, state.day = listener, Day(2 * EURO, 1, lambda: 1_768_046_400_000)
+        listener: Any = SimpleNamespace(shared=SimpleNamespace(memories={}, utc_ms=lambda: NOON))
+        state.listener, state.day = listener, Day(2 * EURO, 1, lambda: NOON)
         assert (await get(port, "/readyz"))[0] == 200
         status, page = await get(port)
-        assert status == 200 and "<dt>Kapcsolódott robot<dd>1" in page
+        assert status == 200 and "<dt>Szerver</dt><dd>fut</dd>" in page
         assert "2026-01-10" in page and "0,00 EUR / 2,00 EUR" in page and "0 / 1" in page
-        assert "<dt>Beszélgethet<dd>igen" in page
+        assert "<dt>Beszélgethet</dt><dd>igen" in page
         state.day.start_turn()
         assert "a mai keret elfogyott" in (await get(port))[1]
         state.day.broken = True
         assert "nem menthető el" in (await get(port))[1]
-        state.day = Day(2 * EURO, 9, lambda: 1_768_046_400_000)
+        state.day = Day(2 * EURO, 9, lambda: NOON)
         for _ in range(3):
             state.day.answered(False)
         assert "a modell nem válaszol" in (await get(port))[1]

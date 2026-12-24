@@ -49,6 +49,7 @@ from mikrobi.identity.quotas import Quota
 from mikrobi.runtime.diagnostics import error_name, report
 from mikrobi.sessions.core.ports import Clock
 from mikrobi.sessions.resume.ownership import Owners
+from mikrobi.storage.store import Place
 
 LOOPBACK = "127.0.0.1"
 SLOTS = 4
@@ -76,6 +77,11 @@ class Listener:
     @property
     def authority(self) -> str:
         return self.shared.listener.authority
+
+    def connected(self, place: Place) -> Connection | None:
+        """The one with the open session of this robot."""
+        ours = (c for c in self.connections if c.place == place)
+        return next((c for c in ours if c.session is not None and c.session.check()), None)
 
     def changed(self) -> None:
         self.shared.owners.check()
