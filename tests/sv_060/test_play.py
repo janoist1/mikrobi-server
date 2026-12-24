@@ -92,17 +92,18 @@ async def test_no_notes_while_a_tale_is_told(
     asked: list[Prompt] = []
     data = tmp_path / "data"
     await yesterday(data)
-    tale = " ".join(["Volt egyszer egy nagyon messzi erdőben egy kíváncsi kis róka."] * 24)
+    tale = " ".join(["Volt egyszer egy nagyon messzi erdőben egy kíváncsi kis róka."] * 16)
     providers = writing(asked, [], ["- Mese."], (TELL,), (tale,))
     async with lab(loopback_tls, monkeypatch, providers=providers, data=data) as room:
         robot = room.robot()
         await room.connect(robot)
         await room.ask(robot, "manual")
-        await passes(room, 75)
+        await passes(room, 65)  # The first look for a silent minute falls into the tale.
         assert robot.flow[-1] != "turn_end", "still telling"
         assert asked == []
-        assert await passes(room, 600, lambda: robot.flow[-1] == "turn_end")
+        assert await passes(room, 60, lambda: robot.flow[-1] == "turn_end")
         ended = room.clock.now
         assert asked == []
-        assert await passes(room, 200, lambda: len(events) == 2)
+        with room.silence():
+            assert await passes(room, 200, lambda: len(events) == 2)
         assert room.clock.now - ended >= 55 * SECOND

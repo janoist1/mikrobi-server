@@ -25,10 +25,11 @@ SAFE_ENV = {"PATH", "LC_ALL", "LANG", "TERM", "TMPDIR", "TZ"}
 CHILD_SECONDS = 180
 # The whole partition. Each group is one child and the groups run at the same time, so list a folder
 # only if no test in it depends on real time. Every other folder gets a child of its own, which runs
-# after the groups with nothing beside it.
+# after the groups with nothing beside it. Pytest runs a group in this order, so a folder that calls
+# asyncio.run() stands before those with async tests, or it keeps their loop as sv_004 does.
 GROUPS = (
     ("tests/pr_005",),
-    ("tests/sv_005", "tests/sv_006", "tests/sv_011", "tests/sv_061"),
+    ("tests/sv_005", "tests/sv_006", "tests/sv_011", "tests/sv_061", "tests/sv_016"),
     (
         "tests/pr_001",
         "tests/pr_002",
@@ -43,6 +44,7 @@ GROUPS = (
         "tests/test_gate_policy.py",
         "tests/test_gate_smoke.py",
     ),
+    ("tests/sv_017", "tests/sv_021"),
 )
 
 

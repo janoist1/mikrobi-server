@@ -203,7 +203,8 @@ async def test_notes_are_made_while_nobody_talks(
         ]
         await turn(room, robot)
         assert f"{NOTES}\n- tegnap: Állatkertbe mennek.\n{EARLIER}" in prompts[-1].context
-        await passes(room, 1_500)
+        with room.silence():
+            await passes(room, 1_500)
     async with lab(loopback_tls, monkeypatch, providers=providers, data=data) as room:
         await passes(room, 1_500)
     assert len(asked) == 2 and events == ["digest_made"] * 2

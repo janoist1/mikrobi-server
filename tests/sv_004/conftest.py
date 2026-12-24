@@ -57,6 +57,18 @@ def events(capfd: pytest.CaptureFixture[str]) -> Events:
 
 
 @pytest.fixture(autouse=True)
+def loop_of_the_others() -> Iterator[None]:
+    """asyncio.run() drops the loop that pytest-asyncio keeps for this thread. The garbage collector
+    then reports it as unclosed in whatever test runs at that moment, here mostly the one with 200
+    examples."""
+    policy: Any = asyncio.get_event_loop_policy()
+    kept = getattr(policy._local, "_loop", None)
+    yield
+    if kept is not None:
+        asyncio.set_event_loop(kept)
+
+
+@pytest.fixture(autouse=True)
 def process_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """main() changes descriptors, process-wide hooks and signal handlers, and can arm a real process exit."""
 

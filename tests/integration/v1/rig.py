@@ -6,8 +6,8 @@ its way, so a slow machine changes no result. WALL_S only ends a test that hangs
 
 import asyncio
 import ssl
-from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -96,6 +96,15 @@ class Lab:
             await self.clock.delay(20 * MS)
             tick += 1
             robot.render(report=tick % 10 == 0)
+
+    @contextmanager
+    def silence(self) -> Iterator[None]:
+        """Pre: nothing plays. The clocks of the loudspeakers stand still, because their 50 steps a
+        second are most of the real time that a long wait takes."""
+        for task in self._playing:
+            task.cancel()
+        yield
+        self._playing = [asyncio.create_task(self._play(robot)) for robot in self.robots]
 
     def _io(self) -> Any:
         for robot in self.robots:

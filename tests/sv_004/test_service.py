@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 import pytest
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from mikrobi.runtime.config import RuntimeConfig
@@ -130,6 +130,7 @@ def test_cleanup_after_cancellation_is_not_cancelled_again(virtual: RunVirtual) 
     assert cleaned == [pytest.approx(2.5)]
 
 
+@settings(deadline=None)  # Its time is virtual. The deadline would measure the load of the machine.
 @given(
     durations=st.lists(st.integers(0, 40), max_size=5),
     second=st.none() | st.integers(1, 40),

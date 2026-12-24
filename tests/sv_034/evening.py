@@ -251,13 +251,9 @@ class Evening:
         await self.room.run(seconds * SECOND)
 
     async def silence(self, minutes: int) -> None:
-        """Nobody speaks and nothing plays, so the clocks of the loudspeakers may stand still."""
-        for task in self.room._playing:
-            task.cancel()
-        await self.wait(minutes * 60)
-        self.room._playing = [
-            asyncio.create_task(self.room._play(robot)) for robot in self.room.robots
-        ]
+        """Nobody speaks and nothing plays."""
+        with self.room.silence():
+            await self.wait(minutes * 60)
 
     # The server
 

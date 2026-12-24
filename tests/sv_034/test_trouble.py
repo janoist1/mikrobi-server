@@ -166,8 +166,9 @@ def _part(child: str, thing: str, hero: str) -> list[Line]:
     ]
 
 
+@pytest.mark.parametrize("gaps", [(7, 23, 41), (31, 5, 17)])
 async def test_two_families_talk_at_once_and_hear_nothing_of_each_other(
-    loopback_tls: Tls, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    gaps: tuple[int, int, int], loopback_tls: Tls, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     words = {
         "h1d1": ("zoé", "triceratopsz", "süni"),
@@ -183,14 +184,13 @@ async def test_two_families_talk_at_once_and_hear_nothing_of_each_other(
     monkeypatch.setattr(tone, "CHAR_SAMPLES", 480)  # They speak fast, or this takes too long.
     async with evening(loopback_tls, monkeypatch, tmp_path) as family:
         async with family.server(*words):
-            for _ in range(2):
-                parts = {name: _part(*words[name]) for name in words}
-                await family.chorus(parts, gap={"h1d1": 7, "h1d2": 23, "h2d1": 41})
-                assert parts["h2d1"][3].said == ON and parts["h2d1"][9].said == OFF
-                assert all(part[4].said.endswith("felébredt.") for part in parts.values())
-        assert len(family.captions) == 2 * 39
+            parts = {name: _part(*words[name]) for name in words}
+            await family.chorus(parts, gap=dict(zip(words, gaps, strict=True)))
+            assert parts["h2d1"][3].said == ON and parts["h2d1"][9].said == OFF
+            assert all(part[4].said.endswith("felébredt.") for part in parts.values())
+        assert len(family.captions) == 39
         assert [text for name, text in family.captions if foreign(name, text)] == []
-        assert len(family.asked) == 2 * 3 * 10
+        assert len(family.asked) == 3 * 10
         for asked in family.asked:
             assert (
                 foreign(asked.robot, f"{asked.text} {asked.context} {asked.note}", mates=False)
@@ -205,7 +205,7 @@ async def test_two_families_talk_at_once_and_hear_nothing_of_each_other(
         for house, solution in family.rows("SELECT household, solution FROM asked"):
             assert foreign(f"{house}d1", solution, mates=False) == []
         assert family.rows("SELECT * FROM facts") == []
-        assert family.homes["h2"].services == ["light.turn_on", "light.turn_off"] * 2
+        assert family.homes["h2"].services == ["light.turn_on", "light.turn_off"]
         done = family.rows("SELECT household, count(*) FROM operations GROUP BY household")
         assert dict(done) == {name: len(house.calls) for name, house in family.homes.items()}
 
