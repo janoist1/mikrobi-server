@@ -1,6 +1,6 @@
 """Two invented households with one folder over several starts, on a simulated calendar."""
 
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -68,10 +68,8 @@ class Model:
     def __init__(self, *lines: str) -> None:
         self.lines = lines
         self.asked: list[tuple[Place, str]] = []
-        self.before: Callable[[], object] = lambda: None
 
     async def __call__(self, place: Place, rules: str, text: str) -> str:
         self.asked.append((place, text))
-        self.before()
         told = [line.removeprefix("Család: ") for line in text.splitlines() if "Család: " in line]
         return "\n".join(f"- {line}" for line in self.lines or told)

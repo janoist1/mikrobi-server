@@ -159,14 +159,14 @@ async def test_a_deletion_while_the_model_writes(home: Home) -> None:
         run.say("a", "Titkos dolog.")
         run.say("b", "Másik dolog.")
         home.later(1)
-        deleting: list[asyncio.Task[bool]] = []
         model = Model()
-        model.before = lambda: deleting.append(
-            asyncio.create_task(run.memories[ONE].delete_turn(DAY, "a"))
-        )
-        assert await run.ours.digest(model)
-        assert await deleting[0] and await run.notes() == []
-        model.before = lambda: None
+
+        async def slow(place: Place, rules: str, text: str) -> str:
+            assert await run.ours.delete_turn(ONE, DAY, "a")
+            return await model(place, rules, text)
+
+        assert await run.ours.digest(slow)
+        assert "Titkos" in model.asked[0][1] and await run.notes() == []
         assert await run.ours.digest(model)
         assert await run.notes() == [(DAY, "Másik dolog.")]
 
