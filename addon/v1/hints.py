@@ -19,7 +19,7 @@ HINTS = Source(
         *("hangosabban", "halkabban", "hangosabban beszélj", "legyen fél hangerő"),
         *("mondd újra", "mondd még egyszer", "beszélj lassabban", "beszélj gyorsabban"),
         *("hány óra van", "milyen nap van ma", "milyen idő lesz ma", "milyen idő lesz holnap"),
-        *("hány százalékon az akkud", "mennyi az akkumulátorod"),
+        *("hány százalékon van az akkud", "hány százalékon az akkud", "mennyi az akkumulátorod"),
         *("jegyezd meg", "mire emlékszel", "felejtsd el"),
     ),
     None,

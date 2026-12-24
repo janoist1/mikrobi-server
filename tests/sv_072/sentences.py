@@ -165,6 +165,8 @@ BATTERIES = (
     "hány százalékon az akkud",
     "Hány százalékon az akkud?",
     "Hány százalékban van az akkut?",  # Heard so on the robot.
+    "Hány százalékon van az akut?",  # And so.
+    "Hány százalékon van az akud?",
     "hány százalékon áll az akkumulátorod",
     "robi mennyi az akkud",
     "mennyi akkud van még",
