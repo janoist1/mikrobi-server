@@ -915,6 +915,8 @@ Give the robot an original Hungarian persona that a private `persona.txt` can re
 
 **Own** `src/mikrobi/tools/home/`
 
+**Status** Implemented against a fake Home Assistant, see [evidence](evidence/SV-032.md). The owner's check with a real device is open.
+
 Restore device-specific status, power, brightness and half-degree thermostat controls with bounds, phrase pairs and direct Hungarian results.
 
 - **Accept** Unsupported targets, unsafe values and missing household denied. Already-on/off ambiguity asks for confirmation. No repeat mutation on reconnect or extra LLM for direct success.
