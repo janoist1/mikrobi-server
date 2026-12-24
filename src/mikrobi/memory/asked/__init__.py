@@ -4,6 +4,7 @@
     asked = Asked()                              # without a store, for the life of the process
     asked.add(kind, solution)
     asked.latest(kind)                           # the newest first
+    await asked.delete_all()                     # for SV-060
 
 Invariants
     All robots of a household share one object, and no other household sees it.

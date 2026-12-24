@@ -86,6 +86,8 @@ class History:
 
     def __init__(self, recall: Recall = tuple) -> None:
         self._recall = recall
+        self.about: Callable[[int], str] = lambda room: ""
+        """What stands in front of all that was said, SV-060, in this many bytes of JSON."""
         self.earlier = recall()
         self._replies: list[Spoken] = []
         self.started = False
@@ -112,7 +114,12 @@ class History:
         self.earlier = self._recall()
 
     def context(self, room: int) -> str:
-        """The latest exchanges, oldest first, in at most `room` bytes of JSON."""
+        """`about` and the latest exchanges, oldest first, in at most `room` bytes of JSON."""
+        if not (about := self.about(room)):
+            return self._said(room)
+        return "\n".join(filter(None, (about, self._said(room - json_bytes(about)))))
+
+    def _said(self, room: int) -> str:
         lines: deque[str] = deque()
         for reply in reversed(self._replies):
             if len(lines) == MAX_EXCHANGES:

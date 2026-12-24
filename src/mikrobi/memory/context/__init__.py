@@ -1,6 +1,6 @@
 """SV-060 family context interface 1. What a household asked for, and short notes on its days.
 
-    context = await known(store, household, memories)   # one per household, memories by place
+    context = await known(store, household, memories, asked)   # one per household
 
     context.block(place)                 # facts and notes for the prompt of that robot, or ""
     await context.add(text)              # a fact. change(n, text) and delete_fact(n) by number
@@ -12,7 +12,8 @@
     command(text)                        # None, or the work that ends with what to say
 
 Preconditions
-    `memories` has the Memory of every robot of the household and of nobody else.
+    `memories` has the Memory of every robot of the household by its place, and of nobody else.
+    `asked` is that of SV-071 for the household.
     A process that has a Context deletes turns, days and everything through it.
     digest() runs once at a time.
 Invariants
@@ -20,9 +21,10 @@ Invariants
     to one robot. Nothing here can name another household.
     A fact is only what somebody asked to be kept, by voice or as the owner. What the model
     writes becomes a note, never a fact.
-    All facts fit into FACTS_BYTES, so each one is in every prompt. One more is refused.
+    All facts fit into FACTS_BYTES, and one more is refused. Each one is in every prompt that has
+    room for them all. Beside a very long question or note of the server there may be none.
     block() never waits, is at most BLOCK_BYTES of JSON and says that it is data. The notes
-    get what the facts leave: the first note of each day before the second of any, then the
+    get what the facts leave, and with them at most half of the room: the first note of each day before the second of any, then the
     newest. It has notes of the last TOLD_DAYS days. Older ones stay in the store.
 Digests
     A day is due once it is over at the household, if it is one of the last MADE_DAYS or was
@@ -38,5 +40,7 @@ Deletion
     little ones, in any order and with other endings. The fact goes last, so after a failure
     it is still listed and can be deleted again. A fact of one word deletes only itself.
     A statement in quite other words, or one that several turns make only together, is not found.
+    Every deletion of turns also reaches the last tale that SV-027 keeps in memory. Deleting
+    everything also deletes the solutions of the riddles that the household had.
     A fact is corrected with change(), which deletes nothing else.
 """

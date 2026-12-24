@@ -1,15 +1,16 @@
 """What each household asked the robots to remember, and the notes on its days (SV-060).
 
-The notes are made while nobody talks: QUIET_US after the last words of any robot, and after the
-start. A request that runs already is not cut off when somebody begins, because it would be paid
+The notes are made while nobody talks: no turn runs, and QUIET_US have passed since the last one of
+any robot and since the start. A request that runs already is not cut off when somebody begins, because it would be paid
 and lost. It has its own connection, so no answer waits for it.
 
 Events, with fixed words only: digest_made, and digest_failed with the name of the error.
 """
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 
 from mikrobi.identity.principals import Scope
+from mikrobi.memory.asked.asked import Asked
 from mikrobi.memory.context.digest import Ask, Refused
 from mikrobi.memory.context.family import Context, known
 from mikrobi.memory.history.memory import Memory
@@ -35,16 +36,26 @@ class Families:
     def spoken(self) -> None:
         self._spoken_at = self._clock.now
 
-    async def digest(self, ask: Ask | None) -> None:
-        """Until cancelled. Without `ask`, as with the doubles, no day is ever digested."""
+    async def digest(self, ask: Ask | None, talking: Callable[[], bool]) -> None:
+        """Until cancelled. Without `ask`, as with the doubles, no day is ever digested.
+
+        `talking` tells whether a turn of any robot is running, such as a long tale.
+        """
         while ask is not None and self._contexts:
-            while self._clock.now < (quiet := self._spoken_at + QUIET_US):
-                await wait_until(self._clock, quiet)
-            if not await self._digest_one(ask):
+            if not await self._digest_one(ask, talking):
                 await self._clock.delay(LOOK_US)
 
-    async def _digest_one(self, ask: Ask) -> bool:
+    async def _quiet(self, talking: Callable[[], bool]) -> None:
+        while True:
+            if talking():
+                self.spoken()
+            if self._clock.now >= (quiet := self._spoken_at + QUIET_US):
+                return
+            await wait_until(self._clock, quiet)
+
+    async def _digest_one(self, ask: Ask, talking: Callable[[], bool]) -> bool:
         for context in self._contexts.values():
+            await self._quiet(talking)
             try:
                 if await context.digest(ask):
                     report("digest_made")
@@ -56,11 +67,16 @@ class Families:
         return False
 
 
-async def families(clock: Clock, store: Store | None, memories: Mapping[Place, Memory]) -> Families:
+async def families(
+    clock: Clock,
+    store: Store | None,
+    memories: Mapping[Place, Memory],
+    asked: Mapping[str, Asked],
+) -> Families:
     """Read before the first connection, so that no turn waits."""
     contexts: dict[str, Context] = {}
     if store is not None:
         for household in sorted({place.household for place in memories}):
             ours = {place: memories[place] for place in memories if place.household == household}
-            contexts[household] = await known(store, household, ours)
+            contexts[household] = await known(store, household, ours, asked[household])
     return Families(clock, contexts)

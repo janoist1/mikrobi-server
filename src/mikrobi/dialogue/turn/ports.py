@@ -1,6 +1,6 @@
 """All glue to SV-012 to SV-015, SV-020 and SV-021. Their public types satisfy these protocols."""
 
-from collections.abc import AsyncIterator, Callable, Iterable
+from collections.abc import AsyncIterator, Callable, Coroutine, Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Protocol
@@ -138,6 +138,10 @@ class Recognition(Protocol):
 
 
 type Recognize = Callable[[Session, Fence], Recognition]
+
+type Command = Callable[[str], Coroutine[Any, Any, str] | None]
+"""Judges a question before the model gets it, without waiting. None if it is no command.
+Otherwise the work, whose result is the whole spoken answer. It handles its own failures."""
 
 
 class Gateway(Protocol):

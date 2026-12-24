@@ -29,6 +29,7 @@ code is its state, and each step runs only after the one before it returned:
     empty    -> turn_end(empty)                               no reply
     call     -> "Igen?"            -> turn_end(ok, listen)    no model
     farewell -> "Rendben, szia!"   -> turn_end(ok, sleep)     no model
+    command  -> what it answers    -> turn_end(ok, listen)    no model
     question -> [filler] -> answer -> turn_end(ok, listen)
     tempo    -> "Jó, lassítok."   -> turn_end(ok, listen)    no model
 
@@ -39,8 +40,11 @@ length and note to the model. Tempo changes end with the conversation (SV-031).
 
 Invariants
     Only the session decides who is live. Nothing here keeps a second copy.
-    The model gets at most one attempt, and none for greeting, empty, call or
-    farewell. It is offered no tools.
+    The model gets at most one attempt, and none for greeting, empty, call,
+    farewell or a command. `talk.command` judges each question first. Its work runs
+    inside the turn, so a cancel can come before or after its effect. Neither the
+    command nor its answer enters the history, and no Plan is made for it: an open
+    riddle stays open, and a tale can go on after it. It is offered no tools.
     At most one filler per turn, only while no segment of the answer exists
     2.5 s after the upload closed. Its stream has its own role and drains
     before the answer opens. A filler alone never makes a turn `ok`.

@@ -33,16 +33,20 @@ The owner checks the price of the chosen model before the run. One USD counts as
                      tokens in and 25 out        10 tales of 2,048 out    0.737
                                                  Together                 0.981 EUR
 
-Each text is charged twice, because SV-015 may send it twice, so 5,000 characters are heard. A tale of four minutes has about 2,200.
+The notes on a finished day (SV-060) are at most DIGESTS more requests. Each takes the place of a
+turn, so the table holds for them too, and one may run beside the request of a turn.
+
+Each text is charged twice, because SV-015 may send it twice, so 5,000 characters are heard. A
+tale of four minutes has about 2,200.
 
 Before a request the largest reserve must still be free, so MODEL_UNITS are never exceeded. The
 run ends when it is not.
 
 The reserve bounds money only while the gateway keeps to max_tokens and reports what it
 used. So the first request without an accepted report inside the reserve ends the whole
-run, also if a cancel or a failure cut the report off. Requests never overlap, so the run is
-for one talking robot at a time. What stays
-open is that one request: it can cost more than its 0.108 EUR by an unknown amount. Here it
+run, also if a cancel or a failure cut the report off. The requests of turns never overlap, so
+the run is for one talking robot at a time. What stays open is that one request, or two if one
+for notes ran beside it: each can cost more than its 0.108 EUR by an unknown amount. Here it
 ends after 60 s at the latest, but nobody can prove that the provider stops then too.
 
 An unmetered gateway is the owner's exception. The cost of its requests is not known here, so
@@ -60,6 +64,7 @@ from re import ASCII, fullmatch
 
 from addon.speech.path import Providers
 from addon.speech.trial import Trial
+from addon.v1.errand import errands
 from addon.v1.providers import Chosen
 from mikrobi.identity.admission import Admission
 from mikrobi.identity.principals import Redacted
@@ -93,6 +98,8 @@ UNMETERED = "MIKROBI_TALK_GATEWAY_LOOPBACK_UNMETERED"
 
 TURNS = 10
 REQUESTS = TURNS  # Without a usage report, for an unmetered gateway.
+DIGESTS = 2  # Each in the place of a turn.
+KEPT = 3  # Turns that a digest leaves, each of them a tale.
 LENGTH_US = 15 * 60_000_000
 RECOGNIZED_US = 5 * 60_000_000
 SYNTHESIZED_CHARS = 10_000
@@ -161,8 +168,8 @@ def settings(source: Mapping[str, str]) -> Settings:
 class Purse:
     """What the model may cost, as the gateway's Account. See the package text.
 
-    Inv: at most one open request. After one without an accepted report no other is sent
-    and no turn starts. The gateway books the whole reserve for such a request, so a report
+    Inv: at most one open request of a turn, and one aside. After one without an accepted report
+    no other is sent and no turn starts. The gateway books the whole reserve for such a request, so a report
     of exactly the reserve counts as none. It stands beside the household and device quotas
     of SV-005 and not on top of them: every household of addon/v1 is synthetic and made for the
     one run, with quotas far above this budget.
@@ -180,15 +187,39 @@ class Purse:
         self._unreported = 0
         self.stopped = False
         self.reason = "limit"
+        self._aside = 0
+        """Units of an open request that is not part of a turn."""
+        self._noted = 0
 
     def is_current(self, admission: Admission) -> bool:
         """The client asks this for its own bookkeeping only. The fence ends a void session."""
         return True
 
     def reserve_usage(self, admission: Admission, units: int) -> Reservation | None:
-        if self.stopped or self._budget.reserved:
+        if self.stopped or self._budget.reserved != self._aside:
             return None
         return self._ledger.reserve(units, self._budget)
+
+    def reserve_aside(self, units: int) -> Reservation | None:
+        """In the place of a turn. Post: KEPT turns are left and can pay for a tale each."""
+        if self.stopped or self._aside or self._trial.turns_left <= KEPT:
+            return None
+        if self._budget.free < units + KEPT * TALE_UNITS:
+            return None
+        reservation = self._ledger.reserve(units, self._budget)
+        if reservation is not None:
+            self._aside = units
+            self._noted += 1
+            self._trial.turns_left -= 1
+        return reservation
+
+    def settle_aside(self, reservation: Reservation, used: int) -> bool:
+        """A request that was never sent gives its turn back."""
+        self._aside = 0
+        if not used and not self.stopped:
+            self._noted -= 1
+            self._trial.turns_left += 1
+        return self.settle_usage(reservation, used)
 
     def settle_usage(self, reservation: Reservation, used: int) -> bool:
         if used >= reservation.units:
@@ -210,12 +241,31 @@ class Purse:
         report(
             event,
             **fields,
-            turns=TURNS - trial.turns_left - self._unused,
+            turns=TURNS - trial.turns_left - self._unused - self._noted,
             recognized_ms=(RECOGNIZED_US - trial.recognized_us_left) // 1_000,
             synthesized_chars=SYNTHESIZED_CHARS - trial.synthesized_chars_left,
             # The reserve of a request without a report is no upper bound of what it cost.
             model_units="unknown" if self._unreported or self._budget.reserved else used,
         )
+
+
+class Aside:
+    """The purse as the Account of the requests for digests (SV-060), at most DIGESTS in a run."""
+
+    def __init__(self, purse: Purse) -> None:
+        self._purse = purse
+        self._left = DIGESTS
+
+    def is_current(self, admission: Admission) -> bool:
+        return True
+
+    def reserve_usage(self, admission: Admission, units: int) -> Reservation | None:
+        reservation = self._purse.reserve_aside(units) if self._left else None
+        self._left -= reservation is not None
+        return reservation
+
+    def settle_usage(self, reservation: Reservation, used: int) -> bool:
+        return self._purse.settle_aside(reservation, used)
 
 
 class Watched:
@@ -289,6 +339,8 @@ async def live(clock: Clock) -> AsyncIterator[Chosen]:
         Workers(clock, linked=serve, warm=load_sdk, child_slots=CHILDREN) as workers,
         open_azure(chosen.synthesis, VOICE, clock) as synthesizer,
         open_gateway(chosen.gateway, purse, clock) as gateway,
+        # Its own connections, so that no turn ever finds the gateway busy with a digest.
+        open_gateway(chosen.gateway, Aside(purse), clock) as background,
     ):
 
         def recognizer(session: Session, clock: Clock, fence: Fence) -> Recognizer:
@@ -299,7 +351,9 @@ async def live(clock: Clock) -> AsyncIterator[Chosen]:
 
         announcing = get_running_loop().create_task(_announce(clock, trial))
         try:
-            yield Chosen(Providers(recognizer, gateway, synthesizer), trial)
+            yield Chosen(
+                Providers(recognizer, gateway, synthesizer), trial, errands(background, clock)
+            )
         finally:
             announcing.cancel()
             await wait({announcing})

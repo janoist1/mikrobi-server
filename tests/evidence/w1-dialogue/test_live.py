@@ -21,9 +21,11 @@ from addon.v1.__main__ import certify
 from addon.v1.clock import Monotonic
 from addon.v1.house import House
 from addon.v1.listener import listening
-from addon.v1.providers import find
+from addon.v1.providers import Chosen, find
 from mikrobi.identity.admission import Admission
 from mikrobi.identity.principals import DemoPrincipal
+from mikrobi.memory.context.digest import SYSTEM, Refused, transcript
+from mikrobi.memory.history.memory import SpokenTurn
 from mikrobi.providers.asr.azure import load_sdk, serve
 from mikrobi.providers.asr.ports import (
     ENDED,
@@ -36,6 +38,7 @@ from mikrobi.providers.asr.ports import (
 from mikrobi.providers.gateway.stream import ATTEMPT_UNITS, MAX_TOKENS, TALE_TOKENS, TALE_UNITS
 from mikrobi.providers.tts.azure import Config as VoiceConfig
 from mikrobi.runtime_workers.link import open_link
+from mikrobi.storage.store import Place
 from tests.harness.clock import Clock
 from tests.integration.v1.rig import Tls
 from tests.integration.v1.robot import QUIET, VOICE, Robot
@@ -493,6 +496,37 @@ async def test_conversation_over_the_whole_set(
     assert lines[0]["synthesized_chars"] == 3 * 2 * len("A hold kerek.")
     assert 0 < lines[0]["recognized_ms"] <= 1_800
     private(lines)
+
+
+@pytest.mark.asyncio
+async def test_notes_of_a_day_over_the_whole_set(
+    loopback_tls: Tls, monkeypatch: pytest.MonkeyPatch, lines: list[dict[str, Any]]
+) -> None:
+    sets: list[Chosen] = []
+    live = talk.live
+
+    @asynccontextmanager
+    async def kept(clock: Any) -> AsyncIterator[Chosen]:
+        async with live(clock) as chosen:
+            sets.append(chosen)
+            yield chosen
+
+    monkeypatch.setattr(talk, "live", kept)
+    async with room(monkeypatch, loopback_tls) as made:
+        made.cloud.usage = USAGE
+        assert (ask := sets[0].digest) is not None
+        text = transcript([SpokenTurn(str(n), 0, 'ű"' * 150, "ő" * 160) for n in range(40)])
+        for _ in range(talk.DIGESTS):
+            assert "hold" in await ask(Place("h1", "h1d1"), SYSTEM, text)
+        with pytest.raises(Refused):
+            await ask(Place("h1", "h1d1"), SYSTEM, text)
+        assert await made.ask() == "turn_end"
+        assert len(made.cloud.asked) == talk.DIGESTS + 1
+        assert made.cloud.asked[0][1]["messages"] == [
+            {"role": "system", "content": SYSTEM},
+            {"role": "user", "content": text},
+        ]
+    assert lines[0]["model_units"] == 49 * (talk.DIGESTS + 1) and lines[0]["turns"] == 1
 
 
 @pytest.mark.asyncio

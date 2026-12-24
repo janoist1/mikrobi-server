@@ -147,17 +147,14 @@ class Memory:
         `says` runs on the thread of the store.
         """
 
-        def other(turn: SpokenTurn) -> bool:
-            return not says(f"{turn.question} {turn.answer}")
-
-        gone = [id for id, turn in self._recent.items() if not other(turn)]
-        for id in gone:
-            del self._recent[id]
+        def said(turn: SpokenTurn) -> bool:
+            return says(f"{turn.question} {turn.answer}")
 
         def work(rows: Rows) -> bool:
-            return any([_keep(rows, day, other) for day in stored_days(rows)])
+            return any([_keep(rows, day, lambda turn: not said(turn)) for day in stored_days(rows)])
 
-        return await self._store.run(self._place, work) or bool(gone)
+        self._forget(said)
+        return await self._store.run(self._place, work)
 
     async def delete_day(self, day: str) -> None:
         self._forget(lambda turn: self._days(turn.at_ms)[0] == day)

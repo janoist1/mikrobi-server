@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from enum import StrEnum
 
 from mikrobi.identity.principals import Redacted
+from mikrobi.memory.asked.asked import Asked
 from mikrobi.memory.context import digest
 from mikrobi.memory.context.statements import content, denies, folded, says
 from mikrobi.memory.history.memory import Memory
@@ -49,19 +50,24 @@ class Note(Redacted):
     text: str
 
 
-async def known(store: Store, household: str, memories: Mapping[Place, Memory]) -> "Context":
-    context = Context(store, household, memories)
+async def known(
+    store: Store, household: str, memories: Mapping[Place, Memory], asked: Asked
+) -> "Context":
+    context = Context(store, household, memories, asked)
     await context.load()
     return context
 
 
 class Context:
-    def __init__(self, store: Store, household: str, memories: Mapping[Place, Memory]) -> None:
+    def __init__(
+        self, store: Store, household: str, memories: Mapping[Place, Memory], asked: Asked
+    ) -> None:
         if any(place.household != household or place.device == HOUSE for place in memories):
             raise ValueError("a robot of another household")
         self._store = store
         self._house = Place(household, HOUSE)
         self._memories = memories
+        self._asked = asked
         self._notes: dict[Place, list[Note]] = {}
         self.facts: list[Fact] = []
 
@@ -178,6 +184,7 @@ class Context:
         for place, memory in self._memories.items():
             await memory.delete_all()
             await self._load_notes(place)
+        await self._asked.delete_all()
         await self._store.run(self._house, lambda rows: rows.delete("facts"))
         self.facts = []
 
@@ -207,9 +214,12 @@ class Context:
 
     # The prompt
 
-    def block(self, place: Place) -> str:
+    def block(self, place: Place, room: int = 2 * BLOCK_BYTES) -> str:
+        """At most `room` bytes of JSON. Notes leave half of it to what was said just now."""
         lines = [FACTS, *(f"- {fact.text}" for fact in self.facts)] if self.facts else []
-        room = BLOCK_BYTES - _size(lines) - _size([NOTES])
+        if _size(lines) > room:
+            return ""
+        room = min(BLOCK_BYTES, room // 2) - _size(lines) - _size([NOTES])
         today = self._memories[place].today()
         told: list[tuple[Note, str]] = []
         over = [note for note in self._notes[place] if note.day < today]

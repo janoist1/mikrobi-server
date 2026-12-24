@@ -52,7 +52,7 @@ async def test_a_fact_belongs_to_the_household_and_stays(home: Home) -> None:
 async def test_a_context_refuses_a_robot_of_another_household(home: Home) -> None:
     async with home.start() as run:
         with pytest.raises(ValueError, match="another household"):
-            Context(run.store, "h1", run.memories)
+            Context(run.store, "h1", run.memories, run.asked["h1"])
 
 
 @pytest.mark.asyncio
@@ -87,6 +87,10 @@ async def test_the_notes_get_the_rest_of_the_room(home: Home) -> None:
         told = [line.split(" ő")[0] for line in notes.splitlines()]
         assert told[0] == "- 12 napja: 0/0" and "- tegnap: 11/1" in told
         assert all(any(f": {day}/0" in line for line in told) for day in range(12))
+        small = run.ours.block(ONE, 1_500)
+        assert facts in small and json_bytes(small) <= 750, "half is for what was said just now"
+        assert run.ours.block(ONE, json_bytes(facts)) == facts
+        assert run.ours.block(ONE, json_bytes(facts) - 1) == ""
         home.later(30)
         await run.ours.load()
         assert NOTES not in run.ours.block(ONE), "too long ago"

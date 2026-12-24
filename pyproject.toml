@@ -112,6 +112,10 @@ branch_modules = [
     "src/mikrobi/media/output/pace.py",
     "src/mikrobi/media/output/stream.py",
     "src/mikrobi/memory/asked/asked.py",
+    "src/mikrobi/memory/context/commands.py",
+    "src/mikrobi/memory/context/digest.py",
+    "src/mikrobi/memory/context/family.py",
+    "src/mikrobi/memory/context/statements.py",
     "src/mikrobi/memory/history/memory.py",
     "src/mikrobi/metrics/trace.py",
     "src/mikrobi/providers/cancel/contain.py",
@@ -308,27 +312,12 @@ critical_patterns = [
 ]
 "mikrobi.sessions" = ["asyncio.CancelledError", "asyncio.Queue", "asyncio.TaskGroup", "time.monotonic"]
 "mikrobi.sessions.core" = [
-    "asyncio.CancelledError",
-    "asyncio.Event",
-    "asyncio.Task",
-    "asyncio.TaskGroup",
-    "asyncio.get_running_loop",
-    "asyncio.sleep",
-    "collections.abc.AsyncIterator",
-    "collections.abc.Callable",
-    "collections.abc.Coroutine",
-    "collections.abc.Iterable",
-    "collections.deque",
-    "contextlib.asynccontextmanager",
-    "dataclasses.dataclass",
-    "enum.Enum",
-    "mikrobi.__init__",
-    "mikrobi.identity",
-    "mikrobi.metrics",
-    "mikrobi.metrics.trace",
-    "threading.Lock",
-    "typing.Any",
-    "typing.Protocol",
+    "asyncio.CancelledError", "asyncio.Event", "asyncio.Task", "asyncio.TaskGroup",
+    "asyncio.get_running_loop", "asyncio.sleep", "collections.abc.AsyncIterator",
+    "collections.abc.Callable", "collections.abc.Coroutine", "collections.abc.Iterable",
+    "collections.deque", "contextlib.asynccontextmanager", "dataclasses.dataclass", "enum.Enum",
+    "mikrobi.__init__", "mikrobi.identity", "mikrobi.metrics", "mikrobi.metrics.trace",
+    "threading.Lock", "typing.Any", "typing.Protocol",
 ]
 "mikrobi.sessions.resume" = [
     "asyncio.Event",
@@ -499,7 +488,8 @@ critical_patterns = [
 "mikrobi.dialogue.turn" = [
     "asyncio.CancelledError", "asyncio.Event", "asyncio.Task", "asyncio.TaskGroup",
     "asyncio.current_task", "collections.abc.AsyncIterator", "collections.abc.Callable",
-    "collections.abc.Iterable", "collections.deque", "dataclasses.dataclass", "enum.StrEnum",
+    "collections.abc.Coroutine", "collections.abc.Iterable", "collections.deque",
+    "dataclasses.dataclass", "enum.StrEnum",
     "json.dumps", "mikrobi.__init__", "mikrobi.dialogue.game", "mikrobi.dialogue.phrases",
     "mikrobi.dialogue.prompt", "mikrobi.dialogue.story", "mikrobi.identity",
     "mikrobi.media.endpoint", "mikrobi.providers.gateway", "mikrobi.providers.gateway.client",
@@ -535,6 +525,14 @@ critical_patterns = [
     "collections.abc.Callable", "collections.abc.Sequence", "dataclasses.dataclass",
     "datetime.datetime", "datetime.timedelta", "datetime.tzinfo", "json.dumps", "json.loads", "mikrobi.__init__",
     "mikrobi.identity", "mikrobi.storage", "zlib.compress", "zlib.decompress",
+]
+"mikrobi.memory.context" = [
+    "collections.abc.Callable", "collections.abc.Coroutine", "collections.abc.Iterable",
+    "collections.abc.Mapping", "collections.deque", "dataclasses.dataclass", "datetime.datetime",
+    "datetime.timedelta", "enum.StrEnum", "json.dumps", "mikrobi.__init__", "mikrobi.identity",
+    "mikrobi.media.endpoint", "mikrobi.memory.asked", "mikrobi.memory.history",
+    "mikrobi.storage", "typing.Any",
+    "unicodedata.normalize",
 ]
 "mikrobi.voice" = ["dataclasses.dataclass", "typing.Protocol"]
 "mikrobi.jobs" = ["asyncio.Queue", "enum.Enum", "time.monotonic"]

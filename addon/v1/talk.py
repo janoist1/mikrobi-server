@@ -25,6 +25,8 @@ from mikrobi.dialogue.turn.ports import Audio, Voice, Wire
 from mikrobi.dialogue.turn.turn import Dialogue, Turn
 from mikrobi.identity.principals import Scope
 from mikrobi.media.endpoint.decide import Endpointer, Window
+from mikrobi.memory.context.commands import commands
+from mikrobi.memory.context.family import Context
 from mikrobi.providers.asr.phrases import rank
 from mikrobi.providers.asr.turn import Recognition
 from mikrobi.providers.tts.ports import SpeechError
@@ -32,6 +34,7 @@ from mikrobi.providers.tts.text import Segment, Segmenter
 from mikrobi.sessions.core.ports import Clock, Fence
 from mikrobi.sessions.core.session import Session
 from mikrobi.sessions.resume.ownership import Owner
+from mikrobi.storage.store import Place
 
 type Exchanges = tuple[tuple[str, str], ...]
 
@@ -91,7 +94,8 @@ def _recall(talk: Dialogue[Segment], owner: Owner) -> None:
 
     So the next voice may find that it is over, however often the device has reconnected.
     """
-    resumed = tuple((exchange.heard, exchange.spoken) for exchange in owner.context)
+    # An order to the memory is an empty exchange (memory.py).
+    resumed = tuple((e.heard, e.spoken) for e in owner.context if e.heard)
     if resumed:
         # The store has them too, and what the device did not see the end of (RES-3).
         talk.history.earlier = _before(talk.history.earlier, resumed)
@@ -116,11 +120,13 @@ def open_talk(
     recall: Recall = tuple,
     persona: str = PERSONA,
     modes: Modes | None = None,
+    family: Context | None = None,
 ) -> Dialogue[Segment] | Budgeted:
     """Pre: `scope` is that of the session's admission and `owner`. `jobs` outlives the session.
 
     `recall` tells what was said in this scope before the conversation.
     `modes` are those of this robot, which a resumed conversation keeps.
+    `family` is what its household asked to remember.
     """
     providers, trial = chosen.providers, chosen.trial
     phrases = rank(scope, providers.phrases)
@@ -147,5 +153,9 @@ def open_talk(
         persona,
         modes,
     )
+    if family is not None:
+        place = Place.of(scope)
+        talk.history.about = lambda room: family.block(place, room)
+        talk.command = commands(family, talk.forget)
     _recall(talk, owner)
     return talk if trial is None else Budgeted(talk, trial)

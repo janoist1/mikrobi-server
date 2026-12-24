@@ -11,6 +11,7 @@ import pytest
 
 from addon.v1.house import ZONE
 from addon.v1.listener import utc_ms
+from mikrobi.memory.asked.asked import Asked
 from mikrobi.memory.context.family import known
 from mikrobi.memory.history.memory import remembered
 from mikrobi.storage.store import Place, opened
@@ -71,7 +72,7 @@ def noted(private: Path) -> None:
     async def work() -> None:
         async with opened(str(private / folder.MEMORY), lambda _: None) as store:
             kept = await remembered(store, PLACE, ZoneInfo(ZONE), utc_ms)
-            context = await known(store, "h1", {PLACE: kept})
+            context = await known(store, "h1", {PLACE: kept}, Asked())
             assert await context.digest(Model())
 
     aside(lambda: asyncio.run(work()))

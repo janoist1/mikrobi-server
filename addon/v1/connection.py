@@ -26,6 +26,7 @@ from secrets import token_hex
 from aiohttp.web import BaseRequest, Response, StreamResponse
 
 from addon.v1.clock import Since
+from addon.v1.families import Families
 from addon.v1.link import Link, RawText
 from addon.v1.memory import Kept
 from addon.v1.providers import Chosen
@@ -66,6 +67,7 @@ class Shared:
     asked: Mapping[str, Asked]
     """Of every household."""
     persona: str
+    families: Families
     modes: dict[Place, Modes] = field(default_factory=dict)
     """Of each robot that has connected. One robot has one live session (SV-022)."""
     new_sid: Callable[[], str] = field(default=lambda: token_hex(16))
@@ -251,10 +253,20 @@ class Connection:
         scope, memory = principal.scope, shared.memories.get(Place.of(principal.scope))
         recall = memory.recent if memory else tuple
         modes = shared.modes.setdefault(Place.of(scope), Modes(shared.asked[scope.household]))
+        family, spoken = shared.families.of(scope), shared.families.spoken
         talk = open_talk(
-            session, self._clock, jobs, scope, shared.chosen, owner, recall, shared.persona, modes
+            session,
+            self._clock,
+            jobs,
+            scope,
+            shared.chosen,
+            owner,
+            recall,
+            shared.persona,
+            modes,
+            family,
         )
-        records = Kept(owner, memory, profile.sid) if memory else owner
+        records = Kept(owner, memory, profile.sid, spoken) if memory else owner
         async with session.open():
             self.desk = shared.reads.open(session, peer.admission, profile.sid, caps)
             self._sid, self.session = profile.sid, session
@@ -285,6 +297,11 @@ class Connection:
 
     def _new_input(self, frame_ms: int, max_payload: int) -> InputStream:
         return InputStream(frame_ms, max_payload, vad_factory=self._shared.chosen.providers.vad)
+
+    @property
+    def talking(self) -> bool:
+        """A turn is running, from its first voice to the end of what the device plays."""
+        return self.session is not None and self.session._active
 
     # Ends
 

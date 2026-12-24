@@ -12,7 +12,8 @@ Invariants
     At most SLOTS robots are connected. One more is refused with 503 and spends nothing.
     Resume records, the tool ledger and the identities live in memory, and end with it.
     Without `data` so does everything else. With it memory.py keeps what was said there
-    and persona.py looks there for the owner's own persona.
+    and persona.py looks there for the owner's own persona. families.py keeps what the
+    households asked for there, with notes on their days.
     No tool with an effect exists (reads.py), and no turn offers a tool to the model.
 Postconditions
     changed() ends every session whose admission is void. Call it after each owner change.
@@ -31,6 +32,7 @@ from aiohttp import web
 
 from addon.v1.clock import Monotonic
 from addon.v1.connection import Connection, Shared, Taken, refuse
+from addon.v1.families import families
 from addon.v1.house import House
 from addon.v1.memory import remembering
 from addon.v1.persona import persona
@@ -131,8 +133,12 @@ async def listening(
         lingering_time=0,
     )
     # The memories close last, after the last word of every session.
-    async with remembering(data, house, utc_ms) as (memories, asked), providers(clock) as chosen:
+    async with (
+        remembering(data, house, utc_ms) as (store, memories, asked),
+        providers(clock) as chosen,
+    ):
         who = persona(data)
+        homes = await families(clock, store, memories, asked)
         bound: Server = await get_running_loop().create_server(
             server,
             address,
@@ -155,15 +161,20 @@ async def listening(
             memories,
             asked,
             who,
+            homes,
         )
         listener = Listener(shared, directory, port)
         expiry = get_running_loop().create_task(owners.expire())
+        digesting = get_running_loop().create_task(
+            homes.digest(chosen.digest, lambda: any(c.talking for c in listener.connections))
+        )
         try:
             await bound.start_serving()
             yield listener
         finally:
             bound.close()
+            digesting.cancel()
             await listener.stop()
             await server.shutdown(CLOSE_S)
             expiry.cancel()
-            await wait({expiry})
+            await wait({expiry, digesting})

@@ -25,6 +25,7 @@ from zoneinfo import ZoneInfo
 
 from addon.v1.house import ZONE, House
 from addon.v1.listener import utc_ms
+from mikrobi.memory.asked.asked import recorded
 from mikrobi.memory.context.family import Context, Rejected, known
 from mikrobi.memory.history.memory import Memory, remembered
 from mikrobi.storage.store import Place, StorageError, opened
@@ -41,7 +42,7 @@ USAGE = """Használat a repó mappájából: .venv/bin/python -m tools.talk.memo
   delete note <szám>            egy rövid emlék
   delete turn <ÉÉÉÉ-HH-NN> <szám>   egy forduló, és a napjának emlékei
   delete day <ÉÉÉÉ-HH-NN>       egy egész nap az emlékeivel
-  delete all                    minden, a megjegyzendők is
+  delete all                    minden, a megjegyzendők és a feltett találós kérdések is
 
 A futó szerver magánál tartja a fájlt, ezért előbb állítsd le (Ctrl-C). Törlés után a nap emlékei a
 megmaradt fordulókból készülnek el újra, a következő éles futáskor."""
@@ -170,7 +171,8 @@ async def work(data: Path, words: list[str]) -> None:
     place = Place(robot.household, robot.name)
     async with opened(str(data), lambda _: None) as store:
         memory = await remembered(store, place, ZoneInfo(ZONE), utc_ms)
-        context = await known(store, place.household, {place: memory})
+        asked = await recorded(store, place.household)
+        context = await known(store, place.household, {place: memory}, asked)
         await Desk(context, memory, place).run(words)
 
 

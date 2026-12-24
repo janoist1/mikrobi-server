@@ -13,6 +13,7 @@ from mikrobi.dialogue.turn.ports import (
     Audio,
     Cancel,
     Close,
+    Command,
     Gateway,
     GatewayError,
     Listener,
@@ -88,6 +89,7 @@ class Dialogue[S: Segment]:
         self.history = History(recall)
         self.persona = persona
         self.modes = modes or Modes()
+        self.command: Command = lambda _: None
         self.quiet_at: int | None = None
         self.conversation = 0
         """Grows with each end. Text from before belongs to no later conversation."""
@@ -109,11 +111,18 @@ class Dialogue[S: Segment]:
         if at is not None and now - at >= CONVERSATION_US:
             self.end()
 
-    def end(self) -> None:
+    def forget(self) -> None:
+        """Drop all text of the conversation, also what a reconnect would bring back.
+
+        What it has agreed on goes on: an open riddle, its tempo and its age.
+        """
         self.history.clear()
+        self.conversation += 1
+
+    def end(self) -> None:
+        self.forget()
         self.modes.end()
         self.wordless = 0
-        self.conversation += 1
         self.activity = Activity(self.clock, self.activity.at)
 
     def voiced(self, capture: Capture) -> None:
@@ -129,6 +138,8 @@ class Dialogue[S: Segment]:
 
     def phrase(self, choices: tuple[str, ...]) -> str:
         """Take turns, so that nothing is said twice in a row."""
+        if len(choices) == 1:
+            return choices[0]  # The answer to a command. It must not stay here.
         used = self._used.get(choices, 0)
         self._used[choices] = used + 1
         return choices[used % len(choices)]
@@ -235,6 +246,10 @@ class Turn[S: Segment]:
             frame = await self._canned(Role.ANSWER, FAREWELLS, Next.SLEEP)
             self.drained()  # Nobody else tells if there was nothing to play.
             return frame
+        if (work := talk.command(text)) is not None:
+            answer = await work
+            talk.history.started = True
+            return await self._canned(Role.ANSWER, (answer,), following)
         plan = talk.modes.plan(text, talk.history.exchanges())
         self._speaker.style = plan.style
         if plan.say:

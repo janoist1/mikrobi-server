@@ -839,6 +839,8 @@ Split archive, low-space limit, clustering and governed media review/deletion fr
 
 **Own** `src/mikrobi/memory/context/`
 
+**Status** Implemented without phrase corrections and not yet tried with a real model, see [evidence](evidence/SV-060.md).
+
 Split editable family facts, dated digest notes, regenerate-today and phrase corrections from the core history store.
 
 - **Accept** At most eight dated notes per finished day, edits visible on the next turn, deleted facts never replay and no correction or digest crosses households.

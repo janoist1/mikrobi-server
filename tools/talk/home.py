@@ -107,13 +107,15 @@ def confirmed(unmetered: bool) -> bool:
     print(
         "ÉLES PRÓBA az igazi robottal. Ezek a szolgáltatók kapnak adatot:\n"
         "  Azure Speech, felismerés      a robot mikrofonjának hangja, amíg a robot figyel\n"
-        "  A megadott gateway és modell  a felismert szöveg, a beszélgetés eddigi része és az\n"
-        "                                elmúlt napok utolsó kérdései és válaszai\n"
+        "  A megadott gateway és modell  a felismert szöveg, a beszélgetés eddigi része, az elmúlt\n"
+        "                                napok utolsó kérdései és válaszai, amit a család kért\n"
+        "                                megjegyezni, és a már véget ért napok beszélgetései,\n"
+        "                                hogy rövid emlékek készüljenek belőlük\n"
         "  Azure Speech, szintézis       a válasz szövege\n"
         "Hangot ez a program nem ment el, és a robot semmit nem kapcsol a házban.\n"
         "A beszélgetések szövegét megjegyzi, hogy a robot emlékezzen rájuk. Csak ezen a Macen,\n"
-        f"a privát mappa „{folder.MEMORY}” almappájában. Törléshez töröld az almappát, amikor a "
-        "szerver nem fut.\n\n"
+        f"a privát mappa „{folder.MEMORY}” almappájában. Megnézni és törölni a szerver leállítása "
+        "után lehet: .venv/bin/python -m tools.talk.memory\n\n"
         f"{limits(unmetered)}\n"
     )
     if not sys.stdin.isatty():

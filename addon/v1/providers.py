@@ -30,6 +30,7 @@ from addon.speech.doubles import Step, offline
 from addon.speech.path import Providers
 from addon.speech.trial import Trial
 from mikrobi.dialogue.prompt import Prompt
+from mikrobi.memory.context.digest import Ask
 from mikrobi.providers.asr.double import Script
 from mikrobi.providers.asr.ports import Event, Kind
 from mikrobi.sessions.core.ports import Clock
@@ -40,6 +41,9 @@ class Chosen:
     providers: Providers
     trial: Trial | None
     """None only for a set that costs nothing. It has no default, so that nobody forgets it."""
+    digest: Ask | None = None
+    """Asks the model for the notes of a day, inside the budget of the set. None makes none, so
+    no invented answer of a double ever becomes a memory."""
 
 
 type Open = Callable[[Clock], AbstractAsyncContextManager[Chosen]]

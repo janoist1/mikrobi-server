@@ -11,6 +11,7 @@ EVERY = "*"  # The device of what belongs to all of them.
 class Asked:
     def __init__(self, save: Callable[[str, str], None] = lambda kind, solution: None) -> None:
         self._save = save
+        self._store: tuple[Store, Place] | None = None
         self._kinds: dict[str, dict[str, str]] = {}
         """By the lowercase solution, the oldest first."""
 
@@ -20,6 +21,13 @@ class Asked:
     def add(self, kind: str, solution: str) -> None:
         self._put(kind, solution)
         self._save(kind, solution.lower())
+
+    async def delete_all(self) -> None:
+        """What was added before is gone from the disk when it returns."""
+        self._kinds.clear()
+        if self._store is not None:
+            store, place = self._store
+            await store.run(place, lambda rows: rows.delete("asked"))
 
     def _put(self, kind: str, solution: str) -> None:
         known = self._kinds.setdefault(kind, {})
@@ -44,6 +52,7 @@ async def recorded(store: Store, household: str) -> Asked:
         store.post(place, work)
 
     asked = Asked(save)
+    asked._store = store, place
     for kind, solution in await store.run(
         place, lambda rows: rows.select("asked", "kind, solution", tail="ORDER BY n")
     ):

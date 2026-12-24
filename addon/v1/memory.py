@@ -16,11 +16,12 @@ from zoneinfo import ZoneInfo
 from addon.v1.house import ZONE, House
 from mikrobi.dialogue.turn.plan import last_tale
 from mikrobi.memory.asked.asked import Asked, recorded
+from mikrobi.memory.context.commands import order
 from mikrobi.memory.history.memory import Memory, remembered
 from mikrobi.runtime.diagnostics import report
 from mikrobi.sessions.resume.ownership import Owner
 from mikrobi.sessions.resume.records import Exchange
-from mikrobi.storage.store import Place, StorageError, opened
+from mikrobi.storage.store import Place, StorageError, Store, opened
 
 
 def failed(reason: str) -> None:
@@ -30,11 +31,14 @@ def failed(reason: str) -> None:
 @asynccontextmanager
 async def remembering(
     data: Path | None, house: House, utc_ms: Callable[[], int]
-) -> AsyncIterator[tuple[Mapping[Place, Memory], Mapping[str, Asked]]]:
-    """One Memory for each robot and one Asked for each household, read before the first connection, so that no turn waits."""
+) -> AsyncIterator[tuple[Store | None, Mapping[Place, Memory], Mapping[str, Asked]]]:
+    """One Memory for each robot and one Asked for each household.
+
+    They are read before the first connection, so that no turn waits.
+    """
     households = dict.fromkeys(robot.household for robot in house.robots)
     if data is None:
-        yield {}, {household: Asked() for household in households}
+        yield None, {}, {household: Asked() for household in households}
         return
     data.mkdir(mode=0o700, exist_ok=True)
     zone, places = ZoneInfo(ZONE), [Place(robot.household, robot.name) for robot in house.robots]
@@ -43,20 +47,24 @@ async def remembering(
             memories = {
                 place: await remembered(store, place, zone, utc_ms, last_tale) for place in places
             }
-            yield memories, {name: await recorded(store, name) for name in households}
+            yield store, memories, {name: await recorded(store, name) for name in households}
     except StorageError as error:
         failed(error.reason)
         raise
 
 
 class Kept:
-    """The records of one session, whose turns go into the memory as well."""
+    """The records of one session, whose turns go into the memory as well.
 
-    def __init__(self, owner: Owner, memory: Memory, sid: str) -> None:
+    An order to the memory leaves no text anywhere, or a forgotten fact would live on in it.
+    """
+
+    def __init__(self, owner: Owner, memory: Memory, sid: str, spoken: Callable[[], None]) -> None:
         self._owner = owner
         self._memory = memory
         self._sid = sid
         self._turn = 0
+        self._spoken = spoken
         self.confirm = owner.confirm
         self.end_conversation = owner.end_conversation
         self.health = owner.health
@@ -64,6 +72,9 @@ class Kept:
 
     def remember(self, turn: int, exchange: Exchange) -> bool:
         """The first call of a turn has only its question, the later ones what was played."""
+        self._spoken()
+        if order(exchange.heard):
+            return self._owner.remember(turn, Exchange("", ""))
         if self._owner.open:
             id = f"{self._sid}:{turn}"
             if turn != self._turn:

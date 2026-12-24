@@ -6,6 +6,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from mikrobi.dialogue.turn.plan import last_tale
+from mikrobi.memory.asked.asked import Asked, recorded
 from mikrobi.memory.context.family import Context, known
 from mikrobi.memory.history.memory import Memory, remembered
 from mikrobi.storage.store import Place, Store, opened
@@ -30,24 +32,32 @@ class Home:
         async with opened(str(self.folder), self.lost.append) as store:
             memories = {
                 place: await remembered(
-                    store, place, ZONE, lambda: int(self.now.timestamp() * 1_000)
+                    store, place, ZONE, lambda: int(self.now.timestamp() * 1_000), last_tale
                 )
                 for place in (ONE, TWO, OTHER)
             }
             mine = {place: memories[place] for place in (ONE, TWO)}
+            asked = {home: await recorded(store, home) for home in ("h1", "h2")}
             yield Started(
                 store,
                 memories,
-                await known(store, "h1", mine),
-                await known(store, "h2", {OTHER: memories[OTHER]}),
+                asked,
+                await known(store, "h1", mine, asked["h1"]),
+                await known(store, "h2", {OTHER: memories[OTHER]}, asked["h2"]),
             )
 
 
 class Started:
     def __init__(
-        self, store: Store, memories: dict[Place, Memory], ours: Context, others: Context
+        self,
+        store: Store,
+        memories: dict[Place, Memory],
+        asked: dict[str, Asked],
+        ours: Context,
+        others: Context,
     ) -> None:
-        self.store, self.memories, self.ours, self.others = store, memories, ours, others
+        self.store, self.memories, self.asked = store, memories, asked
+        self.ours, self.others = ours, others
 
     def say(self, id: str, question: str, answer: str = "Értem.", place: Place = ONE) -> None:
         self.memories[place].begin(id, question)
