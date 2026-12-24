@@ -13,14 +13,12 @@ from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
-from os import O_NOFOLLOW, O_NONBLOCK, O_RDONLY, fstat, geteuid
-from os import open as os_open
 from pathlib import Path
-from stat import S_ISREG
 from typing import Any
 
 from addon.v1.house import House
 from addon.v1.memory import failed as unrecorded
+from addon.v1.private import PrivateFileError, read_private
 from mikrobi.dialogue.turn.ports import Look
 from mikrobi.identity.principals import Redacted, Scope
 from mikrobi.runtime.diagnostics import report
@@ -77,21 +75,10 @@ class Homes:
 def _read(path: Path) -> str:
     """FileNotFoundError if there is none."""
     try:
-        descriptor = os_open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
-    except FileNotFoundError:
-        raise
-    except OSError:
-        raise HomeError("FILE") from None
-    with open(descriptor, "rb") as file:
-        info = fstat(descriptor)
-        if not S_ISREG(info.st_mode) or info.st_uid != geteuid() or info.st_mode & 0o7777 != 0o600:
-            raise HomeError("UNSAFE")
-        raw = file.read(MAX_BYTES + 1)
-    if len(raw) > MAX_BYTES:
-        raise HomeError("SIZE")
-    try:
-        return raw.decode()
-    except ValueError:
+        return read_private(path, MAX_BYTES).decode()
+    except PrivateFileError as error:
+        raise HomeError(str(error)) from None
+    except UnicodeDecodeError:
         raise HomeError("TEXT") from None
 
 

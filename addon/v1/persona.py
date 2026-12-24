@@ -7,11 +7,9 @@ once at the start, so a change needs a restart. A file that cannot be used stops
 the event persona_rejected and a fixed word, because the robot would be somebody else without it.
 """
 
-from os import O_NOFOLLOW, O_NONBLOCK, O_RDONLY, fstat, geteuid
-from os import open as os_open
 from pathlib import Path
-from stat import S_ISREG
 
+from addon.v1.private import PrivateFileError, read_private
 from mikrobi.dialogue.prompt import PERSONA, PERSONA_BYTES, json_bytes
 from mikrobi.runtime.diagnostics import report
 
@@ -36,21 +34,11 @@ def persona(data: Path | None) -> str:
 
 def _read(path: Path) -> str:
     try:
-        descriptor = os_open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
-    except FileNotFoundError:
-        raise
-    except OSError:
-        raise PersonaError("FILE") from None
-    with open(descriptor, "rb") as file:
-        info = fstat(descriptor)
-        if not S_ISREG(info.st_mode) or info.st_uid != geteuid() or info.st_mode & 0o7777 != 0o600:
-            raise PersonaError("UNSAFE")
-        raw = file.read(PERSONA_BYTES + 1)
-    if len(raw) > PERSONA_BYTES:
-        raise PersonaError("SIZE")
-    try:
+        raw = read_private(path, PERSONA_BYTES)
         text = raw.decode("utf-8-sig").replace("\r\n", "\n").strip()
-    except ValueError:
+    except PrivateFileError as error:
+        raise PersonaError(str(error)) from None
+    except UnicodeDecodeError:
         raise PersonaError("TEXT") from None
     if not text or any(char < " " and char not in "\n\t" for char in text):
         raise PersonaError("TEXT")

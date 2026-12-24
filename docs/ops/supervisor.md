@@ -28,7 +28,7 @@ The Supervisor builds the image on the host. No registry is involved.
 
 ## Files and options
 
-The add-on's configuration folder needs `server.toml`, `ca.crt`, `server.crt` and `server.key`, as [folder.py](../../tools/talk/folder.py) describes them. `address` is the host's fixed address in the home network, `port` is 8770. The firmware has to be built with the same `server.toml` and `ca.crt`. Optional: `persona.txt`, and `home.toml` of [home-assistant.md](home-assistant.md). Its token goes into the option `home_token`, not into a file. From the add-on, Home Assistant is `http://homeassistant:8123`.
+The add-on's configuration folder needs `server.toml`, `ca.crt`, `server.crt` and `server.key`, as [folder.py](../../tools/talk/folder.py) describes them. `address` is the host's fixed address in the home network, `port` is 8770. **Each of these files has to belong to root and have mode 0600, or the server does not start.** A network share usually leaves them readable for all, so run `chmod 600` on them in a terminal of the host after every copy. The firmware has to be built with the same `server.toml` and `ca.crt`. Optional: `persona.txt`, and `home.toml` of [home-assistant.md](home-assistant.md). Its token goes into the option `home_token`, not into a file. From the add-on, Home Assistant is `http://homeassistant:8123`.
 
 They are read at each start, so a change needs a restart. What is wrong is told in the log in Hungarian, without the value.
 

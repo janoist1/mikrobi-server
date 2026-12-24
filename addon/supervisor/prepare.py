@@ -1,7 +1,7 @@
 """From the options and files of the add-on to what the server reads: the private folder.
 
     /data/options.json      written by the Supervisor, 0600 and of root
-    /config/                the owner puts these files there, see docs/ops/supervisor.md
+    /config/                the owner puts these there, 0600 and of root, see docs/ops/supervisor.md
       server.toml  ca.crt  server.crt  server.key       as in tools/talk/folder.py
       persona.txt  home.toml                            optional
     /data/mikrobi/          0700, of USER, all that this server ever writes
@@ -22,10 +22,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from shutil import rmtree
-from stat import S_ISREG
 
 from addon.v1 import homes
 from addon.v1.persona import FILE as PERSONA
+from addon.v1.private import PrivateFileError, read_private
 from mikrobi.identity.principals import Redacted
 from tools.talk import live
 from tools.talk.folder import FILES, HOUSEHOLD, MEMORY, REHEARSAL, Home, device_names, load
@@ -35,6 +35,12 @@ PORT = 8770  # Also in config.yaml. The robot's Host header has it, so both side
 FOLDER, PRIVATE = "mikrobi", "private"
 OPTIONAL = (PERSONA, homes.FILE)
 MAX_BYTES = 65_536
+WRONG = {
+    "FILE": "nem olvasható.",
+    "UNSAFE": "nem sima fájl, nem a rooté, vagy mások is elérhetik. "
+    "Ez kell neki: chown root, majd chmod 600",
+    "SIZE": "túl nagy.",
+}
 SETTINGS = {
     "speech_key": live.SPEECH[0],
     "speech_region": live.SPEECH[1],
@@ -71,18 +77,9 @@ class Prepared(Redacted):
 def _read(path: Path) -> bytes:
     """FileNotFoundError if there is none."""
     try:
-        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except FileNotFoundError:
-        raise
-    except OSError:
-        raise SetupError(f"A(z) {path.name} nem olvasható.") from None
-    with open(descriptor, "rb") as file:
-        if not S_ISREG(os.fstat(descriptor).st_mode):
-            raise SetupError(f"A(z) {path.name} nem sima fájl.")
-        raw = file.read(MAX_BYTES + 1)
-    if len(raw) > MAX_BYTES:
-        raise SetupError(f"A(z) {path.name} túl nagy.")
-    return raw
+        return read_private(path, MAX_BYTES)
+    except PrivateFileError as error:
+        raise SetupError(f"A(z) {path.name} {WRONG[str(error)]}") from None
 
 
 def options(raw: bytes) -> Options:
