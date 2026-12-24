@@ -96,10 +96,17 @@ def test_notes_that_were_never_sent_cost_no_turn() -> None:
     assert notes.settle_usage(noting, 0) and trial.turns_left == talk.TURNS
 
 
-def test_notes_without_a_report_end_the_run_like_a_turn() -> None:
+def test_notes_without_a_report_end_only_the_notes() -> None:
     turns, notes, trial = purse()
     noting = notes.reserve_usage(WHO, ATTEMPT_UNITS)
     assert noting is not None and notes.settle_usage(noting, ATTEMPT_UNITS)
-    assert turns.stopped and trial.over
-    assert turns.reserve_usage(WHO, ATTEMPT_UNITS) is None
-    assert notes.reserve_usage(WHO, ATTEMPT_UNITS) is None
+    assert notes.reserve_usage(WHO, ATTEMPT_UNITS) is None, "no further notes"
+    assert not turns.stopped and trial.turns_left == talk.TURNS - 1
+    asked = 0
+    while (asking := turns.reserve_usage(WHO, TALE_UNITS)) is not None:
+        turns.settle_usage(asking, TALE_UNITS - 1)
+        asked += 1
+    assert asked == (talk.MODEL_UNITS - ATTEMPT_UNITS) // TALE_UNITS >= talk.KEPT, (
+        "its whole reserve"
+    )
+    assert turns.stopped and trial.over and turns.reason == "limit"

@@ -4,6 +4,7 @@ import asyncio
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -45,6 +46,7 @@ def owner(
 ) -> Owner:
     monkeypatch.setattr(folder, "require_unpublished", lambda _: None)  # Starts git. See PR-030.
     monkeypatch.setattr(memory, "on_terminal", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda _: "igen")
     return Owner(tmp_path, capsys)
 
 
@@ -79,14 +81,15 @@ def noted(private: Path) -> None:
 
 
 def test_the_owner_keeps_the_facts(owner: Owner) -> None:
+    today = datetime.now(ZoneInfo(ZONE)).date().isoformat()
     assert "még semmit" in owner.does("list", fails=True)
     assert not (owner.private / folder.MEMORY).exists()
     assert owner.does("add", "Zoé szereti a dínókat.") == "Megjegyeztem.\n"
     assert owner.does("add", "Zoé szereti a dínókat") == "Ez már megvan.\n"
     assert "hosszú" in owner.does("add", "a" * 500, fails=True)
-    assert "1. Zoé szereti a dínókat\n" in owner.does("list")
+    assert f"1. Zoé szereti a dínókat ({today})\n" in owner.does("list")
     owner.does("change", "1", "Zoé a sárkányokat szereti")
-    assert "1. Zoé a sárkányokat szereti\n" in owner.does("list")
+    assert f"1. Zoé a sárkányokat szereti ({today})\n" in owner.does("list")
     owner.does("delete", "fact", "1")
     assert "Zoé" not in owner.does("list")
     for wrong in (("change", "1", "x"), ("delete", "fact", "1"), ("delete", "note", "1")):
@@ -120,6 +123,28 @@ def test_the_owner_reads_and_deletes_what_was_said(
     monkeypatch.setattr("builtins.input", lambda _: "igen")
     owner.does("delete", "all")
     assert "Zoé" not in owner.does("list")
+
+
+def test_a_delete_tells_its_reach_and_asks(owner: Owner, monkeypatch: pytest.MonkeyPatch) -> None:
+    day = talked(owner.private, "Zoé szereti a dínókat.", "Másik dolog.", "Zoé dínókat szereti?")
+    noted(owner.private)
+    owner.does("add", "Zoé szereti a dínókat")
+    before = owner.does("list")
+    for what, reach in (
+        (("fact", "1"), "2 forduló és 3 rövid emlék"),
+        (("note", "2"), "0 forduló és 1 rövid emlék"),
+        (("turn", day, "2"), "1 forduló és 3 rövid emlék"),
+        (("day", day), "3 forduló és 3 rövid emlék"),
+        (("all",), "3 forduló és 3 rövid emlék"),
+    ):
+        for answer in ("", "nem", "IGEN"):
+            monkeypatch.setattr("builtins.input", lambda _, answer=answer: answer)
+            shown = owner.does("delete", *what, fails=True)
+            assert reach in shown and "Nem törlődött semmi." in shown
+    assert owner.does("list") == before
+    monkeypatch.setattr("builtins.input", lambda _: "igen")
+    owner.does("delete", "fact", "1")
+    assert f"{day}, forduló: 1" in owner.does("list")
 
 
 def test_what_is_refused(

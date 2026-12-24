@@ -31,7 +31,7 @@ from tests.integration.v1.test_talk import BYE, again, scripted, turn
 pytestmark = pytest.mark.asyncio
 PLACE = Place("h1", "h1d1")
 KEEP, DROP = "Jegyezd meg, hogy Zoé szereti a dínókat.", "Felejtsd el, hogy Zoé szereti a dínókat!"
-FACT = f"{FACTS}\n- Zoé szereti a dínókat"
+FACT = f"{FACTS}\n- ma: Zoé szereti a dínókat"
 TOLD = f"Kérdés: {QUESTION}\nVálasz: {ANSWER}"
 DAY_MS = 86_400_000
 
@@ -93,7 +93,7 @@ async def test_the_other_household_hears_nothing_of_it(
         await room.connect(other)
         await turn(room, robot)
         await turn(room, other)
-        assert FORGOTTEN[Forgotten.UNKNOWN] in captions(other)
+        assert FORGOTTEN[Forgotten.UNKNOWN] in " ".join(captions(other))
         await turn(room, other)
         assert prompts[0].context == ""
     async with lab(loopback_tls, monkeypatch, providers=scripted(prompts), data=data) as room:

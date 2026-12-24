@@ -44,7 +44,7 @@ USAGE = """Használat a repó mappájából: .venv/bin/python -m tools.talk.memo
   delete day <ÉÉÉÉ-HH-NN>       egy egész nap az emlékeivel
   delete all                    minden, a megjegyzendők és a feltett találós kérdések is
 
-A futó szerver magánál tartja a fájlt, ezért előbb állítsd le (Ctrl-C). Törlés után a nap emlékei a
+Törlés előtt kiírja, hány fordulót és emléket érint, és rákérdez. A futó szerver magánál tartja a fájlt, ezért előbb állítsd le (Ctrl-C). Törlés után a nap emlékei a
 megmaradt fordulókból készülnek el újra, a következő éles futáskor."""
 REJECTED = {
     "EMPTY": "Ebben nincs megjegyezhető szöveg.",
@@ -97,7 +97,7 @@ class Desk:
     async def _list(self) -> None:
         print("Amit a család kért megjegyezni:")
         for fact in self._context.facts:
-            show(f"  {fact.n}. {fact.text}")
+            show(f"  {fact.n}. {fact.text} ({fact.day})")
         if not self._context.facts:
             print("  (semmi)")
         notes = await self._context.notes(self._place)
@@ -123,22 +123,33 @@ class Desk:
 
     async def _delete(self, what: list[str]) -> None:
         context, place = self._context, self._place
+        notes = await context.notes(place)
         match what:
             case ["fact", number]:
-                _require(await context.delete_fact(_number(number)))
+                facts = [fact for fact in context.facts if fact.n == _number(number)]
+                _require(facts)
+                reach = await context.reach(facts[0].text)
+                _confirm(reach.turns, reach.notes)
+                await context.delete_fact(facts[0].n)
             case ["note", number]:
-                _require(await context.delete_note(place, _number(number)))
+                _require([note for note in notes if note.n == _number(number)])
+                _confirm(0, 1)
+                await context.delete_note(place, _number(number))
             case ["turn", day, number]:
                 turns = await self._memory.read(_date(day))
                 chosen = turns[_number(number) - 1 :][:1]
                 _require(chosen)
+                _confirm(1, sum(note.day == day for note in notes))
                 await context.delete_turn(place, day, chosen[0].id)
             case ["day", day]:
-                _require(await self._memory.read(_date(day)))
+                turns = await self._memory.read(_date(day))
+                _require(turns)
+                _confirm(len(turns), sum(note.day == day for note in notes))
                 await context.delete_day(place, day)
             case ["all"]:
-                if input("Minden törlődik, végleg. Ha biztos, írd be, hogy igen: ") != "igen":
-                    raise Stop("Nem törlődött semmi.")
+                print("Minden törlődik, a megjegyzendők és a feltett találós kérdések is.")
+                days = [await self._memory.read(day) for day in await self._memory.days()]
+                _confirm(sum(map(len, days)), len(notes))
                 await context.delete_everything()
             case _:
                 raise Stop(USAGE)
@@ -148,6 +159,12 @@ class Desk:
 def _require(found: object) -> None:
     if not found:
         raise Stop("Ilyen nincs.")
+
+
+def _confirm(turns: int, notes: int) -> None:
+    print(f"Végleg törlődik: {turns} forduló és {notes} rövid emlék.")
+    if input("Ha biztos, írd be, hogy igen: ") != "igen":
+        raise Stop("Nem törlődött semmi.")
 
 
 def _number(text: str) -> int:

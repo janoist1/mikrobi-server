@@ -30,6 +30,14 @@ type Context = tuple[Exchange, ...]
 type Turns = tuple[tuple[int, Exchange | None], ...]
 
 
+BLANK = Exchange("", "")
+
+
+def blank(context: Context) -> Context:
+    """The conversation goes on, but nobody knows any more what was said."""
+    return tuple(BLANK for _ in context)
+
+
 def fitting(entries: list[Exchange | None]) -> int:
     """How many of the last entries are inside both limits. A gap counts as an empty one."""
     size = 0
@@ -92,6 +100,17 @@ class Record(Redacted):
     turns: Turns
     marks: Mapping[int, int]
 
+    def blank(self) -> "Record":
+        return Record(
+            self.scope,
+            self.settled,
+            self.ended_us,
+            self.active_us,
+            blank(self.inherited),
+            tuple((number, text and BLANK) for number, text in self.turns),
+            self.marks,
+        )
+
     def restore(self, turn: int) -> tuple[Context, int]:
         """RES-3: exactly the turns up to the offered one, after what the session resumed.
 
@@ -130,6 +149,11 @@ class Records:
 
     def forget(self, dead: Callable[[Record], bool]) -> None:
         self._by_sid = {sid: old for sid, old in self._by_sid.items() if not dead(old)}
+
+    def blank(self, scope: Scope) -> None:
+        self._by_sid = {
+            sid: old.blank() if old.scope == scope else old for sid, old in self._by_sid.items()
+        }
 
     def expire(self, now: int) -> None:
         self.forget(lambda record: now - record.ended_us > WINDOW_US)

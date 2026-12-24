@@ -67,6 +67,9 @@ farewell it gets nothing of the turn itself either, whatever is remembered later
 below the mark gets exactly the turns up to the offered one. The latest mark at or below
 the offer counts. Call it before or in the step in which the turn's end is committed.
 
+forget() blanks all text of the scope up to now, in this session and in every record, also for
+an offer below a mark and also after the end. The turns stay, so an offer is still accepted.
+
 follow(present) dates the record. present() gives the activity of the live conversation,
 and a new object once that one has ended. The text of a record is as old as the last
 activity of its own conversation: that of a lower offer ended at the next mark, and what an

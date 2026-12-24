@@ -33,7 +33,7 @@ async def test_a_fact_belongs_to_the_household_and_stays(home: Home) -> None:
         assert run.ours.block(ONE) == ""
         assert await run.ours.add(f"  {DINO}. ") == (True, DINO)
         assert await run.ours.add("zoe szereti a dinokat!") == (False, "zoe szereti a dinokat")
-        assert run.ours.block(ONE) == run.ours.block(TWO) == f"{FACTS}\n- {DINO}"
+        assert run.ours.block(ONE) == run.ours.block(TWO) == f"{FACTS}\n- ma: {DINO}"
         assert run.others.facts == [] and run.others.block(OTHER) == ""
     async with home.start() as run:
         ((fact,), others) = run.ours.facts, run.others.facts
@@ -41,7 +41,7 @@ async def test_a_fact_belongs_to_the_household_and_stays(home: Home) -> None:
         assert not await run.others.delete_fact(fact.n)
         assert not await run.others.change(fact.n, "más")
         assert await run.ours.change(fact.n, "Zoé a sárkányokat szereti")
-        assert run.ours.block(ONE) == f"{FACTS}\n- Zoé a sárkányokat szereti"
+        assert run.ours.block(ONE) == f"{FACTS}\n- ma: Zoé a sárkányokat szereti"
         assert await run.ours.delete_fact(fact.n) and not await run.ours.delete_fact(fact.n)
         assert run.ours.block(ONE) == ""
     async with home.start() as run:
@@ -83,7 +83,7 @@ async def test_the_notes_get_the_rest_of_the_room(home: Home) -> None:
         block = run.ours.block(ONE)
         assert BLOCK_BYTES - 150 < json_bytes(block) <= BLOCK_BYTES
         facts, notes = block.split(f"\n{NOTES}\n")
-        assert facts == f"{FACTS}\n- {DINO}"
+        assert facts == f"{FACTS}\n- ma: {DINO}"
         told = [line.split(" ő")[0] for line in notes.splitlines()]
         assert told[0] == "- 12 napja: 0/0" and "- tegnap: 11/1" in told
         assert all(any(f": {day}/0" in line for line in told) for day in range(12))
@@ -99,7 +99,8 @@ async def test_the_notes_get_the_rest_of_the_room(home: Home) -> None:
 
 def test_when_two_texts_say_the_same() -> None:
     assert says("Tudod, a dinókat nagyon szereti ám Zoé!", DINO)
-    assert says("Zoénak mondtam: szeretem a dínókat", DINO)
+    assert says("Mondtam Zoé, szeretem a dínókat", DINO)
+    assert not says("Zoénál holnap", "Zoé hol"), "short words are whole"
     assert not says("Zoé szereti a spenótot", DINO)
     assert not says("", DINO) and not says(DINO, "az a") and not says(DINO, "")
 
@@ -144,6 +145,8 @@ async def test_a_note_that_says_it_goes_too(home: Home) -> None:
         run.say("a", "A húgomnak dínós a kedvenc pólója.")
         home.later(1)
         await run.ours.digest(Model("Zoé szereti a dínókat.", "Zoé pólót kapott."))
+        assert await run.ours.forget(DINO) is Forgotten.UNKNOWN, "only a note says it"
+        await run.ours.add(DINO)
         assert await run.ours.forget(DINO) is Forgotten.DONE
         assert await run.notes() == [(DAY, "Zoé pólót kapott.")]
         assert "dínó" not in run.ours.block(ONE)
@@ -157,13 +160,14 @@ async def test_forgetting_takes_only_what_was_meant(home: Home) -> None:
         for text in texts:
             await run.ours.add(text)
         run.say("a", "Zoé itt van.")
-        for unclear in ("a dínókat", "Zoé szereti", "ez az"):
+        for unclear in ("a dínókat", "Zoé szereti"):
             assert await run.ours.forget(unclear) is Forgotten.UNCLEAR
+        assert await run.ours.forget("ez az") is Forgotten.UNKNOWN
         assert await run.ours.forget("Zoé szereti a spenótot") is Forgotten.UNKNOWN
         assert [fact.text for fact in run.ours.facts] == texts
         assert await run.ours.forget("Zoé") is Forgotten.DONE, "the very words of one fact"
         assert await run.turns() == ["a"], "one word is no statement"
-        assert await run.ours.forget("Zoénak tetszenek, szereti a dínókat") is Forgotten.DONE
+        assert await run.ours.forget("Zoé nagyon szereti a dínókat") is Forgotten.DONE
         assert [fact.text for fact in run.ours.facts] == [*texts[1:3], texts[4]]
 
 

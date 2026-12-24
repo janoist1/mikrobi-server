@@ -527,6 +527,7 @@ critical_patterns = [
     "mikrobi.identity", "mikrobi.storage", "zlib.compress", "zlib.decompress",
 ]
 "mikrobi.memory.context" = [
+    "asyncio.Event", "asyncio.Task", "asyncio.get_running_loop",
     "collections.abc.Callable", "collections.abc.Coroutine", "collections.abc.Iterable",
     "collections.abc.Mapping", "collections.deque", "dataclasses.dataclass", "datetime.datetime",
     "datetime.timedelta", "enum.StrEnum", "json.dumps", "mikrobi.__init__", "mikrobi.identity",

@@ -11,6 +11,7 @@ from mikrobi.metrics.trace import Trace
 from mikrobi.sessions.core.ports import Clock, Effect, Frame, Socket, wait_until
 from mikrobi.sessions.core.session import Session
 from mikrobi.sessions.resume.records import (
+    BLANK,
     MAX_BYTES,
     WINDOW_US,
     Activity,
@@ -21,6 +22,7 @@ from mikrobi.sessions.resume.records import (
     Offer,
     Record,
     Records,
+    blank,
     fitting,
     plan_jobs,
 )
@@ -170,6 +172,17 @@ class Owner:
         self._put(turn, None if farewell else self._turns.get(turn))
         self._writable = turn + farewell
         return True
+
+    def forget(self) -> None:
+        """Blank all text so far, whichever turn an offer names. Also after the end.
+
+        The turns themselves stay, so the conversation can be resumed without its text.
+        """
+        self._turns = {number: text and BLANK for number, text in self._turns.items()}
+        self._carried = blank(self._carried)
+        if self._inherited is not None:
+            self._inherited = blank(self._inherited)
+        self._owners._records.blank(self.scope)
 
     def jobs(self, store: DurableJobs) -> JobPlan:
         """Compare with the offer only if it was accepted, otherwise rediscover everything."""

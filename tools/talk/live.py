@@ -43,9 +43,10 @@ Before a request the largest reserve must still be free, so MODEL_UNITS are neve
 run ends when it is not.
 
 The reserve bounds money only while the gateway keeps to max_tokens and reports what it
-used. So the first request without an accepted report inside the reserve ends the whole
-run, also if a cancel or a failure cut the report off. The requests of turns never overlap, so
-the run is for one talking robot at a time. What stays open is that one request, or two if one
+used. So the first request of a turn without an accepted report inside the reserve ends the whole
+run, also if a cancel or a failure cut the report off. One for notes books its whole reserve and
+ends only the notes. The turns go on as long as the rest can pay for them. The requests of turns
+never overlap, so the run is for one talking robot at a time. What stays open is that one request, or two if one
 for notes ran beside it: each can cost more than its 0.108 EUR by an unknown amount. Here it
 ends after 60 s at the latest, but nobody can prove that the provider stops then too.
 
@@ -168,9 +169,10 @@ def settings(source: Mapping[str, str]) -> Settings:
 class Purse:
     """What the model may cost, as the gateway's Account. See the package text.
 
-    Inv: at most one open request of a turn, and one aside. After one without an accepted report
-    no other is sent and no turn starts. The gateway books the whole reserve for such a request, so a report
-    of exactly the reserve counts as none. It stands beside the household and device quotas
+    Inv: at most one open request of a turn, and one aside. After one of a turn without
+    an accepted report no other is sent and no turn starts. After such an aside there is no other
+    aside. The gateway books the whole reserve for such a request, so a report of exactly the
+    reserve counts as none. It stands beside the household and device quotas
     of SV-005 and not on top of them: every household of addon/v1 is synthetic and made for the
     one run, with quotas far above this budget.
     Unmetered: such a request only counts towards REQUESTS. A report above the reserve looks
@@ -190,6 +192,7 @@ class Purse:
         self._aside = 0
         """Units of an open request that is not part of a turn."""
         self._noted = 0
+        self._notes_over = self._unknown = False
 
     def is_current(self, admission: Admission) -> bool:
         """The client asks this for its own bookkeeping only. The fence ends a void session."""
@@ -202,7 +205,7 @@ class Purse:
 
     def reserve_aside(self, units: int) -> Reservation | None:
         """In the place of a turn. Post: KEPT turns are left and can pay for a tale each."""
-        if self.stopped or self._aside or self._trial.turns_left <= KEPT:
+        if self.stopped or self._notes_over or self._aside or self._trial.turns_left <= KEPT:
             return None
         if self._budget.free < units + KEPT * TALE_UNITS:
             return None
@@ -214,18 +217,28 @@ class Purse:
         return reservation
 
     def settle_aside(self, reservation: Reservation, used: int) -> bool:
-        """A request that was never sent gives its turn back."""
+        """A request that was never sent gives its turn back.
+
+        One without a report ends further notes, and no turn while there is money for it.
+        """
         self._aside = 0
         if not used and not self.stopped:
             self._noted -= 1
             self._trial.turns_left += 1
-        return self.settle_usage(reservation, used)
+        if used >= reservation.units:
+            self._unknown = True
+            self._notes_over = self._allowed == 1
+        return self._settle(reservation, used)
 
     def settle_usage(self, reservation: Reservation, used: int) -> bool:
         if used >= reservation.units:
+            self._unknown = True
             self._unreported += 1
             if self._unreported >= self._allowed:
                 self._stop("usage" if self._allowed == 1 else "limit")
+        return self._settle(reservation, used)
+
+    def _settle(self, reservation: Reservation, used: int) -> bool:
         settled = self._ledger.commit(reservation, used)
         if self._budget.free < TALE_UNITS:
             self._stop("limit")  # Or a turn would start that cannot ask any more.
@@ -245,7 +258,7 @@ class Purse:
             recognized_ms=(RECOGNIZED_US - trial.recognized_us_left) // 1_000,
             synthesized_chars=SYNTHESIZED_CHARS - trial.synthesized_chars_left,
             # The reserve of a request without a report is no upper bound of what it cost.
-            model_units="unknown" if self._unreported or self._budget.reserved else used,
+            model_units="unknown" if self._unknown or self._budget.reserved else used,
         )
 
 

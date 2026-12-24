@@ -178,3 +178,4 @@ async def listening(
             await server.shutdown(CLOSE_S)
             expiry.cancel()
             await wait({expiry, digesting})
+            await homes.settled()

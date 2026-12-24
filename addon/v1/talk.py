@@ -155,7 +155,12 @@ def open_talk(
     )
     if family is not None:
         place = Place.of(scope)
+
+        def forgot() -> None:
+            talk.forget()
+            owner.forget()
+
         talk.history.about = lambda room: family.block(place, room)
-        talk.command = commands(family, talk.forget)
+        talk.command = commands(family, forgot)
     _recall(talk, owner)
     return talk if trial is None else Budgeted(talk, trial)

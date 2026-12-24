@@ -141,19 +141,21 @@ class Memory:
 
         return await self._store.run(self._place, work)
 
-    async def delete_saying(self, says: Callable[[str], bool]) -> bool:
-        """All turns whose question and answer together say it. False if there is none.
+    async def saying(self, says: Callable[[SpokenTurn], bool]) -> list[str]:
+        """The day of each such turn, oldest first. `says` runs on the thread of the store."""
 
-        `says` runs on the thread of the store.
-        """
+        def work(rows: Rows) -> list[str]:
+            return [day for day in stored_days(rows) for turn in read_day(rows, day) if says(turn)]
 
-        def said(turn: SpokenTurn) -> bool:
-            return says(f"{turn.question} {turn.answer}")
+        return await self._store.run(self._place, work)
+
+    async def delete_saying(self, says: Callable[[SpokenTurn], bool]) -> bool:
+        """False if there is no such turn. `says` runs on the thread of the store too."""
 
         def work(rows: Rows) -> bool:
-            return any([_keep(rows, day, lambda turn: not said(turn)) for day in stored_days(rows)])
+            return any([_keep(rows, day, lambda turn: not says(turn)) for day in stored_days(rows)])
 
-        self._forget(said)
+        self._forget(says)
         return await self._store.run(self._place, work)
 
     async def delete_day(self, day: str) -> None:
@@ -202,7 +204,10 @@ def stored_days(rows: Rows) -> list[str]:
 
 
 def _keep(rows: Rows, day: str, kept: Callable[[SpokenTurn], bool]) -> bool:
-    """Delete the other turns, and the notes that were made of that day. False if all are kept."""
+    """Delete the other turns, and the notes that were made of that day. False if all are kept.
+
+    Without its row in `digests` the day is as one that never had notes.
+    """
     archived, plain = _archived(rows, day), _plain(rows, day)
     gone = [turn.id for turn in plain if not kept(turn)]
     left = [turn for turn in archived if kept(turn)]
@@ -212,11 +217,8 @@ def _keep(rows: Rows, day: str, kept: Callable[[SpokenTurn], bool]) -> bool:
         rows.delete("turns", "id = ?", id)
     if len(left) < len(archived):
         _put(rows, day, left)
-    rows.delete("notes", "day = ?", day)
-    if left or len(gone) < len(plain):
-        rows.update("digests", {"attempts": 0, "done": 0}, "day = ?", day)
-    else:
-        rows.delete("digests", "day = ?", day)
+    for table in ("notes", "digests"):
+        rows.delete(table, "day = ?", day)
     return True
 
 

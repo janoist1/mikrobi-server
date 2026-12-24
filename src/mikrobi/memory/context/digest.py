@@ -68,9 +68,18 @@ def parsed(answer: str) -> list[str]:
 
 
 async def make(
-    store: Store, place: Place, day: str, ask: Ask, known: Callable[[str], bool]
+    store: Store,
+    place: Place,
+    day: str,
+    ask: Ask,
+    known: Callable[[str], bool],
+    valid: Callable[[], bool],
 ) -> None:
-    """Pre: the day is due. `known` tells what a fact says already."""
+    """Pre: the day is due. `known` tells what a fact says already.
+
+    `valid` turns false once anything was deleted, whatever it was. The model may have put
+    together what no turn says alone. It runs on the thread of the store.
+    """
 
     def start(rows: Rows) -> list[SpokenTurn]:
         if not rows.update("digests", {"done": 0}, "day = ?", day):
@@ -87,8 +96,8 @@ async def make(
     notes = [note for note in parsed(answer) if not known(note)][:NOTES]
 
     def finish(rows: Rows) -> None:
-        if read_day(rows, day) != turns:
-            return  # Something was deleted. The day is still due, without it.
+        if not valid() or read_day(rows, day) != turns:
+            return  # The day is still due, without what was deleted.
         rows.delete("notes", "day = ?", day)
         for rank, text in enumerate(notes):
             rows.insert("notes", day=day, rank=rank, text=text)

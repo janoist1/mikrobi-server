@@ -36,6 +36,11 @@ class Families:
     def spoken(self) -> None:
         self._spoken_at = self._clock.now
 
+    async def settled(self) -> None:
+        """Every deletion that a cancelled turn began is over."""
+        for context in self._contexts.values():
+            await context.settled()
+
     async def digest(self, ask: Ask | None, talking: Callable[[], bool]) -> None:
         """Until cancelled. Without `ask`, as with the doubles, no day is ever digested.
 

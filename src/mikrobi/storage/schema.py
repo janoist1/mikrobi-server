@@ -57,6 +57,7 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
             n INTEGER PRIMARY KEY AUTOINCREMENT,
             household TEXT NOT NULL,
             device TEXT NOT NULL,
+            day TEXT NOT NULL,
             text TEXT NOT NULL
         ) STRICT
         """,

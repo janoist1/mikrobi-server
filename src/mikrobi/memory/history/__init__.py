@@ -9,6 +9,7 @@
     await memory.days()                   # for SV-060 and the admin pages, oldest first
     await memory.read(day)
     await memory.delete_turn(day, id)     # and delete_saying(says), delete_day(day), delete_all()
+    await memory.saying(says)             # the days of the turns that delete_saying() takes
 
 Preconditions
     `zone` is the time zone of the household and `utc_ms` its clock. Both decide the day only.
