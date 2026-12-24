@@ -8,7 +8,7 @@
 
     await memory.days()                   # for SV-060 and the admin pages, oldest first
     await memory.read(day)
-    await memory.delete_turn(day, id)     # and delete_day(day), delete_all()
+    await memory.delete_turn(day, id)     # and delete_saying(says), delete_day(day), delete_all()
 
 Preconditions
     `zone` is the time zone of the household and `utc_ms` its clock. Both decide the day only.
@@ -23,6 +23,8 @@ Invariants
     the first turn of a day. A crash leaves it either as it was or compressed.
     A deleted turn never comes back, not even if its answer goes on playing.
 Postconditions
-    A delete is on the disk when it returns. Its turns are gone from recent() at once.
+    A delete is on the disk when it returns. Its turns are gone from recent() at once, and in
+    the same transaction the notes that SV-060 made of their day. With a Context of SV-060 in
+    the process call its deletes, because it has those notes in memory.
     A lost write is reported by the store, and recent() still has the turn until a restart.
 """

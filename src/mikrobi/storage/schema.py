@@ -51,4 +51,35 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         ) STRICT
         """,
     ),
+    (  # SV-060. Facts have a place without a device. `rank` 0 is the most important note of a day.
+        """
+        CREATE TABLE facts (
+            n INTEGER PRIMARY KEY AUTOINCREMENT,
+            household TEXT NOT NULL,
+            device TEXT NOT NULL,
+            text TEXT NOT NULL
+        ) STRICT
+        """,
+        """
+        CREATE TABLE notes (
+            n INTEGER PRIMARY KEY AUTOINCREMENT,
+            household TEXT NOT NULL,
+            device TEXT NOT NULL,
+            day TEXT NOT NULL,
+            rank INTEGER NOT NULL,
+            text TEXT NOT NULL
+        ) STRICT
+        """,
+        "CREATE INDEX notes_by_day ON notes (household, device, day)",
+        """
+        CREATE TABLE digests (
+            household TEXT NOT NULL,
+            device TEXT NOT NULL,
+            day TEXT NOT NULL,
+            attempts INTEGER NOT NULL,
+            done INTEGER NOT NULL,
+            PRIMARY KEY (household, device, day)
+        ) STRICT
+        """,
+    ),
 )

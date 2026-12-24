@@ -1,0 +1,42 @@
+"""SV-060 family context interface 1. What a household asked for, and short notes on its days.
+
+    context = await known(store, household, memories)   # one per household, memories by place
+
+    context.block(place)                 # facts and notes for the prompt of that robot, or ""
+    await context.add(text)              # a fact. change(n, text) and delete_fact(n) by number
+    await context.forget(text)           # what facts, turns and notes say it
+    await context.digest(ask)            # make the notes of one finished day, if one is due
+    await context.again(place, day)      # have the notes of that day made anew
+
+    command = commands(context, forgot)  # "jegyezd meg, hogy ...", "felejtsd el, hogy ..."
+    command(text)                        # None, or the work that ends with what to say
+
+Preconditions
+    `memories` has the Memory of every robot of the household and of nobody else.
+    A process that has a Context deletes turns, days and everything through it.
+    digest() runs once at a time.
+Invariants
+    A fact belongs to the household and is told to all of its robots. Turns and notes belong
+    to one robot. Nothing here can name another household.
+    A fact is only what somebody asked to be kept, by voice or as the owner. What the model
+    writes becomes a note, never a fact.
+    All facts fit into FACTS_BYTES, so each one is in every prompt. One more is refused.
+    block() never waits, is at most BLOCK_BYTES of JSON and says that it is data. The notes
+    get what the facts leave: the first note of each day before the second of any, then the
+    newest. It has notes of the last TOLD_DAYS days. Older ones stay in the store.
+Digests
+    A day is due once it is over at the household, if it is one of the last MADE_DAYS or was
+    asked for again. The newest is first. It has at most NOTES notes.
+    The notes and the mark that the day is done are one transaction, so a finished day is
+    never paid for again. Each request is counted before it is sent, and a day gets at most
+    ATTEMPTS. `ask` raises Refused if it has sent nothing, and that does not count.
+    Notes are dropped if the turns of the day have changed while the model wrote.
+Deletion
+    Whatever deletes a turn deletes all notes of its day in the same transaction, whoever made
+    them out of what. If turns of the day are left, its notes are made anew from those.
+    Deleting a fact also deletes each stored turn and note that says it: all its words but the
+    little ones, in any order and with other endings. The fact goes last, so after a failure
+    it is still listed and can be deleted again. A fact of one word deletes only itself.
+    A statement in quite other words, or one that several turns make only together, is not found.
+    A fact is corrected with change(), which deletes nothing else.
+"""

@@ -123,32 +123,41 @@ class Memory:
             older = self._older
         return tuple((turn.question, turn.answer) for turn in (*older, *heard))
 
-    async def days(self) -> list[str]:
-        def work(rows: Rows) -> list[str]:
-            return sorted(
-                {str(day) for table in ("turns", "days") for (day,) in rows.select(table, "day")}
-            )
+    def today(self) -> str:
+        return self._days(self._utc_ms())[0]
 
-        return await self._store.run(self._place, work)
+    async def days(self) -> list[str]:
+        return await self._store.run(self._place, stored_days)
 
     async def read(self, day: str) -> list[SpokenTurn]:
-        return await self._store.run(self._place, lambda rows: _read(rows, day))
+        return await self._store.run(self._place, lambda rows: read_day(rows, day))
 
     async def delete_turn(self, day: str, id: str) -> bool:
         """False if that day has no such turn."""
         self._forget(lambda turn: turn.id == id)
 
         def work(rows: Rows) -> bool:
-            if rows.delete("turns", "day = ? AND id = ?", day, id):
-                return True
-            archived = _archived(rows, day)
-            kept = [turn for turn in archived if turn.id != id]
-            if len(kept) == len(archived):
-                return False
-            _put(rows, day, kept)
-            return True
+            return _keep(rows, day, lambda turn: turn.id != id)
 
         return await self._store.run(self._place, work)
+
+    async def delete_saying(self, says: Callable[[str], bool]) -> bool:
+        """All turns whose question and answer together say it. False if there is none.
+
+        `says` runs on the thread of the store.
+        """
+
+        def other(turn: SpokenTurn) -> bool:
+            return not says(f"{turn.question} {turn.answer}")
+
+        gone = [id for id, turn in self._recent.items() if not other(turn)]
+        for id in gone:
+            del self._recent[id]
+
+        def work(rows: Rows) -> bool:
+            return any([_keep(rows, day, other) for day in stored_days(rows)])
+
+        return await self._store.run(self._place, work) or bool(gone)
 
     async def delete_day(self, day: str) -> None:
         self._forget(lambda turn: self._days(turn.at_ms)[0] == day)
@@ -164,7 +173,7 @@ class Memory:
 
     async def _delete(self, where: str, *values: str) -> None:
         def work(rows: Rows) -> None:
-            for table in ("turns", "days"):
+            for table in ("turns", "days", "notes", "digests"):
                 rows.delete(table, where, *values)
 
         await self._store.run(self._place, work)
@@ -191,10 +200,37 @@ def _archived(rows: Rows, day: str) -> list[SpokenTurn]:
     return turns
 
 
-def _read(rows: Rows, day: str) -> list[SpokenTurn]:
+def stored_days(rows: Rows) -> list[str]:
+    return sorted({str(day) for table in ("turns", "days") for (day,) in rows.select(table, "day")})
+
+
+def _keep(rows: Rows, day: str, kept: Callable[[SpokenTurn], bool]) -> bool:
+    """Delete the other turns, and the notes that were made of that day. False if all are kept."""
+    archived, plain = _archived(rows, day), _plain(rows, day)
+    gone = [turn.id for turn in plain if not kept(turn)]
+    left = [turn for turn in archived if kept(turn)]
+    if not gone and len(left) == len(archived):
+        return False
+    for id in gone:
+        rows.delete("turns", "id = ?", id)
+    if len(left) < len(archived):
+        _put(rows, day, left)
+    rows.delete("notes", "day = ?", day)
+    if left or len(gone) < len(plain):
+        rows.update("digests", {"attempts": 0, "done": 0}, "day = ?", day)
+    else:
+        rows.delete("digests", "day = ?", day)
+    return True
+
+
+def _plain(rows: Rows, day: str) -> list[SpokenTurn]:
+    found = rows.select("turns", COLUMNS, "day = ?", day, tail="ORDER BY n")
+    return [_turn(*row) for row in found]
+
+
+def read_day(rows: Rows, day: str) -> list[SpokenTurn]:
     """An archived day has later turns too if the clock was set back."""
-    later = rows.select("turns", COLUMNS, "day = ?", day, tail="ORDER BY n")
-    return _archived(rows, day) + [_turn(*row) for row in later]
+    return _archived(rows, day) + _plain(rows, day)
 
 
 def _put(rows: Rows, day: str, turns: list[SpokenTurn]) -> None:
@@ -207,5 +243,5 @@ def _put(rows: Rows, day: str, turns: list[SpokenTurn]) -> None:
 def _archive(rows: Rows, limit: str) -> None:
     for (found,) in rows.select("turns", "DISTINCT day", "day < ?", limit):
         day = str(found)
-        _put(rows, day, _read(rows, day))
+        _put(rows, day, read_day(rows, day))
         rows.delete("turns", "day = ?", day)
