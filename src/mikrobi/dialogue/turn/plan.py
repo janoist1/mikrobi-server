@@ -106,6 +106,10 @@ class Modes:
         tale = told(question, [exchanges[at] for at in _talked(exchanges)])
         return self._tale(GO_ON.format(told=excerpt(tale))) if tale else None
 
+    def refused(self, plan: Plan) -> None:
+        """Nobody may be asked for this answer, so all stays as it was, but for the tempo."""
+        if plan.game:
+            self.game.skip()
+
     def _tale(self, note: str) -> Plan:
-        self.game.end()
         return Plan(self.tempo.style(tale=True), tale=True, note=note)

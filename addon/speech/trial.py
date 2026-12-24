@@ -24,8 +24,13 @@ class Allowance(Protocol):
     """What talk.py and the meters ask before a provider is paid. Trial is that of one run."""
 
     @property
-    def over(self) -> bool:
+    def closed(self) -> bool:
         """No turn may start."""
+        ...
+
+    @property
+    def may_ask(self) -> bool:
+        """A turn that has started may ask the model. If not, it says the notice in its place."""
         ...
 
     def start_turn(self) -> None: ...
@@ -41,8 +46,8 @@ class Allowance(Protocol):
         ...
 
     def notice(self) -> str | None:
-        """What to say in place of a turn that may not start, with the money for it. None says
-        nothing."""
+        """What to say in place of a turn that may not start, or of the model's answer, with the
+        money for it. None says nothing."""
         ...
 
 
@@ -95,6 +100,14 @@ class Trial:
             or self._clock.now >= self._until
             or min(self.turns_left, self._audio, self.synthesized_chars_left) < 1
         )
+
+    @property
+    def closed(self) -> bool:
+        return self.over
+
+    @property
+    def may_ask(self) -> bool:
+        return True
 
     def start_turn(self) -> None:
         self.turns_left -= 1

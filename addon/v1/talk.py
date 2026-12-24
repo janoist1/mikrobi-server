@@ -7,8 +7,10 @@ As addon/speech/path.py. Its Speech starts its turns itself, and here the adapte
 
 Invariants
     A turn is charged before it asks a provider. Audio and text are charged on their way to one.
-    Once the trial is over a new turn ends with cancel(timeout) and asks nobody, or it says the
+    Once the trial is closed a new turn ends with cancel(timeout) and asks nobody, or it says the
     notice of the trial and nothing else. A turn that runs already may use what is left.
+    Before that the trial may refuse the model alone (SV-077). Then a turn listens as always, and
+    says the notice only where it would have asked the model.
     A turn is otherwise the one of SV-017 itself, so nothing that the adapter tells it is lost.
 """
 
@@ -65,6 +67,7 @@ class Budgeted:
     def __init__(self, talk: Dialogue[Segment], trial: Allowance) -> None:
         self._talk = talk
         self._trial = trial
+        talk.refusal = lambda: None if trial.may_ask else trial.notice() or ""
 
     @property
     def conversation(self) -> int:
@@ -86,7 +89,7 @@ class Budgeted:
         return Refused() if words is None else Notice(self._talk, wire, None, words)
 
     def _charged(self) -> bool:
-        if self._trial.over:
+        if self._trial.closed:
             return False
         self._trial.start_turn()
         return True

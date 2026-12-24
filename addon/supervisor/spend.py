@@ -12,15 +12,19 @@ tokens in and 25 out. Whoever chooses a dearer model makes the limit wrong.
 Invariants
     A charge comes before the provider gets what it pays for. The charges of a day never exceed
     the limit, whatever reconnects, restarts or runs at the same time.
-    A turn starts only while TURN is left, so that the limit cuts off no tale.
+    The model is asked only while a tale and its voice are left, so that the limit cuts off none.
+    Below TURN, or while the model rests, a turn may still start as long as OWN is left. It listens
+    and says what needs no model, such as a new volume, and pays for both. A turn that would ask
+    the model says why it does not.
     A request to the model is charged with its whole reserve, and what it did not use comes back
     with its report. Without one, as after a cancel, all of it stays charged. That bounds the
     money as long as the gateway keeps to max_tokens.
     NOTICES sentences a day are paid from a part that nothing else can use.
     A day begins at midnight of ZONE. The clock may go back by a day, but the day does not. A day
     that is further ahead came from a wrong clock. Then its sums become those of today.
-    After FAILURES requests in a row that the model did not answer no turn starts for REST_S.
+    After FAILURES requests in a row that the model did not answer none is made for REST_S.
     That is told in other words than the limit.
+    The number of turns counts every turn. Once it is reached none starts.
 What is lost
     The file follows the charges PAUSE_S later, or as fast as the card can write. What came after
     the last write is unknown after a crash, so the next start charges one TURN for it. With a
@@ -73,7 +77,10 @@ def price(used: int, reserve: int) -> int:
 
 
 # A whole tale: a minute of upload with its repetition, the model, and 2,300 characters.
-TURN = 60 * 32_000 * PER_BYTE + price(TALE_UNITS, TALE_UNITS) + SENDS * 2_300 * PER_CHAR
+LISTENING = 60 * 32_000 * PER_BYTE
+ANSWER = price(TALE_UNITS, TALE_UNITS) + SENDS * 2_300 * PER_CHAR
+TURN = LISTENING + ANSWER
+OWN = LISTENING + SENDS * 2_300 * PER_CHAR  # A long answer can be said again.
 
 
 @dataclass(slots=True)
@@ -187,11 +194,21 @@ class Day:
 
     @property
     def over(self) -> bool:
+        """No new turn gets an answer of the model."""
         return self.broken or self._used_up or self.resting
 
     @property
     def _used_up(self) -> bool:
         return self.account.turns >= self.max_turns or self.left < TURN
+
+    @property
+    def closed(self) -> bool:
+        return self.broken or self.account.turns >= self.max_turns or self.left < OWN
+
+    @property
+    def may_ask(self) -> bool:
+        """For a turn that runs, so it is one of the day and has paid for what it heard."""
+        return not self.resting and self.left >= ANSWER
 
     @property
     def resting(self) -> bool:

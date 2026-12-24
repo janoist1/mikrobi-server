@@ -103,6 +103,9 @@ class Dialogue[S: Segment]:
         self.today: Callable[[str], str] = lambda question: ""
         """The date and the time, for the answer to this question."""
         self.look: Look = lambda _: None
+        self.refusal: Callable[[], str | None] = lambda: None
+        """Asked where a turn needs the model. None if it may ask it. Otherwise what to say
+        instead, and with nothing to say the turn fails."""
         self.quiet_at: int | None = None
         self.conversation = 0
         """Grows with each end. Text from before belongs to no later conversation."""
@@ -282,7 +285,7 @@ class Turn[S: Segment]:
                     self._speaker.style = plan.style
                     self._wire.answers(answer.question)
                     return await self._answer(
-                        answer.question, plan, hurry, following, settled=False
+                        answer.question, plan, hurry, following, done=answer.answer
                     )
             return await self._canned(Role.ANSWER, (answer.answer,), following)
         if asks_again(text):
@@ -347,9 +350,21 @@ class Turn[S: Segment]:
         return self._wire.turn_end(Outcome.OK if spoken else Outcome.FAILED, following)
 
     async def _answer(
-        self, question: str, plan: Plan, hurry: int, following: Next, *, settled: bool
+        self,
+        question: str,
+        plan: Plan,
+        hurry: int,
+        following: Next,
+        *,
+        settled: bool = False,
+        done: str = "",
     ) -> str:
+        """`done` tells what a command has done before. It is said only if there is no answer."""
         talk, kind = self._talk, Role.STORY if plan.tale else Role.ANSWER
+        if not settled and (refusal := talk.refusal()) is not None:
+            return await self._refuse(plan, f"{done} {refusal}".strip())
+        if plan.tale:
+            talk.modes.game.end()
         self._wire.reply_begin(kind)
         spoken = talk.history.open(question)
         talk.modes.latest.open(spoken, tale=plan.tale)
@@ -380,6 +395,17 @@ class Turn[S: Segment]:
         if not self._aside:
             talk.modes.played(plan, tags.latest)
         return self._wire.turn_end(Outcome.OK, following)
+
+    async def _refuse(self, plan: Plan, said: str) -> str:
+        """In place of the model. It is no answer, so nothing keeps it or goes on from it."""
+        if not said:
+            raise RuntimeError("the model may not be asked")
+        talk = self._talk
+        talk.modes.refused(plan)
+        talk.history.started = True
+        self._wire.answers("")
+        self._speaker.style = talk.modes.tempo.style(tale=False)
+        return await self._canned(Role.ANSWER, (said,), Next.IDLE)
 
     def _prompt(self, question: str, plan: Plan, facts: str) -> tuple[Prompt, Functions]:
         talk = self._talk

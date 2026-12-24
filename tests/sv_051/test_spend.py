@@ -77,6 +77,31 @@ def test_nothing_goes_beyond_the_limit(wall: Wall) -> None:
     assert day.account.spent <= day.limit
 
 
+def test_our_own_turns_go_on_within_the_limit(wall: Wall) -> None:
+    """They listen and speak, so they cost money too."""
+    day = Day(EURO, 1_000, wall)
+    while day.left >= spend.ANSWER:
+        assert day.synthesize(100)
+    assert day.over and not day.may_ask, "a tale would be cut off"
+    turns = 0
+    while not day.closed:
+        day.start_turn()
+        turns += 1
+        # The longest upload, sent twice, and the longest answer that can be said again.
+        assert day.recognize(SECOND_OF_SPEECH * 60) and day.synthesize(SENDS * 2_300)
+    assert turns >= 1 and day.account.spent <= day.limit - NOTICES * NOTICE
+    assert day.notice() == spend.SPENT
+
+
+def test_a_turn_that_has_listened_may_still_ask(wall: Wall) -> None:
+    day = Day(EURO, 1, wall)
+    while day.left >= TURN + 100 * spend.PER_CHAR:
+        assert day.synthesize(100)
+    day.start_turn()
+    assert day.recognize(SECOND_OF_SPEECH * 60) and day.may_ask
+    assert day.reserve_usage(WHO, TALE_UNITS) and day.synthesize(SENDS * 2_300)
+
+
 def test_a_request_without_a_report_costs_its_reserve(wall: Wall) -> None:
     day = Day(EURO, 9, wall)
     asked = day.reserve_usage(WHO, ATTEMPT_UNITS)
@@ -94,7 +119,7 @@ def test_the_number_of_turns_is_a_limit_too(wall: Wall) -> None:
     for _ in range(2):
         assert not day.over
         day.start_turn()
-    assert day.over and day.notice() == spend.SPENT
+    assert day.over and day.closed and day.notice() == spend.SPENT
 
 
 def test_the_next_day_starts_at_midnight_in_budapest(wall: Wall) -> None:
@@ -187,7 +212,7 @@ async def test_no_turn_starts_while_the_file_cannot_be_written(
         monkeypatch.setattr(spend, "_save", full)
         day.start_turn()
         await until(lambda: day.broken)
-        assert day.over and day.notice() == spend.BROKEN
+        assert day.over and day.closed and day.notice() == spend.BROKEN
         monkeypatch.setattr(spend, "_save", save)
         await until(lambda: not day.over)
     assert [line["event"] for line in said].count("spend_failed") == 1
@@ -240,6 +265,7 @@ def test_a_model_that_does_not_work_is_not_a_spent_day(
         assert not day.over, "too early, or an answer did not count"
     day.answered(False)
     assert day.over and day.resting and day.notice() == spend.DOWN
+    assert not day.closed and not day.may_ask
     assert day.account.notices == 0, "it took the notice of the limit"
     assert day.synthesize(SENDS * len(spend.DOWN))
     now[0] += spend.REST_S
