@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from mikrobi.dialogue.prompt import json_bytes
 from mikrobi.memory.context.digest import (
     ATTEMPTS,
     MADE_DAYS,
@@ -14,7 +15,6 @@ from mikrobi.memory.context.digest import (
     TEXT_BYTES,
     DigestError,
     Refused,
-    json_bytes,
     parsed,
     transcript,
 )

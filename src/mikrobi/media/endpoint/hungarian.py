@@ -31,6 +31,7 @@ SOFTWARE.
 
 from collections.abc import Iterable
 from enum import StrEnum
+from unicodedata import normalize
 
 
 class Kind(StrEnum):
@@ -89,8 +90,26 @@ GREETINGS = frozenset(
 )  # fmt: skip
 
 
+_MARKS = dict.fromkeys(range(0x300, 0x370))
+
+
 def words(text: str) -> tuple[str, ...]:
-    return tuple("".join(c if c.isalnum() or c == "_" else " " for c in text.lower()).split())
+    """A letter and its accent may come as two characters."""
+    text = normalize("NFC", text).lower()
+    return tuple("".join(c if c.isalnum() or c == "_" else " " for c in text).split())
+
+
+def folded(text: str) -> tuple[str, ...]:
+    """The words without accents, about which recognizers are not consistent.
+
+    Not NFKD, which would also take "½" and "m²" apart.
+    """
+    return words(normalize("NFD", text).translate(_MARKS))
+
+
+# What every rule about a plain answer knows, without accents. Each feature adds its own words.
+YES = frozenset(folded("igen ja aha ühüm jó oké ok rendben persze naná hogyne kérem jöhet mehet"))
+NOT = frozenset(folded("ne nem se sem"))
 
 
 def _is_name(word: str, names: frozenset[str]) -> bool:
@@ -120,7 +139,7 @@ def classify(
     names: Iterable[str] = DEFAULT_NAMES,
     quick_phrases: Iterable[str] = QUICK_PHRASES,
 ) -> Kind:
-    """Judge the words so far. Text is NFC and names are single words.
+    """Judge the words so far. Names are single words.
 
     With the default lists no text gets a shorter hold than in the fork.
     """

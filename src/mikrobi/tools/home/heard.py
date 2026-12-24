@@ -9,8 +9,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 
-from mikrobi.media.endpoint.hungarian import words
-from mikrobi.tools.home.devices import Device, Kind, folded, inflects, named
+from mikrobi.media.endpoint.hungarian import NOT, YES, words
+from mikrobi.tools.home.devices import Device, Kind, inflects, named, plain
 from mikrobi.tools.home.speech import numeral
 
 
@@ -34,12 +34,12 @@ class Heard:
 
 
 def _set(text: str) -> frozenset[str]:
-    return frozenset(folded(text).split())
+    return frozenset(plain(text).split())
 
 
 _ALWAYS_NOT = _set("mégse mégsem")
-_NOT = _ALWAYS_NOT | _set(
-    "ne nem se sem nehogy volt ha amikor mikor múlva majd később holnap miután mielőtt"
+_NOT = (
+    NOT | _ALWAYS_NOT | _set("nehogy volt ha amikor mikor múlva majd később holnap miután mielőtt")
 )
 _SPLIT = _set("de és aztán utána hanem")
 _FILL = _set("a az vagyis inkább na jó kérlek légyszi lécci mikrobi robi robot most is")
@@ -107,7 +107,7 @@ _CASES = _set("ra re on en an nál nél val vel cal zal zel tel nel szal")
 def _spelled() -> dict[str, _Number]:
     found = {"masfel": _Number(1.5), "masfelre": _Number(1.5, True), "husszal": _Number(20, True)}
     for number in range(101):
-        form = folded(numeral(number))
+        form = plain(numeral(number))
         for one in (form, f"{form}to") if form.endswith("ket") else (form,):
             found[one] = _Number(number)
             if number != 1:  # "egyre" and "egyen" are other words.
@@ -133,10 +133,10 @@ def _number(word: str) -> _Token:
     """ "21_5" was "21,5"."""
     if word.replace("_", "", 1).isdecimal() and word[0] != "_" and word[-1] != "_":
         return _Number(float(word.replace("_", ".")))
-    if word.startswith("fél") and folded(word) in ("fel", "felre", "felen"):
+    if word.startswith("fél") and plain(word) in ("fel", "felre", "felen"):
         return _HALF if word == "fél" else _HALF_TO
-    plain = folded(word)
-    return plain if word in _NO_NUMBER else _NUMBERS.get(plain, plain)
+    bare = plain(word)
+    return bare if word in _NO_NUMBER else _NUMBERS.get(bare, bare)
 
 
 def _tokens(part: str) -> list[_Token]:
@@ -219,7 +219,7 @@ class _Clause:
             word
             for device in known
             for name in (device.name, *device.aliases)
-            for word in folded(name).split()
+            for word in plain(name).split()
         )
         self.thing = any(_general(word) for word in self.said) or bool(
             named(known, " ".join(self.said))
@@ -340,7 +340,7 @@ def _astray(
 
 def _is_in(device: Device, room: str) -> bool:
     names = (device.name, device.area, *device.aliases)
-    return any(word.startswith(room) for name in names for word in folded(name).split())
+    return any(word.startswith(room) for name in names for word in plain(name).split())
 
 
 def understand(text: str, known: tuple[Device, ...], device: Device) -> Heard:
@@ -376,9 +376,9 @@ _POLITE = _set(
     "köszi köszönöm kösz kérlek légyszi légyszíves légy szíves lécci hát na akkor mikrobi robi "
     "robika robot"
 )
-_YES = _set("igen ja aha ühüm persze jó oké ok rendben naná kérem hogyne szeretném")
+_YES = YES | _set("szeretném")
 _WITH_YES = _set("hogy legyen")
-_NO = _set("nem ne mégse mégsem hagyd dehogy dehogyis")
+_NO = NOT | _set("mégse mégsem hagyd dehogy dehogyis")
 _WITH_NO = _set("kell így inkább most persze hogy jó kérem szeretném")
 
 

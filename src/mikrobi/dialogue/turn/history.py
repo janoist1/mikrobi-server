@@ -2,8 +2,8 @@
 
 from collections import deque
 from collections.abc import Callable
-from json import dumps
 
+from mikrobi.dialogue.prompt import json_bytes
 from mikrobi.sessions.core.ports import Clock
 
 INTERRUPTED = "[félbeszakítva]"
@@ -14,11 +14,6 @@ PRESENT = "Mostani beszélgetés:"
 
 type Recall = Callable[[], tuple[tuple[str, str], ...]]
 """Question and answer of what was said lately, oldest first. It must not wait."""
-
-
-def json_bytes(text: str) -> int:
-    """The size in the gateway's request, where quotes and line breaks are escaped."""
-    return len(dumps(text, ensure_ascii=False).encode())
 
 
 def _short(answer: str) -> str:

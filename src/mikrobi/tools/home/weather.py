@@ -16,7 +16,7 @@ from typing import Any, Protocol
 
 from mikrobi.dialogue.prompt.today import weekday
 from mikrobi.identity.principals import Redacted
-from mikrobi.tools.home.devices import DevicesError, folded, is_entity
+from mikrobi.tools.home.devices import DevicesError, is_entity, plain
 from mikrobi.tools.home.speech import State
 
 DOMAIN = "weather"
@@ -71,7 +71,7 @@ def about(text: str) -> bool:
 
 
 def _about(sentence: str) -> bool:
-    spoken = folded(sentence).split()
+    spoken = plain(sentence).split()
     said = set(spoken)
     if said & _NOT or "mi az a" in " ".join(spoken):  # "Mi az az esernyő?"
         return False

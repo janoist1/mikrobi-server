@@ -1,12 +1,22 @@
 """Text heuristics on original phrases. The rule selection follows the MIT port."""
 
+from typing import Literal
+from unicodedata import normalize
+
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
 from mikrobi.media.endpoint import hungarian
 from mikrobi.media.endpoint.decide import Policy
-from mikrobi.media.endpoint.hungarian import DEFAULT_NAMES, QUICK_PHRASES, Kind, classify
+from mikrobi.media.endpoint.hungarian import (
+    DEFAULT_NAMES,
+    QUICK_PHRASES,
+    Kind,
+    classify,
+    folded,
+    words,
+)
 from tests.sv_013.legacy import LEGACY, LEGACY_QUICK, legacy_classify
 
 EXAMPLES = {
@@ -48,6 +58,14 @@ def test_no_hold_is_shorter_than_in_the_fork(text: str, ending: str) -> None:
     ours = classify(text + ending)
     legacy = legacy_classify(text + ending, DEFAULT_NAMES, LEGACY_QUICK)
     assert Policy().hold_ms(ours) >= LEGACY.hold_ms(legacy)
+
+
+@pytest.mark.parametrize("form", ["NFC", "NFD", "NFKC", "NFKD"])
+def test_the_form_of_an_accent_changes_no_word(form: Literal["NFC", "NFD", "NFKC", "NFKD"]) -> None:
+    said = normalize(form, "Csönd, ŐRIZD a fűtőt: jó éjt!")
+    assert words(said) == ("csönd", "őrizd", "a", "fűtőt", "jó", "éjt")
+    assert folded(said) == ("csond", "orizd", "a", "futot", "jo", "ejt")
+    assert classify(normalize(form, "Jó éjt!")) is Kind.QUICK
 
 
 def test_default_commands_were_already_quick() -> None:

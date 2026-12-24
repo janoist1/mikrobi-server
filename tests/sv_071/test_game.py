@@ -145,6 +145,11 @@ def test_answers_that_only_look_like_the_end(text: str) -> None:
     assert not stops(text)
 
 
+@pytest.mark.parametrize("text", ["Jöhet!", "Mehet!", "Aha!", "Hogyne!", "Ja, játsszunk!", "Ok."])
+def test_a_plain_yes_to_the_offer_of_a_game(text: str) -> None:
+    assert about(text, "Játsszunk egy kvízt?") and not about(text, "Süt a nap.")
+
+
 # The state
 
 

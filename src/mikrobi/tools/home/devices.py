@@ -6,11 +6,10 @@ from enum import StrEnum
 from unicodedata import normalize
 
 from mikrobi.identity.principals import Redacted
-from mikrobi.media.endpoint.hungarian import words
+from mikrobi.media.endpoint.hungarian import folded
 
 MAX_DEVICES = 24
 MAX_NAME = 40
-_ACCENTS = str.maketrans("áéíóöőúüű", "aeiooouuu")
 # What Hungarian adds to a noun, without accents: "lámpát", "lámpában", "lámpám", "lámpákat".
 _ENDINGS = frozenset(
     " t et at ot ba be ban ben bol ra re on en n rol nal nel tol hoz hez val vel nak nek ig ert k ek "
@@ -21,9 +20,9 @@ _ENDINGS = frozenset(
 _ENTITY = frozenset("abcdefghijklmnopqrstuvwxyz0123456789_")
 
 
-def folded(text: str) -> str:
+def plain(text: str) -> str:
     """Words without case, accents and punctuation."""
-    return " ".join(words(normalize("NFC", text).lower().translate(_ACCENTS)))
+    return " ".join(folded(text))
 
 
 class Kind(StrEnum):
@@ -70,7 +69,7 @@ def is_entity(text: str, domain: str) -> bool:
 
 
 def _name(value: object) -> str:
-    if type(value) is not str or not value.isprintable() or not folded(value):
+    if type(value) is not str or not value.isprintable() or not plain(value):
         raise DevicesError("NAME")
     name = normalize("NFC", " ".join(value.split()))
     # It is spoken, and its last letter is inflected.
@@ -112,16 +111,16 @@ def devices(raw: object) -> tuple[Device, ...]:
     if not isinstance(raw, list) or not 0 < len(raw) <= MAX_DEVICES:
         raise DevicesError("DEVICES")
     found = tuple(_device(entry) for entry in raw)
-    names = [folded(name) for device in found for name in (device.name, *device.aliases)]
+    names = [plain(name) for device in found for name in (device.name, *device.aliases)]
     if len(set(names)) != len(names):
         raise DevicesError("AMBIGUOUS")
     return found
 
 
 def find(known: tuple[Device, ...], name: str) -> Device | None:
-    key = folded(name)
+    key = plain(name)
     for device in known:
-        if key in map(folded, (device.name, *device.aliases)):
+        if key in map(plain, (device.name, *device.aliases)):
             return device
     return None
 
@@ -132,11 +131,11 @@ def inflects(word: str, stem: str) -> bool:
 
 def named(known: tuple[Device, ...], heard: str) -> tuple[Device, ...]:
     """Every device that the words name. "konyhai lámpa" names no device "lámpa" beside it."""
-    spoken = folded(heard).split()
+    spoken = plain(heard).split()
     found: list[tuple[int, int, Device]] = []
     for device in known:
         for name in (device.name, *device.aliases):
-            *before, last = folded(name).split()
+            *before, last = plain(name).split()
             for start in range(len(spoken) - len(before)):
                 end = start + len(before)
                 if spoken[start:end] == before and inflects(spoken[end], last):

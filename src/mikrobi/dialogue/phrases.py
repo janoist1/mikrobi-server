@@ -32,17 +32,14 @@ SOFTWARE.
 
 from collections.abc import Iterable
 
-from mikrobi.media.endpoint.hungarian import DEFAULT_NAMES, words
+from mikrobi.media.endpoint.hungarian import DEFAULT_NAMES
+from mikrobi.media.endpoint.hungarian import NOT as NOT
+from mikrobi.media.endpoint.hungarian import YES as YES
+from mikrobi.media.endpoint.hungarian import folded as folded
 
 type Words = tuple[str, ...]
 
-_ACCENTS = str.maketrans("áéíóöőúüű", "aeiooouuu")
 _PAUSES = str.maketrans(".!?;:,…–—", "|" * 9)
-
-
-def folded(text: str) -> Words:
-    """Recognizers are not consistent about accents. The text is NFC."""
-    return words(text.lower().translate(_ACCENTS))
 
 
 def phrases(*texts: str) -> frozenset[Words]:

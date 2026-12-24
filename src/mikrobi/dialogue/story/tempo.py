@@ -1,6 +1,6 @@
 """How fast the robot speaks in this conversation. The package contract states the rules."""
 
-from mikrobi.dialogue.phrases import POLITE, Words, clauses, folded, phrases
+from mikrobi.dialogue.phrases import NOT, POLITE, Words, clauses, folded, phrases
 from mikrobi.providers.tts.text import Style
 
 # For a tale, on top of the voice's own rate. The robot of the family has -20 on a voice of +8.
@@ -30,7 +30,6 @@ _SAY = _SPEAK | frozenset(folded("mondd mondjad mondjál mondanád mondani olvas
 # After "lassabban". Another word makes it a sentence about somebody: "gyorsabban fut".
 _AFTER = _SAY | _DEGREE | _POLITE | frozenset(folded("a az és de mert mesét tovább nekem nekünk"))
 _BETWEEN = _DEGREE | frozenset(folded("a mesét nekem nekünk tovább"))
-_NOT = frozenset(folded("ne nem se sem"))
 _ASKS = frozenset(folded("hogy hogyan miért ki mi melyik mikor mennyivel"))
 # "Gyorsabban beszélni nehéz" asks for nothing without one of these.
 _CAN = frozenset(folded("tudnál tudsz lehetne kérlek"))
@@ -83,8 +82,8 @@ def _wishes(spoken: Words) -> bool:
     while before and before[-1] in _BETWEEN:
         before = before[:-1]
     if before and before[-1] in _SAY:
-        return not (len(before) > 1 and before[-2] in _NOT)
-    return bool(after) and after[0] in _SAY and not (before and before[-1] in _NOT)
+        return not (len(before) > 1 and before[-2] in NOT)
+    return bool(after) and after[0] in _SAY and not (before and before[-1] in NOT)
 
 
 def only_tempo(text: str) -> bool:

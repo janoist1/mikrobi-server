@@ -325,6 +325,7 @@ critical_patterns = [
     "enum.StrEnum",
     "mikrobi.__init__",
     "typing.Protocol",
+    "unicodedata.normalize",
 ]
 "mikrobi.media.input" = [
     "collections.abc.Callable",
@@ -467,7 +468,7 @@ critical_patterns = [
     "typing.Protocol",
 ]
 "mikrobi.dialogue.prompt" = [
-    "dataclasses.dataclass", "datetime.datetime", "mikrobi.__init__",
+    "dataclasses.dataclass", "datetime.datetime", "json.dumps", "mikrobi.__init__",
     "mikrobi.dialogue.phrases", "mikrobi.identity", "mikrobi.sessions.core",
 ]
 "mikrobi.dialogue.turn" = [
@@ -475,7 +476,7 @@ critical_patterns = [
     "asyncio.current_task", "collections.abc.AsyncIterator", "collections.abc.Callable",
     "collections.abc.Coroutine", "collections.abc.Iterable", "collections.deque",
     "dataclasses.dataclass", "enum.StrEnum",
-    "json.dumps", "mikrobi.__init__", "mikrobi.dialogue.game", "mikrobi.dialogue.phrases",
+    "mikrobi.__init__", "mikrobi.dialogue.game", "mikrobi.dialogue.phrases",
     "mikrobi.dialogue.prompt", "mikrobi.dialogue.story", "mikrobi.identity",
     "mikrobi.media.endpoint", "mikrobi.providers.gateway", "mikrobi.providers.gateway.client",
     "mikrobi.providers.tts", "mikrobi.sessions.core", "typing.Any", "typing.Protocol",
@@ -536,10 +537,9 @@ critical_patterns = [
     "asyncio.Event", "asyncio.Task", "asyncio.get_running_loop",
     "collections.abc.Callable", "collections.abc.Coroutine", "collections.abc.Iterable",
     "collections.abc.Mapping", "collections.deque", "dataclasses.dataclass", "datetime.datetime",
-    "datetime.timedelta", "enum.StrEnum", "json.dumps", "mikrobi.__init__", "mikrobi.identity",
-    "mikrobi.media.endpoint", "mikrobi.memory.asked", "mikrobi.memory.history",
-    "mikrobi.storage", "typing.Any",
-    "unicodedata.normalize",
+    "datetime.timedelta", "enum.StrEnum", "mikrobi.__init__", "mikrobi.dialogue.prompt",
+    "mikrobi.identity", "mikrobi.media.endpoint", "mikrobi.memory.asked",
+    "mikrobi.memory.history", "mikrobi.storage", "typing.Any",
 ]
 "mikrobi.voice" = ["dataclasses.dataclass", "typing.Protocol"]
 "mikrobi.jobs" = ["asyncio.Queue", "enum.Enum", "time.monotonic"]

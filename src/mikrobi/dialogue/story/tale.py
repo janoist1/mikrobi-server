@@ -4,7 +4,9 @@ from collections.abc import Sequence
 
 from mikrobi.dialogue.phrases import (
     NAMES,
+    NOT,
     POLITE,
+    YES,
     Words,
     clauses,
     folded,
@@ -23,7 +25,7 @@ def _words(text: str) -> frozenset[str]:
 
 
 _NAMES = frozenset(name for (name,) in NAMES)
-_NOT = _words("ne nem se sem soha")
+_NOT = NOT | _words("soha")
 _QUESTION = _words("ki mi mit milyen melyik hány mennyi miért mikor hol hogyan kinek miről kiről")
 # Verbs that ask the robot. "Meséljek?" and "mesélt" are others.
 _TELL = _words("mesélj meséljél mesélnél mesélhetnél")
@@ -86,7 +88,7 @@ _PLAIN = (
     | _words("és de mondd meséld olvasni")
 )
 
-_YES = POLITE | phrases("igen", "jó", "na", "rendben", "persze", "légy szíves")
+_YES = POLITE | phrases(*YES, "na", "légy szíves")
 
 HEAD, TAIL = 400, 1_800  # Characters: who is in it, and where it stopped.
 

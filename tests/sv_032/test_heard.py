@@ -196,6 +196,7 @@ async def test_the_sentences(tmp_path: Path, table: str, acts: bool) -> None:
         *((text, True) for text in (
             "Igen!", "Jó, kérlek.", "igen kérem", "igen légy szíves", "igen légyszíves",
             "igen lécci", "persze hogy", "hát persze", "jó legyen", "igen szeretném", "naná",
+            "Jöhet!", "Mehet!", "Igen, jöhet!", "Hogyne!", "Aha.", "Jo\u0308het!",
         )),
         *((text, False) for text in (
             "Nem, köszönöm.", "Mégse", "nem kell", "dehogy", "hagyd így", "ne köszi",
@@ -203,7 +204,7 @@ async def test_the_sentences(tmp_path: Path, table: str, acts: bool) -> None:
         )),
         *((text, None) for text in (
             "Igen, de a másikat", "igen nem", "Robi", "", "legyen", "hogy", "igen kapcsold le",
-            "nem a másikat",
+            "nem a másikat", "Jöhet egy mese!", "Nem jöhet!", "Mehet a másik is",
         )),
     ],
 )  # fmt: skip

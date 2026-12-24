@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from mikrobi.memory.context.digest import json_bytes
+from mikrobi.dialogue.prompt import json_bytes
 from mikrobi.memory.context.family import (
     BLOCK_BYTES,
     FACT_CHARS,

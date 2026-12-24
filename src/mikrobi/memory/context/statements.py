@@ -1,15 +1,9 @@
 """When two Hungarian texts say the same. It compares words, not meanings."""
 
-from unicodedata import normalize
-
-from mikrobi.media.endpoint.hungarian import words
+from mikrobi.media.endpoint.hungarian import NOT as REFUSED
+from mikrobi.media.endpoint.hungarian import folded as folded
 
 WHOLE = 4  # Words of at most so many letters have to agree as a whole: "hol" is not in "holnap".
-
-
-def folded(text: str) -> tuple[str, ...]:
-    """Recognizers are not consistent about accents."""
-    return words("".join(c for c in normalize("NFD", text) if not "\u0300" <= c <= "\u036f"))
 
 
 LITTLE = frozenset(
@@ -21,7 +15,7 @@ LITTLE = frozenset(
         "kérdezhetek kértem kérek kérem kérte egyszer kis most egészet mindent robot robi mikrobi"
     )
 )
-NOT = frozenset(folded("nem ne sem se nincs nincsen sincs soha"))
+NOT = REFUSED | frozenset(folded("nincs nincsen sincs soha"))
 
 
 def content(text: str) -> tuple[str, ...]:

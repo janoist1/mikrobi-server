@@ -4,13 +4,12 @@ import json
 
 import pytest
 
-from mikrobi.dialogue.prompt import PERSONA_BYTES, Prompt
+from mikrobi.dialogue.prompt import PERSONA_BYTES, Prompt, json_bytes
 from mikrobi.dialogue.turn.history import (
     EARLIER,
     INTERRUPTED,
     MAX_EXCHANGES,
     History,
-    json_bytes,
 )
 from mikrobi.dialogue.turn.turn import TEXT_BYTES
 from mikrobi.providers.gateway import client

@@ -2,9 +2,9 @@
 
 import pytest
 
+from mikrobi.dialogue.prompt import json_bytes
 from mikrobi.dialogue.story.tale import TALE
 from mikrobi.dialogue.story.tempo import SLOWER
-from mikrobi.dialogue.turn.history import json_bytes
 from mikrobi.dialogue.turn.turn import TEXT_BYTES
 from mikrobi.providers.tts.text import Style
 from tests.sv_017.doubles import CHAR_SAMPLES

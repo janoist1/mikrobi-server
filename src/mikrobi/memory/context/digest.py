@@ -2,9 +2,9 @@
 
 from collections import deque
 from collections.abc import Callable, Coroutine
-from json import dumps
 from typing import Any
 
+from mikrobi.dialogue.prompt import json_bytes
 from mikrobi.memory.history.memory import SpokenTurn, read_day, stored_days
 from mikrobi.storage.store import Place, Rows, Store
 
@@ -39,11 +39,6 @@ class Refused(Exception):
 
 class DigestError(Exception):
     """The answer has no notes. It never quotes."""
-
-
-def json_bytes(text: str) -> int:
-    """In a request. In a list of lines the quotes stand for the escaped line break after each."""
-    return len(dumps(text, ensure_ascii=False).encode())
 
 
 def transcript(turns: list[SpokenTurn]) -> str:

@@ -5,8 +5,7 @@ from pathlib import Path
 import pytest
 
 from mikrobi.dialogue.game.tags import Kind
-from mikrobi.dialogue.prompt import PERSONA_BYTES, Prompt
-from mikrobi.dialogue.turn.history import json_bytes
+from mikrobi.dialogue.prompt import PERSONA_BYTES, Prompt, json_bytes
 from mikrobi.dialogue.turn.plan import Modes
 from mikrobi.dialogue.turn.ports import GoOn
 from mikrobi.dialogue.turn.turn import FAREWELLS, TEXT_BYTES

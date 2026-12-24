@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from mikrobi.dialogue.phrases import (
     ADDRESSES,
+    NOT,
     POLITE,
     Words,
     clauses,
@@ -125,7 +126,6 @@ _LOUD, _SOFT = _set("hangosabb"), _set("halkabb")
 _ALOUD, _HUSHED = _set("hangosan"), _set("halkan")  # Only with one of these, or "tudnál".
 _HOW_LOUD = _set("hangosabban halkabban hangosan halkan")
 _JOINS = phrases("és", "de")
-_NOT = _set("ne nem se sem")
 _SPEAK = _set("beszélj beszéljél beszélnél mesélj meséljél mesélnél") | _GO_ON
 _UP = _set("feljebb följebb nagyobb nagyobbra több növeld növeljed emeld erősebb")
 _DOWN = _set(
@@ -325,7 +325,7 @@ def _beside(text: str) -> tuple[Volume | None, str]:
         start -= 2 if keys[: start - 1][-1:] == ["egy"] else 1
     wish = "beszelj", *keys[start : at + 1]
     before, after = tokens[:start], tokens[at + 1 :]
-    if before and keys[start - 1] in _NOT:
+    if before and keys[start - 1] in NOT:
         return None, ""
     if before and folded(before[-1]) in _JOINS:
         before.pop()

@@ -16,8 +16,8 @@ from addon.v1 import families
 from addon.v1.errand import ErrandError, errands
 from addon.v1.house import ZONE
 from addon.v1.providers import ANSWER, QUESTION, Chosen, Open
-from mikrobi.dialogue.prompt import Prompt
-from mikrobi.dialogue.turn.history import EARLIER, History, json_bytes
+from mikrobi.dialogue.prompt import Prompt, json_bytes
+from mikrobi.dialogue.turn.history import EARLIER, History
 from mikrobi.dialogue.turn.ports import ToolCall
 from mikrobi.memory.context.commands import FORGOTTEN
 from mikrobi.memory.context.digest import SYSTEM, Ask, Refused

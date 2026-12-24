@@ -4,17 +4,14 @@ from collections.abc import Sequence
 from typing import Protocol
 
 from mikrobi.dialogue.game.tags import Kind, Tag
-from mikrobi.dialogue.phrases import folded, is_request, phrases
+from mikrobi.dialogue.phrases import YES, folded, is_request, phrases
 
 ASKED_BYTES = 1_200  # Of the solutions in a note, the newest ones.
 SILENT = 2  # Replies in a row without a report, and the game is over.
 
 # Whole words of the model's subject, with any ending: "kvízt", "találósat", "rejtvényes".
 _GAMES = ("kviz", "talalos", "rejtveny", "fejtoro")
-_YES = phrases(
-    "igen", "jó", "jöhet", "persze", "naná", "oké", "rendben", "kezdhetjük", "kezdjük", "kérem",
-    "kérek", "játsszunk", "akarok", "szeretnék", "mehet", "igen szeretnék",
-)  # fmt: skip
+_YES = phrases(*YES, "kezdhetjük", "kezdjük", "kérek", "játsszunk", "akarok", "szeretnék")
 _STOPS = phrases(
     "elég", "elég volt", "elég lesz", "elég a játékból", "elég a kvízből", "ennyi", "ennyi volt",
     "ennyi elég", "befejeztük", "fejezzük be", "hagyjuk abba", "hagyd abba", "abbahagyom",

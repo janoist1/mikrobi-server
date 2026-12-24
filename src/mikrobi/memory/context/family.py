@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Any
 
+from mikrobi.dialogue.prompt import json_bytes
 from mikrobi.identity.principals import Redacted
 from mikrobi.memory.asked.asked import Asked
 from mikrobi.memory.context import digest
@@ -421,7 +422,7 @@ def _saying(
 
 
 def _size(lines: Iterable[str]) -> int:
-    return sum(map(digest.json_bytes, lines))
+    return sum(map(json_bytes, lines))
 
 
 def _require_room(facts: Iterable[str]) -> None:

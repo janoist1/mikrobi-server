@@ -12,8 +12,7 @@ from os import open as os_open
 from pathlib import Path
 from stat import S_ISREG
 
-from mikrobi.dialogue.prompt import PERSONA, PERSONA_BYTES
-from mikrobi.dialogue.turn.history import json_bytes
+from mikrobi.dialogue.prompt import PERSONA, PERSONA_BYTES, json_bytes
 from mikrobi.runtime.diagnostics import report
 
 FILE = "persona.txt"

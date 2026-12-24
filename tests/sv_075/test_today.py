@@ -6,9 +6,8 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from addon.v1.connection import HERE
-from mikrobi.dialogue.prompt import PERSONA_BYTES, Prompt
+from mikrobi.dialogue.prompt import PERSONA_BYTES, Prompt, json_bytes
 from mikrobi.dialogue.prompt.today import today
-from mikrobi.dialogue.turn.history import json_bytes
 from mikrobi.dialogue.turn.turn import TEXT_BYTES
 from mikrobi.providers.gateway import client
 from tests.integration.v1.rig import Tls, lab

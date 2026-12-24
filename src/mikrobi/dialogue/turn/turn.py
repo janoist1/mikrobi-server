@@ -4,11 +4,11 @@ from asyncio import Task, TaskGroup
 from collections.abc import AsyncIterator, Callable, Iterable
 
 from mikrobi.dialogue.game.tags import Tags
-from mikrobi.dialogue.prompt import PERSONA, Prompt
+from mikrobi.dialogue.prompt import PERSONA, Prompt, json_bytes
 from mikrobi.dialogue.story.tempo import only_tempo
 from mikrobi.dialogue.turn.again import AGAIN, NOTHING, asks_again, slower
 from mikrobi.dialogue.turn.capture import NO_SPEECH_SAMPLES, Capture, microseconds
-from mikrobi.dialogue.turn.history import Activity, History, Recall, Spoken, json_bytes
+from mikrobi.dialogue.turn.history import Activity, History, Recall, Spoken
 from mikrobi.dialogue.turn.intent import Intent, classify
 from mikrobi.dialogue.turn.plan import Modes, Plan
 from mikrobi.dialogue.turn.ports import (

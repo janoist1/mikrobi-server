@@ -85,8 +85,9 @@ WHOLE = f"{FIRST[1]} {SECOND[1]}"
 
 @pytest.mark.parametrize(
     "text",
-    ["Folytasd!", "Tovább!", "Mesélj tovább!", "És aztán?", "Mi történt utána?", "Lassabban!"],
-)
+    ["Folytasd!", "Tovább!", "Mesélj tovább!", "És aztán?", "Mi történt utána?", "Lassabban!",
+     "Jöhet, folytasd!", "Aha, tovább!"],
+)  # fmt: skip
 def test_a_bare_go_on_continues_a_tale_that_was_just_told(text: str) -> None:
     assert told(text, [FACT, FIRST]) == FIRST[1]
     assert told(text, [FACT, FIRST, SECOND]) == WHOLE
