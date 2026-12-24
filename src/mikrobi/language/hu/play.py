@@ -38,8 +38,109 @@ _SMALL = words.ROBOT_NAMES | _set(
     "mondjuk tudom igen"
 )
 
+# --- Endings ----------------------------------------------------------------------------------
+
+_VOWELS = "aáeéiíoóöőuúüű"
+_CASES = (
+    "ra re ról ről tól től ba be ban ben ból ből nak nek hoz hez höz nál nél ért ig ként".split()
+)
+_AFTER_VOWEL = frozenset([*_CASES, "t", "n", "val", "vel"])
+_AFTER_CONSONANT = frozenset([*_CASES, *"at et ot öt on en ön".split()])
+_MANY = frozenset(["", *_CASES, *"at et on en ön kal kel".split()])
 DIGIT_ENDINGS = _set("t at et ot öt ra re ba be ban ben on en ön n")
 """As they stand after a hyphen: "a B2-re", "3-at"."""
+
+
+def _sound(word: str) -> str:
+    return word.replace("ly", "j")
+
+
+def _stems(name: str) -> list[tuple[str, bool]]:
+    """The forms that take an ending, and whether only one that begins with a vowel."""
+    stems = [(name[:-1] + {"a": "á", "e": "é"}.get(name[-1], name[-1]), False)]
+    if len(name) >= 4 and name[-1] not in _VOWELS:
+        if name[-2] in "oeö" and name[-3] not in _VOWELS:  # "bokor", "bokrot"
+            stems.append((name[:-2] + name[-1], True))
+        if name[-2] in "áé":  # "pohár", "poharat"
+            stems.append((name[:-2] + {"á": "a", "é": "e"}[name[-2]] + name[-1], True))
+    return stems
+
+
+def _ends(ending: str, stem: str, short: bool) -> bool:
+    last = stem[-1]
+    if last in _VOWELS:
+        return ending in _AFTER_VOWEL or (ending[:1] == "k" and ending[1:] in _MANY)
+    if ending in _AFTER_CONSONANT or ending in (last + "al", last + "el"):
+        return True
+    if short:  # "várok" (I wait) and "halt" (died) are no forms of "vár" and "hal".
+        return False
+    return ending == "t" or (ending[:2] in ("ak", "ek", "ok", "ök") and ending[2:] in _MANY)
+
+
+def is_form(word: str, name: str) -> bool:
+    """Whether `word` is `name`, perhaps with an ending. Both in small letters with accents.
+
+    Accents tell "babot" (bean) from "bábot" (puppet). A word without any may come from a
+    recognizer that left them out.
+    """
+    word, name = _sound(word), _sound(name)
+    if word == name or (word.isascii() and word == fold(name)):
+        return True
+    if len(name) < 3 or not name.isalpha():
+        return False
+    unmarked = word.isascii() and len(name) >= 4
+    for stem, before_vowel in _stems(name):
+        for start in (stem, fold(stem)) if unmarked else (stem,):
+            ending = word[len(start) :] if word.startswith(start) else ""
+            if not ending or (before_vowel and ending[0] not in _VOWELS):
+                continue
+            if _ends(ending, start, len(name) < 4):
+                return True
+    return False
+
+
+# --- Numbers ----------------------------------------------------------------------------------
+
+_ONES = {
+    "egy": 1, "ket": 2, "ketto": 2, "kett": 2, "harom": 3, "harm": 3, "negy": 4, "ot": 5,
+    "hat": 6, "het": 7, "nyolc": 8, "nyoc": 8, "kilenc": 9,
+}  # fmt: skip
+_TENS = {
+    "tizen": 10, "huszon": 20, "harminc": 30, "negyven": 40, "otven": 50, "hatvan": 60,
+    "hetven": 70, "nyolcvan": 80, "kilencven": 90,
+}  # fmt: skip
+_WHOLE = {**_ONES, **_TENS, "nulla": 0, "tiz": 10, "husz": 20}
+_NUMBER_ENDINGS = ("", "t", "at", "et", "ot", "n", "an", "en", "on", "ra", "re")
+ONE = "egy"
+"""It is the article, too."""
+
+
+def _value(word: str) -> int | None:
+    if word in _WHOLE:
+        return _WHOLE[word]
+    for name, size in (("ezer", 1000), ("szaz", 100)):
+        before, found, after = word.partition(name)
+        if found:
+            many = _value(before) if before else 1
+            rest = _value(after) if after else 0
+            return None if many is None or rest is None else many * size + rest
+    for name, ten in _TENS.items():
+        one = _ONES.get(word.removeprefix(name)) if word.startswith(name) else None
+        if one is not None:
+            return ten + one
+    return None
+
+
+def number(word: str) -> int | None:
+    """ "8", "nyolc", "nyolcat", "huszonötöt". Not "ott" (there) and not "egyen" (eat)."""
+    if word.isascii() and word.isdigit():
+        return int(word) if len(word) <= 9 else None
+    word = fold(word)
+    if word in ("ott", "egyen", "egyre", "egyetlen"):
+        return None
+    stems = [word.removesuffix(ending) for ending in _NUMBER_ENDINGS if word.endswith(ending)]
+    return next((value for stem in stems if (value := _value(stem)) is not None), None)
+
 
 # --- A place on a board of three by three -----------------------------------------------------
 
@@ -126,3 +227,19 @@ def places(said: Words) -> tuple[frozenset[str], Words]:
     if len(marks) == len(lone) == 1 and _AT_A_PLACE.isdisjoint(said):
         return frozenset(), (*left, *lone)
     return frozenset(marks), left
+
+
+# --- An answer --------------------------------------------------------------------------------
+
+ARTICLES = _set("a az egy")
+ANSWER_FILLERS = _SMALL | _set(
+    "biztos biztosan válasz válaszom megfejtés megoldás tipp tippem tippelek gondolom gondolok gondoltam választom "
+    "hiszem csak könnyű egyszerű nehéz megvan e hihi hehe haha jé jee hurrá arra mondom ja aha "
+    "persze"
+)
+TALK = _set(
+    "mi mit mikor hol hová hova honnan hogyan miért ki kit kinek hány mennyi melyik milyen merre "
+    "miről mivel mondd mondjad mutasd mutass keress kapcsold kapcsolj játsszunk rajzolj mesélj "
+    "szeretnék akarok akarom tudsz tudnál"
+)
+"""A sentence with one of these asks or wants something. It is no answer."""
