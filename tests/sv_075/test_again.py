@@ -27,6 +27,12 @@ TELL = "Mesélj egy mesét!"
         "Ismételd meg, amit mondtál!",
         "Hogy mondtad?",
         "Jó, de mondd újra!",
+        "Mi? Mit mondtál?",
+        "Ismételd!",
+        "Jaj, mondd még egyszer!",
+        "Mondd még egyszer, kérlek szépen!",
+        "Mondd még egyszer, mert nem hallottam!",
+        "Mondd még egyszer hangosabban és lassabban!",
     ],
 )
 def test_the_whole_sentence_asks_for_it(text: str) -> None:
@@ -45,6 +51,11 @@ def test_the_whole_sentence_asks_for_it(text: str) -> None:
         "Ne mondd még egyszer!",
         "Ne ismételd meg!",
         "Ismételd meg utánam: répa!",
+        "Ismételd utánam: répa!",
+        "Ne ismételd!",
+        "Mi?",
+        "Jaj!",
+        "Mondd még egyszer, mert a bátyám nem hiszi el, hogy a pók állat!",
         "Mondd el még egyszer a mesét!",
         "Mondd el még egyszer!",
         "Még egyszer!",
@@ -68,6 +79,9 @@ def test_everything_else_is_for_the_others(text: str) -> None:
         ("Hangosabban! Mit mondtál?", 20),
         ("Nem hallottalak, kicsit hangosabban!", 10),
         ("ismételd meg halkabban", -20),
+        ("Mondd még egyszer hangosabban és lassabban!", 20),
+        ("Jaj, mondd még egyszer lassabban, de hangosabban, mert nem hallottam!", 20),
+        ("Nem értettem, ismételd hangosabban!", 20),
     ],
 )
 def test_with_a_volume_both_count(text: str, by: int) -> None:
@@ -182,6 +196,40 @@ async def test_a_quiz_repeats_its_question() -> None:
         assert await heard(rig, "Mit mondtál?") == "Nem az.", "what was heard after the question"
         result = await heard(rig, "Elég!")
         assert "játék vége" in result and await heard(rig, "Mit mondtál?") == result
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("asks", ["Mennyi az akkud?", "Hány óra van?"])
+async def test_in_a_quiz_the_answer_to_something_else_comes_again_as_it_was(asks: str) -> None:
+    async def told() -> str:
+        return "Húsz százalék."
+
+    async with conversation() as rig:
+        rig.talk.command = lambda text: told() if "akku" in text else None
+        await say(rig, PLAY, HAT)
+        answer = await heard(rig, asks, "Fél hat.")
+        assert await heard(rig, "Mit mondtál?") == answer
+        assert rig.talk.modes.game.running
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("when", ["after", "while it plays"])
+async def test_a_forgotten_riddle_is_not_repeated_but_stays_open(when: str) -> None:
+    async with conversation() as rig:
+        if when == "after":
+            await say(rig, PLAY, HAT)
+        else:
+            rig.brain.steps = (HAT,)
+            await rig.ask(PLAY)
+            await rig.run(900 * MS)
+            assert rig.mouth.said
+        rig.talk.forget()
+        await rig.run()
+        assert rig.talk.modes.game.running
+        assert await heard(rig, "Mit mondtál?") == NOTHING[0]
+        await say(rig, "Sapka!", BED)
+        assert "«sapka»" in rig.brain.prompts[-1].note
+        assert "Négy lába" in await heard(rig, "Mit mondtál?")
 
 
 @pytest.mark.asyncio

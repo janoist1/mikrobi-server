@@ -268,7 +268,8 @@ class Turn[S: Segment]:
             self.drained()  # Nobody else tells if there was nothing to play.
             return frame
         if (work := talk.command(text)) is not None:
-            talk.drop_question()
+            if not asks_again(text):  # Else it may be the question that is said again.
+                talk.drop_question()
             answer = await work
             talk.history.started = True
             if not isinstance(answer, GoOn):
@@ -332,6 +333,8 @@ class Turn[S: Segment]:
         """It leaves no trace: not in the history, the tale, the game or a question of a tool."""
         modes = self._talk.modes
         said, tale = modes.again()
+        if not said:
+            self._talk.drop_question()
         self._wire.answers("")
         self._speaker.style = modes.tempo.style(tale=tale, slower=slower(text))
         return await self._phrase(Role.ANSWER, (said,) if said else NOTHING, following)
@@ -367,7 +370,7 @@ class Turn[S: Segment]:
         if not await answer.start():
             if not self._aside and (words := talk.modes.silent(plan, tags.latest)):
                 if await self._say(kind, words):
-                    talk.modes.played(plan, tags.latest, words[0])
+                    talk.modes.played(plan, tags.latest)
                     return self._wire.turn_end(Outcome.OK, following)
             await self._say(kind, APOLOGIES)
             return self._wire.turn_end(Outcome.FAILED, Next.IDLE)
@@ -375,7 +378,7 @@ class Turn[S: Segment]:
         if talk.tools is not None:
             talk.tools.asked()
         if not self._aside:
-            talk.modes.played(plan, tags.latest, spoken.own)
+            talk.modes.played(plan, tags.latest)
         return self._wire.turn_end(Outcome.OK, following)
 
     def _prompt(self, question: str, plan: Plan, facts: str) -> tuple[Prompt, Functions]:

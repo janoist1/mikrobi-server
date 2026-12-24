@@ -10,8 +10,11 @@ from mikrobi.dialogue.turn.again import NOTHING
 from mikrobi.storage.store import FILE
 from tests.integration.v1.rig import Tls, lab
 from tests.integration.v1.test_talk import again, scripted, turn
+from tests.sv_026.ingress import living
+from tests.sv_026.test_changes import buttons, confirmed
 from tests.sv_032.house import LAMP, configure, fake_home
 from tests.sv_032.test_server import ON, asked, propose
+from tests.sv_071.test_play import BED, HAT, PLAY
 from tests.sv_072.test_server import Parts, calls, captions, equipped
 
 pytestmark = pytest.mark.asyncio
@@ -80,22 +83,107 @@ async def test_the_answer_comes_again_at_the_new_volume(
         assert calls(robot)[-1] == ("volume", {"level": 60})
 
 
+@pytest.mark.parametrize("quiz", [False, True])
+@pytest.mark.parametrize("what", [WHAT, "Mondd még egyszer hangosabban!"])
 async def test_a_question_about_a_device_stays_open(
-    loopback_tls: Tls, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, real_io: None
+    what: str,
+    quiz: bool,
+    loopback_tls: Tls,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    real_io: None,
 ) -> None:
     prompts: list[str] = []
     twice = ("Kapcsold be a lámpát!", (propose("turn_on"),))
-    providers = asked(prompts, ON, twice, (WHAT, ()), ("Igen.", ()))
+    play = [(PLAY, (HAT,))] if quiz else []
+    providers = asked(prompts, ON, *play, twice, (what, ()), ("Igen.", ()))
     async with fake_home() as fake:
         data = configure(tmp_path / "data", fake.url)
         async with lab(
             loopback_tls, monkeypatch, providers=providers, data=data, home=data
         ) as room:
-            robot = room.robot()
-            await room.connect(robot)
-            for _ in range(3):
+            robot = await equipped(room, "status", "volume")
+            for _ in range(3 + quiz):
+                robot.log.clear()
                 await turn(room, robot)
-            assert " ".join(captions(robot)[-2:]) == "A lámpa már ég. Lekapcsoljam?"
+            assert " ".join(captions(robot)) == "A lámpa már ég. Lekapcsoljam?"
             assert len(fake.calls) == 1
             await turn(room, robot)
-            assert fake.states[LAMP]["state"] == "off" and len(prompts) == 2
+            assert fake.states[LAMP]["state"] == "off" and len(prompts) == 2 + quiz
+
+
+async def test_a_riddle_and_a_device_in_one_answer_come_again_together(
+    loopback_tls: Tls, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, real_io: None
+) -> None:
+    both = ("Sapka! Kapcsold be a lámpát!", (BED, propose("turn_on")))
+    providers = asked([], ON, (PLAY, (HAT,)), both, (WHAT, ()))
+    async with fake_home() as fake:
+        data = configure(tmp_path / "data", fake.url)
+        async with lab(
+            loopback_tls, monkeypatch, providers=providers, data=data, home=data
+        ) as room:
+            robot = await equipped(room)
+            for _ in range(4):
+                robot.log.clear()
+                await turn(room, robot)
+            said = " ".join(captions(robot))
+            assert said.startswith("Ügyes! Négy lába") and said.endswith("Lekapcsoljam?")
+
+
+@pytest.mark.parametrize("what", ["Hangosabban!", "Mennyi az akkud?"])
+async def test_another_order_gives_up_the_question(
+    what: str, loopback_tls: Tls, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, real_io: None
+) -> None:
+    prompts: list[str] = []
+    twice = ("Kapcsold be a lámpát!", (propose("turn_on"),))
+    providers = asked(prompts, ON, twice, (what, ()), ("Igen.", ("Jó.",)))
+    async with fake_home() as fake:
+        data = configure(tmp_path / "data", fake.url)
+        async with lab(
+            loopback_tls, monkeypatch, providers=providers, data=data, home=data
+        ) as room:
+            robot = await equipped(room, "status", "volume")
+            for _ in range(4):
+                await turn(room, robot)
+            assert fake.states[LAMP]["state"] == "on" and len(prompts) == 3
+
+
+RIDDLE = "Szereted az almát, ezért: fán nő, piros. Mi az? [[találós|Fán nő, mi az?|alma|nyitott]]"
+LIKES = "Jegyezd meg, hogy szeretem az almát!"
+
+
+async def test_a_fact_forgotten_in_a_riddle_is_not_said_again(
+    loopback_tls: Tls, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    forget = "Felejtsd el, hogy szeretem az almát!"
+    said = asked([], (LIKES, ()), (PLAY, (RIDDLE,)), (forget, ()), (WHAT, ()))
+    async with lab(loopback_tls, monkeypatch, providers=said, data=tmp_path / "data") as room:
+        robot = await equipped(room)
+        for _ in range(4):
+            robot.log.clear()
+            await turn(room, robot)
+        assert captions(robot) and "alm" not in " ".join(captions(robot))
+
+
+@pytest.mark.parametrize("reconnects", ["no", "before", "after"])
+async def test_what_the_page_deletes_is_not_said_again(
+    reconnects: str, loopback_tls: Tls, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    said = asked([], (PLAY, (RIDDLE,)), (WHAT, ()))
+    async with living(loopback_tls, monkeypatch, tmp_path / "data", providers=said) as home:
+        room, robot = home.room, home.room.robot()
+        await room.connect(robot)
+        await turn(room, robot)
+        if reconnects == "before":  # Deleted while the robot is away.
+            old = room.served(robot)
+            robot.cut()
+            await room.until(lambda: old not in room.listener.connections)
+        await home.parent.get("conversations")
+        await confirmed(home.parent, **buttons(home.parent)[0])
+        if reconnects == "before":
+            assert await room.connect(robot, resume=True) == "context"
+        if reconnects == "after":
+            assert await again(room, robot) == "context"
+        robot.log.clear()
+        await turn(room, robot)
+        assert " ".join(captions(robot)) == NOTHING[0]

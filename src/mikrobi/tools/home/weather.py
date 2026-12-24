@@ -12,7 +12,6 @@ without a forecast is never filled in.
 from asyncio import TaskGroup
 from collections.abc import Callable, Coroutine, Mapping, Sequence
 from datetime import datetime
-from math import isfinite
 from typing import Any, Protocol
 
 from mikrobi.dialogue.prompt.today import weekday
@@ -45,33 +44,47 @@ _NO_FORECAST = "Előrejelzésed most nincs."
 
 # Which questions get the data. One too many costs a request in the own network, and the model is
 # told to leave it out. A bare "esernyő" may answer a riddle, and "mennyi az idő" is the clock.
-_NAMES = ("idojaras", "esernyo", "esokabat", "gumicsizm", "elorejelz")
-_ASKS = frozenset(
-    "kell kellene milyen mi mennyi hany lesz van fog varhato mondd lehet tudod vigyek vigyunk "
-    "vegyek vegyunk erdemes".split()
-)
+_NAMES = ("idojaras", "elorejelz")
+_WEAR = ("esernyo", "esokabat", "gumicsizm", "kabat", "sapka")
+_NEEDS = frozenset("kell kellene vigyek vigyunk vegyek vegyunk erdemes".split())
+_ASKS = _NEEDS | frozenset("milyen mi mennyi hany lesz van fog varhato mondd lehet tudod".split())
 _KINDS = frozenset("milyen jo szep rossz".split())
 _FALLS = frozenset("esni esik havazni havazik".split())
 _SKY = _FALLS | frozenset(
-    "eso ho havazas napos felhos borus szel szeles fujni fuj sutni zivatar vihar jegeso".split()
+    "eso ho havazas napos felhos borus szel szeles fujni fuj sutni sut zivatar vihar jegeso".split()
 )
-_WARMTH = frozenset("fok hideg meleg kabat kabatot sapka sapkat".split())
-_OUTSIDE = frozenset("kint odakint odakinn holnap holnaputan hetvegen".split())
+_WARMTH = frozenset("fok hideg meleg".split())
+_OUTSIDE = frozenset("kint odakint odakinn holnap holnaputan hetvegen karacsonykor".split())
 _WHEN = _OUTSIDE | frozenset(
     "ma most reggel delelott delutan este ejjel hetfon kedden szerdan csutortokon penteken "
     "szombaton vasarnap".split()
 )
+_VERBS = _FALLS | frozenset("van lesz fuj sut".split())
+# Nothing but these words: "Hány fok van?", but not "Hány fok van a nappaliban?".
+_PLAIN = _SKY | _WARMTH | _WHEN | _VERBS | frozenset("a az e hany nap nagyon".split())
+_NOT = frozenset("miert meseben".split())
 
 
 def about(text: str) -> bool:
-    spoken = folded(text).split()
+    """Sentence by sentence: "Mi lesz holnap ebédre? Meleg leves?" is not about warmth."""
+    return any(map(_about, text.replace("!", ".").replace("?", "?.").split(".")))
+
+
+def _about(sentence: str) -> bool:
+    spoken = folded(sentence).split()
     said = set(spoken)
+    if said & _NOT or "mi az a" in " ".join(spoken):  # "Mi az az esernyő?"
+        return False
     asks = bool(said & _ASKS)
     if asks and any(word.startswith(_NAMES) for word in spoken):
         return True
+    if said & _NEEDS and any(word.startswith(_WEAR) for word in spoken):
+        return True
     if said & _KINDS and said & {"ido", "idonk"}:
         return True
-    if said & _FALLS and ("fog" in said or "?" in text):
+    if said & _FALLS and ("fog" in said or "?" in sentence):
+        return True
+    if (asks or "?" in sentence) and said <= _PLAIN and said & _VERBS and said & (_SKY | _WARMTH):
         return True
     return asks and bool(said & _SKY and said & _WHEN or said & _WARMTH and said & _OUTSIDE)
 
@@ -153,9 +166,9 @@ def _ahead(raw: object, now: datetime) -> int | None:
 
 def _number(values: Mapping[str, object], name: str, low: int, high: int) -> int | None:
     value = values.get(name)
-    if isinstance(value, bool) or not isinstance(value, int | float) or not isfinite(value):
+    if isinstance(value, bool) or not isinstance(value, int | float):
         return None
-    return round(value) if low <= value <= high else None
+    return round(value) if low <= value <= high else None  # Also none for NaN.
 
 
 def _signed(degrees: int) -> str:

@@ -11,7 +11,7 @@ from mikrobi.dialogue.phrases import (
     phrases,
     without,
 )
-from mikrobi.dialogue.turn.again import AGAIN, ASKS, asks_again
+from mikrobi.dialogue.turn.again import AGAIN, ASKS, BESIDE, asks_again
 from mikrobi.tools.home.speech import numeral
 
 SOFTEST, LOUDEST = 10, 100  # As the button of the robot.
@@ -292,12 +292,13 @@ def _asks(spoken: Words) -> Request | None:
 def find(text: str) -> Request | None:
     """The one thing that `text` asks of the robot itself, with nothing else beside it."""
     text = _halved(text)
+    extra = _SAID | BESIDE if asks_again(text) else _SAID
     parts, whole = clauses(text), folded(text)
     plain = [_plain(part) for part in parts]
     sentences = text.replace("!", ".").replace("?", ".").replace("…", ".").split(".")
     # A comma may also stand inside of it, or inside of its reason, but no end of a sentence.
     ways = (parts, [whole], plain, [_plain(folded(sentence)) for sentence in sentences])
-    return next((one for way in ways if (one := _only(way)) is not None), None)
+    return next((one for way in ways if (one := _only(way, extra)) is not None), None)
 
 
 def _halved(text: str) -> str:
@@ -344,10 +345,10 @@ def _plain(spoken: Words) -> Words:
     return tuple(left)
 
 
-def _only(parts: list[Words]) -> Request | None:
+def _only(parts: list[Words], extra: frozenset[Words]) -> Request | None:
     asked: list[Request] = []
     for part in parts:
-        spoken = without(part, _SAID)
+        spoken = without(part, extra)
         # The words of a state or a complaint are looked up as they are said.
         bare = _core(spoken)
         exact = next((s for s in (*_COMPLAINTS, *_STATES) if _core(s) == bare), spoken)

@@ -88,6 +88,8 @@ class Listener:
         for connection in self.connections:
             if connection.place == place:
                 connection.forget()
+        if (modes := self.shared.modes.get(place)) is not None:  # It outlives them.
+            modes.latest.clear()
         self.shared.owners.forget(lambda scope: Place.of(scope) == place)
 
     def changed(self) -> None:

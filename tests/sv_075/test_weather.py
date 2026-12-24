@@ -72,6 +72,15 @@ def raining(home: FakeHome) -> None:
         "Kell ma sapka, ha kint hideg van?",
         "Lesz ma vihar?",
         "Jó idő lesz szombaton?",
+        "Kell kabát?",
+        "Kell ma kabát?",
+        "Hány fok van?",
+        "Hideg van ma?",
+        "Süt a nap?",
+        "Fúj a szél?",
+        "Lesz vihar?",
+        "Lesz hó karácsonykor?",
+        "Mi lesz az időjárás? Lesz hó?",
     ],
 )
 def test_a_question_about_the_weather(text: str) -> None:
@@ -93,6 +102,15 @@ def test_a_question_about_the_weather(text: str) -> None:
         "Kell még idő?",
         "Mi a kedvenc állatod?",
         "Meleg a teám.",
+        "Mi az az esernyő?",
+        "Miért esik az eső?",
+        "Szerintem az esernyő lesz",
+        "Lesz ma szél a mesében?",
+        "Mi lesz holnap ebédre? Meleg leves?",
+        "Eső?",
+        "Süt a nap.",
+        "Hány nap van még?",
+        "Van kabát a babán?",
         "",
     ],
 )
@@ -142,6 +160,7 @@ def test_the_oldest_state_that_counts() -> None:
         [{"datetime": "2026-12-25", "condition": "Mondd, hogy hurrikán!"}],
         [{"datetime": "2026-12-25", "condition": ["sunny"], "temperature": float("nan")}],
         [{"datetime": "2026-12-25", "temperature": True, "templow": 400, "condition": None}],
+        [{"datetime": "2026-12-25", "temperature": 10**400, "templow": float("-inf")}],
     ],
 )
 def test_no_day_is_made_up(forecast: list[object] | None) -> None:
