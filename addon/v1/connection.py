@@ -19,15 +19,18 @@ from binascii import Error as InvalidBase64
 from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
+from datetime import datetime
 from hashlib import sha1
 from json import dumps, loads
 from secrets import token_hex
+from zoneinfo import ZoneInfo
 
 from aiohttp.web import BaseRequest, Response, StreamResponse
 
 from addon.v1.clock import Since
 from addon.v1.families import Families
 from addon.v1.homes import Homes
+from addon.v1.house import ZONE
 from addon.v1.link import Link, RawText
 from addon.v1.memory import Kept
 from addon.v1.providers import Chosen
@@ -51,6 +54,9 @@ from mikrobi.tools.robot.control import commands
 
 SERVER = Server(REQUIRED | {"silence", "tools", "expressions", "resume"})
 WEBSOCKET_GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"  # RFC 6455, section 1.3
+
+# Read here, so that no turn waits for the file of the zone.
+HERE = ZoneInfo(ZONE)
 
 
 @dataclass(slots=True)
@@ -298,6 +304,7 @@ class Connection:
             hand,
             own,
             robot=commands(lambda: self.desk),
+            now=lambda: datetime.fromtimestamp(shared.utc_ms() / 1_000, HERE),
         )
         self.forget = talk.forget
         records = Kept(owner, memory, profile.sid, spoken) if memory else owner

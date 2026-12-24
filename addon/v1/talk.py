@@ -13,13 +13,15 @@ Invariants
 """
 
 from asyncio import TaskGroup
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from datetime import datetime
 from itertools import takewhile
 
 from addon.speech.trial import Allowance, MeteredRecognizer, MeteredSynthesizer
 from addon.v1.notice import Notice
 from addon.v1.providers import Chosen
 from mikrobi.dialogue.prompt import PERSONA
+from mikrobi.dialogue.prompt.today import today
 from mikrobi.dialogue.turn.history import Recall
 from mikrobi.dialogue.turn.plan import Modes
 from mikrobi.dialogue.turn.ports import Audio, Command, Voice, Wire
@@ -139,6 +141,7 @@ def open_talk(
     hand: Hand | None = None,
     own: Recall = tuple,
     robot: Command = lambda _: None,
+    now: Callable[[], datetime] | None = None,
 ) -> Dialogue[Segment] | Budgeted:
     """Pre: `scope` is that of the session's admission and `owner`. `jobs` outlives the session.
 
@@ -148,6 +151,7 @@ def open_talk(
     `family` is what its household asked to remember.
     `hand` is that of this scope on the devices of its household, if it has any.
     `robot` takes the spoken orders about the robot itself.
+    `now` is the time where the household lives. Without it the model is told none.
     """
     providers, trial = chosen.providers, chosen.trial
     devices = (Source(0, hand.phrases, scope),) if hand else ()
@@ -178,6 +182,8 @@ def open_talk(
     )
     talk.history.own = own
     talk.command = robot
+    if now is not None:
+        talk.today = lambda question: today(now(), question)
     if family is not None:
         place = Place.of(scope)
 

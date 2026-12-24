@@ -92,6 +92,7 @@ branch_modules = [
     "src/mikrobi/dialogue/game/state.py",
     "src/mikrobi/dialogue/game/tags.py",
     "src/mikrobi/dialogue/phrases.py",
+    "src/mikrobi/dialogue/prompt/today.py",
     "src/mikrobi/dialogue/story/tale.py",
     "src/mikrobi/dialogue/story/tempo.py",
     "src/mikrobi/dialogue/turn/again.py",
@@ -467,7 +468,8 @@ critical_patterns = [
     "typing.Protocol",
 ]
 "mikrobi.dialogue.prompt" = [
-    "dataclasses.dataclass", "mikrobi.__init__", "mikrobi.identity", "mikrobi.sessions.core",
+    "dataclasses.dataclass", "datetime.datetime", "mikrobi.__init__",
+    "mikrobi.dialogue.phrases", "mikrobi.identity", "mikrobi.sessions.core",
 ]
 "mikrobi.dialogue.turn" = [
     "asyncio.CancelledError", "asyncio.Event", "asyncio.Task", "asyncio.TaskGroup",

@@ -54,12 +54,14 @@ class Prompt:
     """The server's own words about this one answer."""
     tale: bool = False
     """The answer may be as long as a tale."""
+    now: str = ""
+    """The date and the time, today.py."""
 
     def messages(self) -> list[dict[str, str]]:
         messages = [{"role": "system", "content": f"{self.persona}\n\n{RULES}"}]
         if self.context:
             messages.append({"role": "user", "content": "Háttér: " + self.context})
-        if self.note:
-            messages.append({"role": "user", "content": "Jegyzet: " + self.note})
+        if note := " ".join(filter(None, (self.now, self.note))):
+            messages.append({"role": "user", "content": "Jegyzet: " + note})
         messages.append({"role": "user", "content": self.text})
         return messages
