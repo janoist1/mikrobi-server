@@ -12,6 +12,7 @@ Silence after the last word in ms, before the turn ends, old -> new:
     "wait", "I am thinking", "er"     960 or 1800 -> 4500, everywhere
     "I do not know", "help", "stop it"  960 -> 600, everywhere
     the right answer                  -            -            960 -> 600   960 -> 600   -
+    "yes" to an offer in a game       -            -            960 -> 800   960 -> 800   -
     a whole move, "louder"            960          960          960          960          960
     "stop", "silence", "bye"          450, everywhere, as before
     nothing at all since the start    8 s          8 s          8 -> 15 s    8 -> 15 s    8 -> 15 s
@@ -36,7 +37,7 @@ class Situation(StrEnum):
     YES_NO = "yes_no"
     QUIZ = "quiz"
     RIDDLE = "riddle"
-    """Also guessing and sums."""
+    """Also guessing, sums and a move in a game."""
     TOGETHER = "together"
 
 
@@ -67,7 +68,8 @@ class Policy:
     recognizer had time to answer. The three short holds need text that reaches the speech end
     within quick_tolerance_ms, one VAD window, so that no short word is still
     unheard. Sweep quick_ms and quick_phrases for short commands.
-    stale_ms ends the wait for a recognizer that does not settle. Only thinking_ms is longer.
+    stale_ms ends the wait for a recognizer that does not settle, but never sooner than fresh_ms
+    after the hold itself, or a long hold would end before a late word had its time.
     """
 
     quick_ms: int = 450
@@ -86,13 +88,20 @@ class Policy:
     quick_tolerance_ms: int = 32
     settle_ms: int = 720
     stale_ms: int = 2500
+    fresh_ms: int = 500
     capture_ms: int = 30_000
     names: frozenset[str] = pack.words.ROBOT_NAMES
     quick_phrases: frozenset[str] = pack.endpoint.QUICK_PHRASES
 
     def __post_init__(self) -> None:
         holds = [self.hold_ms(kind) for kind in Kind if kind is not Kind.THINKING]
-        margins = (self.adaptive_margin_ms, self.tolerance_ms, self.settle_ms, self.thinking_ms)
+        margins = (
+            self.adaptive_margin_ms,
+            self.tolerance_ms,
+            self.settle_ms,
+            self.thinking_ms,
+            self.fresh_ms,
+        )
         if (
             any(type(ms) is not int or ms <= 0 for ms in (*holds, *margins))
             or type(self.quick_tolerance_ms) is not int
@@ -100,7 +109,7 @@ class Policy:
             or not self.quick_ms <= self.complete_ms <= self.incomplete_ms
             or not self.complete_ms <= self.adaptive_max_ms
             or not max(*holds, self.adaptive_max_ms) <= self.stale_ms < self.capture_ms
-            or not self.incomplete_ms <= self.thinking_ms < self.capture_ms
+            or not self.incomplete_ms <= self.thinking_ms < self.capture_ms - self.fresh_ms
         ):
             raise ValueError("invalid endpoint policy")
 

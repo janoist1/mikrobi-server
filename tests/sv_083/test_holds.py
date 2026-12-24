@@ -77,8 +77,9 @@ def test_a_yes_or_no_waits_only_as_long_as_its_question_needs(situation: Situati
 @pytest.mark.parametrize(
     ("solution", "right", "other"),
     [
-        ("sapka", ["Sapka!", "a sapka", "Szerintem egy sapka", "Várj, ööö, a sapka", "Robi, sapka"],
-         ["kalap", "nem sapka", "sapka vagy kalap", "sapkás"]),
+        ("sapka", ["Sapka!", "a sapka", "Szerintem egy sapka", "Várj, ööö, a sapka", "Robi, sapka",
+          "Nem... várj, a sapka!", "Kalap! Jaj, sapka", "A kutya, várj, ööö, a sapka"],
+         ["kalap", "nem sapka", "sapka vagy kalap", "sapkás", "Sapka, várj, kalap"]),
         ("a medve", ["medve", "A medve."], ["a mackó"]),
         ("három", ["3", "Három.", "a három"], ["négy", "23"]),
         ("23", ["huszonhárom", "Szerintem 23!"], ["3", "huszonkettő"]),
@@ -111,7 +112,17 @@ def test_a_whole_move_gets_the_hold_of_talk(situation: Situation) -> None:
         "középen lent", "a hármas és a hetes", "3 7", "három meg négy",
     ):  # fmt: skip
         assert hold(move, now) == windows(960), move
-    for part in ("fent", "a három", "középen", "a hármas", "de három", "B", "a hármas és a húsz"):
+    for part in (
+        "fent",
+        "a három",
+        "középen",
+        "a hármas",
+        "de három",
+        "B",
+        "a hármas és a húsz",
+        "25",
+        "középre",
+    ):
         assert hold(part, now) == windows(SENTENCE[situation]), part
     assert hold("a hármas és a", now) == windows(SENTENCE[situation])
 
@@ -148,6 +159,33 @@ def test_a_running_game_wins_over_what_was_said_last() -> None:
     now = after("Kapcsoljam fel?", report="kvíz|Mi a főváros?|Budapest|nyitott")
     assert now.situation is QUIZ
     assert after("Szép volt. Kérsz még?", report="vége|||jó").situation is YES_NO
+
+
+def test_a_yes_to_an_offer_in_a_game_is_quick_and_a_no_is_not() -> None:
+    report = "találós|Fején ül, mi az?|sapka|nyitott"
+    offer = after("Majdnem! Adjak tippet?", report=report)
+    assert offer.situation is RIDDLE
+    assert hold("Igen!", offer) == windows(800)
+    assert hold("Nem", offer) == hold("Nem, várj, a kutya", offer) == windows(2500)
+    assert hold("Igen", after("Fején ül. Mi az?", report=report)) == windows(2500)
+    # Here the yes is an answer, and a wrong one.
+    asked = after("A pók rovar?", report="kvíz|A pók rovar?|nem|nyitott")
+    assert hold("Igen", asked) == windows(1800)
+    assert hold("Nem", asked) == windows(600)
+
+
+def test_a_long_hold_leaves_a_late_word_its_time() -> None:
+    """The text changes all the time and never reaches the end of the voice."""
+    for now, ms in ((MOMENTS[TALK], 2500), (MOMENTS[RIDDLE], 3000)):
+        endpointer, said = Endpointer(moment=now), 20 * WINDOW
+        for at in range(0, said, WINDOW):
+            endpointer.vad(at, at + WINDOW, True)
+        end, count = None, 0
+        while end is None:
+            endpointer.heard(Heard(f"alma {count}", 10 * WINDOW))
+            at, count = said + count * WINDOW, count + 1
+            end = endpointer.vad(at, at + WINDOW, False)
+        assert count == windows(ms)
 
 
 def test_a_quiz_that_asks_for_a_number_is_a_sum() -> None:

@@ -11,18 +11,19 @@ SV-083. The numbers are in one table, `src/mikrobi/media/endpoint/policy.py`. Th
    - the last sentence of the robot is a question without a question word and without "vagy": yes/no
    - a tale of the robot ended with any other question: together
    - otherwise talk
-2. Judge all words so far at each partial result:
+2. Judge the words so far at each partial result. What follows the last "várj" or "jaj" is judged alone for the short holds:
    - the last words ask for time ("várj", "gondolkodom", "ööö"): 4500 ms, whatever comes before them
    - the sentence cannot end here ("és", "mert", "huszon", a comma, three dots): at least 1800 ms
    - the whole text is "nem tudom", "feladom", "segíts", "állj" or the right answer: 600 ms
    - a whole move in a game ("B3", "fent jobbra", two cards) or an order such as "hangosabban": 960 ms
-   - "igen" after a yes/no question: 800 ms, "nem": 1200 ms
+   - "igen" after a yes/no question: 800 ms, also after an offer in a game ("Adjak tippet?"). "Nem": 1200 ms, but in a game the full hold, so that "Nem... várj, a kutya!" stays one turn
    - any other sentence: 960 ms in talk and after a yes/no question, 1800 in a quiz, 2500 in a riddle, 2000 together
 3. Compare an answer with the solution without case, accents, punctuation, "a", "az", "egy", "szerintem" and thinking words, and with numbers as digits.
 4. A number that ends in a ten, "száz" or "ezer", also in digits ("20"), is never final. It gets no short hold, even if it is the solution.
 5. The holds of 450, 600 and 800 ms need text that reaches the end of the voice within 32 ms. Up to 150 ms it gets 960 ms, beyond that the hold of the situation.
-6. Without any voice the upload ends after 8 s, and after 15 s in a game or together.
-7. If nothing but thinking words is left at the end, ask no model and count nothing. Listen again. The question stays open.
+6. A recognizer that never settles ends the wait after 2500 ms, but at least 500 ms after the hold itself.
+7. Without any voice the upload ends after 8 s, and after 15 s in a game or together.
+8. If nothing but thinking words is left at the end, ask no model and count nothing. Listen again. The question stays open.
 
 ## Measured
 

@@ -13,8 +13,9 @@ THINKING = phrases(
     "mindjárt megvan", "mindjárt kitalálom",
 )  # fmt: skip
 _BESIDE_THINKING = THINKING | words.POLITE | phrases(
-    "még", "most", "csak", "egy kicsit", "jó", "na", "nos", "hát", "izé", "szóval", "ezen",
+    "még", "most", "csak", "egy kicsit", "jó", "na", "nos", "hát", "izé", "szóval", "ezen", "jaj",
 )  # fmt: skip
+_STARTS_ANEW = THINKING | phrases("jaj")
 GIVE_UP = phrases(
     "nem tudom", "nem tudom a választ", "nem tudom a megfejtést", "nem tudjuk", "feladom",
     "feladjuk", "fogalmam sincs", "passz",
@@ -64,6 +65,19 @@ def only_thinks(text: str) -> bool:
     return thinks(text) and not without(_plain(text)[0], _BESIDE_THINKING)
 
 
+def latest(text: str) -> str:
+    """What was said after the last "várj" or "jaj". It replaces what came before."""
+    said = spelled(text)
+    spoken = tuple("".join(folded(word)) for word in said)
+    ends = [
+        at + len(phrase)
+        for phrase in _STARTS_ANEW
+        for at in range(len(spoken))
+        if spoken[at : at + len(phrase)] == phrase
+    ]
+    return " ".join(said[max(ends, default=0) :]) or text
+
+
 _BEFORE_ANSWER = words.NAMES | phrases(
     "a", "az", "egy", "szerintem", "talán", "hát", "akkor", "ez", "ez egy", "ez az", "ez a",
 )  # fmt: skip
@@ -71,7 +85,7 @@ _BEFORE_ANSWER = words.NAMES | phrases(
 
 def answer(text: str) -> Words:
     """What to compare with a solution: its words and digits, without what stands around them."""
-    spoken = without(_plain(text)[0], THINKING)
+    spoken = _plain(text)[0]
     while len(spoken) > 1 and (spoken[:1] in _BEFORE_ANSWER):
         spoken = spoken[1:]
     while len(spoken) > 1 and spoken[-1:] in words.NAMES:

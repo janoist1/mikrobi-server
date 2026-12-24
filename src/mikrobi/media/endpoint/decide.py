@@ -67,7 +67,7 @@ class Endpointer:
     Inv: only received VAD windows add silence. Missing media, late results
     and elapsed wall time add none. New words can move the end of speech
     later, never earlier. Text that does not yet cover the speech never earns
-    a short hold and waits until the recognizer settled or stale_ms passed.
+    a short hold and waits until the recognizer settled or the text is stale.
     Speech opens with ONSET_WINDOWS voiced windows in a row or with words.
     Windows that the device's close releases go to stop() and cannot decide.
     """
@@ -155,14 +155,12 @@ class Endpointer:
         silence = self._position - self._speech_end
         unheard = self._speech_end - self._covered
         covered = unheard <= policy.tolerance_ms * SAMPLES_PER_MS
-        if silence < self._hold(unheard):
+        hold = self._hold(unheard)
+        if silence < hold:
             return None
+        stale = max(policy.stale_ms * SAMPLES_PER_MS, hold + policy.fresh_ms * SAMPLES_PER_MS)
         settled = min(silence, self._position - self._changed_at)
-        if (
-            covered
-            or settled >= policy.settle_ms * SAMPLES_PER_MS
-            or silence >= policy.stale_ms * SAMPLES_PER_MS
-        ):
+        if covered or settled >= policy.settle_ms * SAMPLES_PER_MS or silence >= stale:
             return self._decide(Reason.SILENCE)
         return None
 
