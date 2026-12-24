@@ -62,6 +62,9 @@ class V1:
     def cue(self, sample: int, emoji: str | None, caption: str) -> None:
         self._send("cue", stream=self.stream, sample=sample, emoji=emoji, caption=caption)
 
+    def beside(self, *, whole: bool) -> None:
+        pass
+
     def words_end(self, sample: int) -> None:
         pass
 

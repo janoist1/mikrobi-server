@@ -23,18 +23,24 @@ class Plan:
 
 
 def _talked(exchanges: Exchanges) -> list[int]:
-    """Our own answers to a call or a farewell say nothing about what was talked about."""
+    """Our own answers to a call or a farewell say nothing about what was talked about.
+
+    Neither does a reply about a device, of which nothing is left. A gap has no question.
+    """
     return [
         at
-        for at, (question, _) in enumerate(exchanges)
-        if classify(question, first=False) is Intent.QUESTION
+        for at, (question, answer) in enumerate(exchanges)
+        if (answer or not question) and classify(question, first=False) is Intent.QUESTION
     ]
 
 
 def last_tale(exchanges: Exchanges) -> list[int]:
     """The exchanges that a memory has to keep, so that the tale can go on."""
     talked = _talked(exchanges)
-    return [talked[at] for at in chain([exchanges[at] for at in talked])]
+    found = [talked[at] for at in chain([exchanges[at] for at in talked])]
+    # With what came between its parts, or that would look like a gap in it.
+    between = set(range(found[0], found[-1])) - set(talked) if found else set()
+    return sorted({*found, *between})
 
 
 class Modes:
@@ -44,13 +50,10 @@ class Modes:
         """`asked` belongs to the household of the robot. Without it riddles may repeat."""
         self.tempo = Tempo()
         self.game = Game(asked)
-        self._beside: set[str] = set()
-        """Questions about a tool. They come between the parts of a tale and do not end it."""
 
     def end(self) -> None:
         self.tempo.end()
         self.game.end()
-        self._beside.clear()
 
     def stops(self, question: str) -> bool:
         """It ends a game. Without one the same words may be a farewell."""
@@ -69,28 +72,16 @@ class Modes:
         if plan.game:
             self.game.commit(report)
 
-    def aside(self, question: str) -> Plan:
+    def aside(self) -> Plan:
         """For a yes or no to a tool. A game keeps its open question."""
-        self._beside.add(question)
         return Plan(self.tempo.style(tale=False))
-
-    def tooled(self, question: str, *, tale: bool) -> None:
-        """The model used a tool for the latest plan(), so its reply answers no riddle.
-
-        `tale` says that a tale was told as well, which can go on later.
-        """
-        if not tale:
-            self._beside.add(question)
-        self.game.skip()
 
     def plan(self, question: str, exchanges: Exchanges) -> Plan:
         """Pre: `question` is no call, and a farewell only if it stops()."""
         if self.stops(question):
             return Plan(self.tempo.style(tale=False), say=self.game.result())
         changed = self.tempo.adjust(question, playing=self.game.running)
-        talked = [
-            exchanges[at] for at in _talked(exchanges) if exchanges[at][0] not in self._beside
-        ]
+        talked = [exchanges[at] for at in _talked(exchanges)]
         if tale := told(question, talked):
             return self._tale(GO_ON.format(told=excerpt(tale)))
         if asks_tale(question):

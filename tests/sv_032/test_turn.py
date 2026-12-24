@@ -3,12 +3,16 @@
 import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
+from addon.v1.talk import _recall
 from mikrobi.dialogue.turn.ports import Functions
 from mikrobi.dialogue.turn.turn import TEXT_BYTES
 from mikrobi.providers.gateway.stream import ToolCall
+from mikrobi.sessions.resume.records import Exchange
 from tests.sv_017.rig import SECOND, Rig, conversation
 
 pytestmark = pytest.mark.asyncio
@@ -176,14 +180,31 @@ async def test_a_tool_in_a_game_is_no_answer_to_it() -> None:
         equipped(rig)
         await say(rig, "Kérdezz egy találós kérdést!", HAT)
         for _ in range(3):
-            # Even if the model reports on the game as well.
+            # Even if the model reports a riddle that nobody has heard.
             await say(rig, "Kapcsold fel!", "[[találós|Mi áll lábon?|ágy|rossz]]", calls=(CALL,))
+            await say(rig, "Kapcsold fel!", "Máris.", calls=(CALL,))
         game = rig.talk.modes.game
         assert game.running and (game.right, game.total) == (0, 0)
         await say(rig, "Sapka!", BED)
         note = rig.brain.prompts[-1].note
         assert "«sapka»" in note and "Eddig 0 kérdés" in note and "félbeszakították" not in note
         assert (game.right, game.total) == (1, 1)
+
+
+@pytest.mark.parametrize("cut", [False, True])
+async def test_an_answer_to_the_riddle_beside_a_tool_counts(cut: bool) -> None:
+    async with conversation() as rig:
+        equipped(rig)
+        await say(rig, "Kérdezz egy találós kérdést!", HAT)
+        rig.brain.steps, rig.brain.calls = (BED,), (CALL,)
+        await rig.ask("A sapka és kapcsold fel!")
+        await rig.run(300_000 if cut else 20 * SECOND)
+        if cut:
+            rig.robot.act("cancel", reason="button")
+            await rig.run()
+        await say(rig, "Az ágy!", BED)
+        note = rig.brain.prompts[-1].note
+        assert ("«ágy»" in note, "félbeszakították" in note) == (not cut, cut)
 
 
 async def test_a_riddle_that_was_cut_off_stays_so_after_a_tool() -> None:
@@ -223,6 +244,23 @@ async def test_a_tale_with_a_tool_in_the_same_request(tale: str) -> None:
         prompt = rig.brain.prompts[-1]
         assert prompt.tale is bool(tale), "without a tale there is nothing to go on with"
         assert "Volt egy róka." in prompt.note or not tale
+
+
+@pytest.mark.parametrize("tale", ["Volt egy róka.", ""])
+async def test_a_tale_goes_on_after_a_tool_and_a_lost_connection(tale: str) -> None:
+    """Without a store the resumed exchanges are all that the tale can go on with."""
+    async with conversation() as rig:
+        spoken = f"{tale} Kész van. Jó?".strip()
+        both = Exchange("Mesélj egy mesét és kapcsold fel!", spoken, len(spoken) - len(tale))
+        owner = SimpleNamespace(
+            context=(Exchange("Mesélj egy mesét!", "Volt egy béka."), both),
+            idle_us=0,
+            follow=lambda activity: None,
+        )
+        _recall(cast(Any, rig.talk), cast(Any, owner))
+        assert answer(rig) == spoken
+        await say(rig, "Folytasd!", "Elaludt.")
+        assert f"«{tale or 'Volt egy béka.'}»" in rig.brain.prompts[-1].note
 
 
 async def test_a_reply_about_the_tempo_gives_the_question_up() -> None:

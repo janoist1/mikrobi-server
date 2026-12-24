@@ -19,6 +19,12 @@ class Exchange(Redacted):
 
     heard: str
     spoken: str
+    beside: int = 0
+    """So many characters at the end of `spoken` tell of a device (SV-032)."""
+
+    @property
+    def own(self) -> str:
+        return self.spoken[: len(self.spoken) - self.beside].rstrip()
 
     @property
     def size(self) -> int:

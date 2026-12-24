@@ -46,7 +46,9 @@ def _function(known: tuple[Device, ...]) -> dict[str, object]:
         "name": NAME,
         "description": (
             "Read or change a device of this home, now and only when the user asks for it. It "
-            "speaks the result itself, so write no text with the call. Never say that a device "
+            "speaks the result itself, so write nothing about the device, and no text at all if "
+            "the user wants nothing else. If the user also wants something else, such as a tale, "
+            "or answers your riddle, write that as text beside the call. Never say that a device "
             "changed without a call. One change per answer. Only these devices exist, so never "
             f"take one for another: {lines}."
         ),

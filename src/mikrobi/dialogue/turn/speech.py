@@ -54,8 +54,9 @@ class Patience:
 class Line[S: Segment]:
     """One segment on its way: waiting, then open or refused, then done."""
 
-    def __init__(self, segment: S) -> None:
+    def __init__(self, segment: S, beside: bool | None = None) -> None:
         self.segment = segment
+        self.beside = beside
         self.parts: AsyncIterator[Part] | None = None
         self.refused = False
         self.done = False
@@ -243,9 +244,10 @@ class Script[S: Segment]:
         self.begun = False
         self.complete = False
 
-    def add(self, segment: S) -> None:
+    def add(self, segment: S, *, beside: bool | None = None) -> None:
+        """`beside` is for the words of a tool, and True if the whole reply is about it."""
         self.begun = True
-        line = Line(segment)
+        line = Line(segment, beside)
         self._lines.append(line)
         self._speaker.request(line)
         self._signal.notify()
@@ -279,6 +281,8 @@ class Script[S: Segment]:
         line, pcm = chunk
         if line is not None and not line.sounded:
             line.sounded = True
+            if line.beside is not None:
+                self._wire.beside(whole=line.beside)
             self._wire.cue(self._samples, line.segment.emoji, line.segment.text)
         self._samples += len(pcm) // 2
         return pcm
@@ -311,6 +315,8 @@ class Script[S: Segment]:
         self._signal.notify()
         if self._spoken is not None and line.sounded:
             self._wire.words_end(self._samples)
+            if line.beside is not None:
+                self._spoken.beside(whole=line.beside)
             self._spoken.say(self._samples, line.segment.text, line.segment.sentence_end)
             if line.segment.sentence_end:
                 self._pause = self._speaker.style.pause_ms * 48

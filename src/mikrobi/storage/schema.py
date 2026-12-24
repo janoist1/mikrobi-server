@@ -83,4 +83,7 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         ) STRICT
         """,
     ),
+    # SV-034. So many characters at the end of the answer tell of a device. In a list of `days`
+    # it is the last entry, which older ones do not have.
+    ("ALTER TABLE turns ADD COLUMN beside INTEGER NOT NULL DEFAULT 0",),
 )

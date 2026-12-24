@@ -4,7 +4,7 @@
     game.stops(text)             # "elég", while one runs
     game.note()                  # what the model has to know, beside the request
     game.commit(tag)             # after the reply was played to its end
-    game.skip()                  # instead, if the reply was about something else (SV-032)
+    game.skip()                  # instead, if the reply was only about something else (SV-032)
 
     tags = Tags()                # one per reply
     for piece in tags.feed(text): ...   # words to say, or None where a report begins

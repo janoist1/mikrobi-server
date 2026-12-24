@@ -1,7 +1,4 @@
-"""Open faults that only show when the parts meet. Each test is the smallest evening with one.
-
-They are strict: whoever repairs a fault has to remove its mark.
-"""
+"""Faults that only showed when the parts met. Each test is the smallest evening with one."""
 
 from pathlib import Path
 
@@ -15,20 +12,7 @@ pytestmark = pytest.mark.asyncio
 
 
 @pytest.mark.parametrize("pause", ["two minutes", "good night", "restart"])
-@pytest.mark.parametrize(
-    "lamp",
-    [
-        False,
-        pytest.param(
-            True,
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason="SV-034 fault 1: Modes forgets that the lamp only came between",
-            ),
-        ),
-    ],
-)
+@pytest.mark.parametrize("lamp", [False, True])
 async def test_a_tale_goes_on_after_a_pause(
     loopback_tls: Tls, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, pause: str, lamp: bool
 ) -> None:
@@ -49,11 +33,6 @@ async def test_a_tale_goes_on_after_a_pause(
         assert said.asked and said.asked.tale
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="SV-034 fault 2: a request in the same words as one for the lamp is no part of a tale",
-)
 async def test_the_latest_tale_goes_on_and_not_the_one_before(
     loopback_tls: Tls, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -68,11 +47,6 @@ async def test_the_latest_tale_goes_on_and_not_the_one_before(
         assert said.asked and "béka" in said.asked.note
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="SV-034 fault 3: the report of a riddle is dropped if the model used a device as well",
-)
 async def test_an_answer_and_the_lamp_in_one_sentence(
     loopback_tls: Tls, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -85,11 +59,6 @@ async def test_an_answer_and_the_lamp_in_one_sentence(
         assert said.asked and "«ágy»" in said.asked.note
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="SV-034 fault 4: what the robot says about the lamp becomes the end of the tale",
-)
 async def test_the_lamp_is_no_part_of_the_tale(
     loopback_tls: Tls, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

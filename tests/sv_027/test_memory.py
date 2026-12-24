@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from mikrobi.dialogue.story.tale import told
-from mikrobi.dialogue.turn.plan import last_tale
+from mikrobi.dialogue.turn.plan import Modes, last_tale
 from mikrobi.memory.history import memory as module
 from mikrobi.memory.history.memory import RECENT, Memory, remembered
 from mikrobi.storage.store import FILE, Place, StorageError, Store, opened
@@ -122,6 +122,31 @@ async def test_the_last_tale_stays_in_reach(home: Home) -> None:
         await talk(memory, *[("Folytasd a mesét!", "Ment.")] * 40, *[fact] * 30, tag="c")
         assert told("Folytasd a mesét!", memory.recent()).startswith("Volt egy medve. Ment.")
         assert len(memory.recent()) <= 2 * RECENT + 1, "bounded"
+
+
+async def test_a_device_between_and_after_the_parts_of_a_tale(home: Home) -> None:
+    both, lamp = "Volt egy róka. A lámpa lekapcsolva.", "A lámpa lekapcsolva."
+    async with home.start() as (_, memory, _other):
+        memory.begin("a", "Mesélj egy mesét és kapcsold le a lámpát!")
+        memory.heard("a", "Volt egy róka.")
+        memory.heard("a", both, len(lamp) + 1)
+        memory.begin("b", "Kapcsold le a lámpát!")
+        memory.heard("b", lamp)
+        memory.heard("b", lamp, len(lamp))  # It is known a moment later what it is about.
+        await talk(memory, ("Folytasd!", "Elindult."), tag="c")
+        assert [answer for _, answer in memory.recent()] == [both, lamp, "Elindult."]
+        assert [answer for _, answer in memory.own()] == ["Volt egy róka.", "", "Elindult."]
+        await talk(memory, *[("Hány óra van?", "Három.")] * 30, tag="d")
+    for days in (0, 4):
+        home.calendar.now += timedelta(days=days)
+        async with home.start() as (store, memory, _other):
+            if not days:
+                plan = Modes().plan("Folytasd a mesét!", memory.own())
+                assert "«Volt egy róka. Elindult.»" in plan.note, "nothing seems to be missing"
+            assert (await stored(store, "days") == ["2030-03-01"]) == bool(days)
+            turns = await memory.read("2030-03-01")
+            assert [turn.own for turn in turns[:3]] == ["Volt egy róka.", "", "Elindult."]
+            assert turns[0].answer == both
 
 
 @pytest.mark.parametrize("what", ["turn", "day", "all"])

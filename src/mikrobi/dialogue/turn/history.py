@@ -40,11 +40,17 @@ class Spoken:
     def __init__(self, question: str) -> None:
         self.question = question
         self._segments: list[tuple[int, str, bool]] = []
+        self._own: int | None = None  # So many segments are not about a device.
         self._closed = False
         self._played = 0
 
     def say(self, end: int, text: str, sentence_end: bool) -> None:
         self._segments.append((end, text, sentence_end))
+
+    def beside(self, *, whole: bool) -> None:
+        """As in the port Wire."""
+        if self._own is None:
+            self._own = 0 if whole else len(self._segments)
 
     def close(self) -> None:
         self._closed = True
@@ -58,10 +64,18 @@ class Spoken:
 
     @property
     def text(self) -> str:
+        return " ".join(self._heard())
+
+    @property
+    def own(self) -> str:
+        """The text without what tells of a device."""
+        return " ".join(self._heard()[: self._own])
+
+    def _heard(self) -> list[str]:
         heard = [segment for segment in self._segments if segment[0] <= self._played]
         while heard and self.interrupted and not heard[-1][2]:
             heard.pop()
-        return " ".join(text for _, text, _ in heard)
+        return [text for _, text, _ in heard]
 
 
 class Activity:
@@ -86,6 +100,8 @@ class History:
 
     def __init__(self, recall: Recall = tuple) -> None:
         self._recall = recall
+        self.own = recall
+        """As `recall`, but of each answer only what does not tell of a device."""
         self.about: Callable[[int], str] = lambda room: ""
         """What stands in front of all that was said, SV-060, in this many bytes of JSON."""
         self.earlier = recall()
@@ -102,11 +118,12 @@ class History:
         return spoken
 
     def exchanges(self) -> tuple[tuple[str, str], ...]:
-        """Question and answer of all that was heard, oldest first.
+        """Question and answer of all that was heard, oldest first, for the next Plan.
 
+        What tells of a device is left out, so an answer may be empty.
         A store has the present ones too, and the one that a lost connection cut off.
         """
-        return self._recall() or tuple((r.question, r.text) for r in self._replies if r.text)
+        return self.own() or tuple((r.question, r.own) for r in self._replies if r.text)
 
     def clear(self) -> None:
         self.started = False

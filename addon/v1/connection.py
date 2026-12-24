@@ -253,7 +253,7 @@ class Connection:
         principal = peer.admission.principal
         assert isinstance(principal, DevicePrincipal)
         scope, memory = principal.scope, shared.memories.get(Place.of(principal.scope))
-        recall = memory.recent if memory else tuple
+        recall, own = (memory.recent, memory.own) if memory else (tuple, tuple)
         modes = shared.modes.setdefault(Place.of(scope), Modes(shared.asked[scope.household]))
         family, spoken = shared.families.of(scope), shared.families.spoken
         hand = shared.homes.hand(scope, profile.sid)
@@ -269,6 +269,7 @@ class Connection:
             modes,
             family,
             hand,
+            own,
         )
         records = Kept(owner, memory, profile.sid, spoken) if memory else owner
         async with session.open():

@@ -36,8 +36,9 @@ code is its state, and each step runs only after the one before it returned:
 
 A question gets a Plan first (plan.py): a tale is a reply of the kind `story` with its own style,
 length and note to the model. Tempo changes end with the conversation (SV-031).
-A yes or no to a tool comes before the plan. Such an answer, and a reply in which the model used
-a tool, change neither the game nor the tale that they come between (SV-032).
+A yes or no to a tool comes before the plan. Such an answer changes neither the game nor the tale
+that it comes between, and what a tool says is never a part of a tale (SV-032). If the model used
+a tool and also wrote words and a report, the report counts. Otherwise an open riddle stays open.
 
 `next` is idle instead of listen after a manual upload.
 

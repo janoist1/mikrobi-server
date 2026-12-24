@@ -3,8 +3,9 @@
     memory = await remembered(store, place, zone, utc_ms, kept)    # one per place and store
 
     memory.begin(id, question)            # a new turn. The id is unique for ever
-    memory.heard(id, answer)              # all that was really played of it so far
+    memory.heard(id, answer, beside)      # all that was really played of it so far
     memory.recent()                       # question and answer of the latest turns, for a prompt
+    memory.own()                          # the same without what tells of a device
 
     await memory.days()                   # for SV-060 and the admin pages, oldest first
     await memory.read(day)
@@ -13,6 +14,7 @@
 
 Preconditions
     `zone` is the time zone of the household and `utc_ms` its clock. Both decide the day only.
+    `beside` counts the characters at the end of `answer` that tell of a device, SV-032.
 Invariants
     begin(), heard() and recent() never wait. recent() is kept in memory, and the disk follows.
     The store has every question that was understood, also if nothing of an answer was played.

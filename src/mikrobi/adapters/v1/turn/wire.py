@@ -98,12 +98,15 @@ class Reply:
         self.output: OutputStream | None = None
         self.token: Fence | None = None
         self.segments: list[str] = []
+        self.own: int | None = None  # So many of them are not about a device.
         self.ends: list[int] = []  # Of their words. The one that plays has none yet.
 
-    def spoken(self, played: int) -> str:
+    def exchange(self, heard: str, played: int) -> Exchange:
         """The segments of which the device has played the last word."""
-        heard = zip(self.segments, self.ends, strict=False)
-        return " ".join(text for text, end in heard if end <= played)
+        ends = zip(self.segments, self.ends, strict=False)
+        said = [text for text, end in ends if end <= played]
+        spoken = " ".join(said)
+        return Exchange(heard, spoken, len(spoken) - len(" ".join(said[: self.own])))
 
     def words_end(self, sample: int) -> None:
         if len(self.ends) < len(self.segments):
@@ -170,7 +173,7 @@ class TurnWire:
     def transcript(self, text: str) -> None:
         self._heard = text
         self._send("transcript", text=shorten(text), final=True)
-        self._remember("")
+        self._remember(Exchange(text, ""))
 
     def reply_begin(self, kind: Role) -> None:
         self._send("reply_begin", kind=kind)
@@ -184,6 +187,12 @@ class TurnWire:
             fields: dict[str, Any] = {"emotion": EMOTIONS.get(emoji or "", "neutral")}
             fields["caption"] = shorten(caption)
             self._send("cue", stream=reply.stream, sample=sample, **fields)
+
+    def beside(self, *, whole: bool) -> None:
+        reply = self._opening
+        assert reply is not None
+        if reply.own is None:
+            reply.own = 0 if whole else len(reply.segments)
 
     def words_end(self, sample: int) -> None:
         assert self._opening is not None
@@ -282,8 +291,10 @@ class TurnWire:
     def report(self, reply: Reply, played: int) -> None:
         """A validated position. Also after the fence, from the report in `cancelled`."""
         reply.progress(played)
-        if self._heard and reply.role in SPOKEN and (spoken := reply.spoken(played)):
-            self._remember(spoken)
+        if self._heard and reply.role in SPOKEN:
+            exchange = reply.exchange(self._heard, played)
+            if exchange.spoken:
+                self._remember(exchange)
 
     def _settled(self) -> None:
         """From this step on the device can offer this turn, so what ended in it counts now."""
@@ -291,5 +302,5 @@ class TurnWire:
             self._conversation = number
             self._link.records.end_conversation(self.number, farewell=self.farewell)
 
-    def _remember(self, spoken: str) -> None:
-        self._link.records.remember(self.number, Exchange(self._heard, spoken))
+    def _remember(self, exchange: Exchange) -> None:
+        self._link.records.remember(self.number, exchange)

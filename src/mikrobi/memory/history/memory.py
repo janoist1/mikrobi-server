@@ -12,7 +12,7 @@ from mikrobi.storage.store import Place, Rows, Store
 RECENT = 12
 REACH = 500  # So many turns of the last days are looked at for the kept ones at a start.
 KEEP_DAYS = 3
-COLUMNS = "id, at_ms, question, answer"
+COLUMNS = "id, at_ms, question, answer, beside"
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -21,12 +21,18 @@ class SpokenTurn(Redacted):
     at_ms: int
     question: str
     answer: str
+    beside: int = 0
+    """So many characters at the end of `answer` tell of a device (SV-032)."""
+
+    @property
+    def own(self) -> str:
+        return self.answer[: len(self.answer) - self.beside].rstrip()
 
 
 GAP = SpokenTurn("", 0, "", "")  # Stands for forgotten turns, so that no others seem adjacent.
 
 type Kept = Callable[[Sequence[tuple[str, str]]], Sequence[int]]
-"""Which of these exchanges stay in reach when they are no longer recent."""
+"""Which of these exchanges, as own() tells them, stay in reach when they are not recent."""
 
 
 async def remembered(
@@ -75,7 +81,7 @@ class Memory:
 
     def _split(self, turns: list[SpokenTurn]) -> tuple[list[SpokenTurn], list[SpokenTurn]]:
         """What is kept of the older turns, and the recent ones."""
-        keep = set(self._kept([(turn.question, turn.answer) for turn in turns]))
+        keep = set(self._kept([(turn.question, turn.own) for turn in turns]))
         older: list[SpokenTurn] = []
         for at, turn in enumerate(turns[:-RECENT]):
             if at in keep:
@@ -104,24 +110,32 @@ class Memory:
             self._today = day
             self._store.post(self._place, lambda rows: _archive(rows, limit))
 
-    def heard(self, id: str, answer: str) -> None:
+    def heard(self, id: str, answer: str, beside: int = 0) -> None:
         """Pre: begun. Only the latest turn can still change, and none that was deleted."""
         turn = self._recent.get(id)
-        if turn is None or turn.answer == answer:
+        if turn is None or (turn.answer, turn.beside) == (answer, beside):
             return
-        self._recent[id] = SpokenTurn(id, turn.at_ms, turn.question, answer)
+        self._recent[id] = SpokenTurn(id, turn.at_ms, turn.question, answer, beside)
         self._store.post(
-            self._place, lambda rows: rows.update("turns", {"answer": answer}, "id = ?", id)
+            self._place,
+            lambda rows: rows.update("turns", {"answer": answer, "beside": beside}, "id = ?", id),
         )
 
     def recent(self) -> tuple[tuple[str, str], ...]:
         """Question and answer, oldest first. Before the latest RECENT ones only what is kept."""
+        return tuple((turn.question, turn.answer) for turn in self._reach())
+
+    def own(self) -> tuple[tuple[str, str], ...]:
+        """recent(), but without what tells of a device. So an answer may be empty."""
+        return tuple((turn.question, turn.own) for turn in self._reach())
+
+    def _reach(self) -> list[SpokenTurn]:
         heard = [turn for turn in self._recent.values() if turn.answer]
         if len(heard) > RECENT:
             older, heard = self._split([*self._older, *heard])
         else:
             older = self._older
-        return tuple((turn.question, turn.answer) for turn in (*older, *heard))
+        return [*older, *heard]
 
     def today(self) -> str:
         return self._days(self._utc_ms())[0]
@@ -186,9 +200,11 @@ class Memory:
 # Inside a transaction
 
 
-def _turn(id: object, at_ms: object, question: object, answer: object) -> SpokenTurn:
-    assert isinstance(at_ms, int)
-    return SpokenTurn(str(id), at_ms, str(question), str(answer))
+def _turn(
+    id: object, at_ms: object, question: object, answer: object, beside: object = 0
+) -> SpokenTurn:
+    assert isinstance(at_ms, int) and isinstance(beside, int)
+    return SpokenTurn(str(id), at_ms, str(question), str(answer), beside)
 
 
 def _archived(rows: Rows, day: str) -> list[SpokenTurn]:
@@ -235,7 +251,7 @@ def read_day(rows: Rows, day: str) -> list[SpokenTurn]:
 def _put(rows: Rows, day: str, turns: list[SpokenTurn]) -> None:
     rows.delete("days", "day = ?", day)
     if turns:
-        table = [[turn.id, turn.at_ms, turn.question, turn.answer] for turn in turns]
+        table = [[t.id, t.at_ms, t.question, t.answer, t.beside] for t in turns]
         rows.insert("days", day=day, turns=compress(dumps(table, ensure_ascii=False).encode()))
 
 

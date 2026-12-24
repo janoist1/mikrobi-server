@@ -70,6 +70,13 @@ class Wire(Protocol):
         """A segment starts at this sample of the playing stream. Its PCM follows."""
         ...
 
+    def beside(self, *, whole: bool) -> None:
+        """What follows in this stream tells of a device. `whole`: so did all before it.
+
+        May come again before each such segment. Only the first one counts.
+        """
+        ...
+
     def words_end(self, sample: int) -> None:
         """The words of the latest segment end here. Silence may follow before the next one."""
         ...

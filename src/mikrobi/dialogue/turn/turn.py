@@ -171,7 +171,7 @@ class Turn[S: Segment]:
         self._hurried = False
         self._audible = False
         self._leaving = False  # The farewell is being said.
-        self._tooled = False  # The reply is about a tool, so it is no part of a game.
+        self._aside = False  # The reply is about a tool only, so it is no part of a game.
         self._filler: Filler[S] | None = None
 
     def hear(self, audio: Audio) -> None:
@@ -267,7 +267,7 @@ class Turn[S: Segment]:
         # Our question was the latest thing said, so a yes or no is for it and not for a game.
         settled = talk.tools is not None and talk.tools.settles(text)
         if settled:
-            plan = talk.modes.aside(text)
+            plan = talk.modes.aside()
         else:
             plan = talk.modes.plan(text, talk.history.exchanges())
         self._speaker.style = plan.style
@@ -329,7 +329,7 @@ class Turn[S: Segment]:
         if not (answer.begun or answer.complete):
             await self._fill(answer)
         if not await answer.start():
-            if not self._tooled and (words := talk.modes.silent(plan, tags.latest)):
+            if not self._aside and (words := talk.modes.silent(plan, tags.latest)):
                 if await self._say(kind, words):
                     talk.modes.played(plan, tags.latest)
                     return self._wire.turn_end(Outcome.OK, following)
@@ -338,7 +338,7 @@ class Turn[S: Segment]:
         spoken.progress(await self._reply(kind, answer, spoken.progress))
         if talk.tools is not None:
             talk.tools.asked()
-        if not self._tooled:
+        if not self._aside:
             talk.modes.played(plan, tags.latest)
         return self._wire.turn_end(Outcome.OK, following)
 
@@ -390,16 +390,17 @@ class Turn[S: Segment]:
         add(segmenter.feed(tags.finish()))
         add(segmenter.finish())
         if tools is not None and (settled or calls):
-            self._tooled = True
-            if calls:
-                self._talk.modes.tooled(prompt.text, tale=prompt.tale and answer.begun)
+            # One sentence may answer a riddle and ask for the lamp. Then both count.
+            self._aside = settled or not (answer.begun and tags.latest)
+            if calls and self._aside:
+                self._talk.modes.game.skip()
             said = await tools.run(
                 fence.turn, lambda: self._session.live(fence), prompt.text, calls
             )
             if not self._session.live(fence):
                 return
             for segment in self._talk.voice.segments(said):
-                answer.add(segment)
+                answer.add(segment, beside=not prompt.tale)
         answer.finish()
         self._withdraw_filler()
 

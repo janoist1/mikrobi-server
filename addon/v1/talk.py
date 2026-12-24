@@ -102,7 +102,11 @@ def _recall(talk: Dialogue[Segment], owner: Owner) -> None:
         talk.history.earlier = _before(talk.history.earlier, resumed)
     for exchange in owner.context:
         spoken = talk.history.open(exchange.heard)
-        spoken.say(0, exchange.spoken, True)
+        if exchange.own:
+            spoken.say(0, exchange.own, True)
+        if exchange.beside:
+            spoken.beside(whole=not exchange.own)
+            spoken.say(0, exchange.spoken[-exchange.beside :].lstrip(), True)
         spoken.close()
     if owner.context:
         talk.active(talk.clock.now - owner.idle_us)
@@ -123,10 +127,12 @@ def open_talk(
     modes: Modes | None = None,
     family: Context | None = None,
     hand: Hand | None = None,
+    own: Recall = tuple,
 ) -> Dialogue[Segment] | Budgeted:
     """Pre: `scope` is that of the session's admission and `owner`. `jobs` outlives the session.
 
     `recall` tells what was said in this scope before the conversation.
+    `own` tells the same without what is about a device.
     `modes` are those of this robot, which a resumed conversation keeps.
     `family` is what its household asked to remember.
     `hand` is that of this scope on the devices of its household, if it has any.
@@ -158,6 +164,7 @@ def open_talk(
         modes,
         hand,
     )
+    talk.history.own = own
     if family is not None:
         place = Place.of(scope)
 

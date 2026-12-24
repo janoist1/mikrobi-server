@@ -81,5 +81,5 @@ class Kept:
                 self._turn = turn
                 self._memory.begin(id, exchange.heard)
             if exchange.spoken:
-                self._memory.heard(id, exchange.spoken)
+                self._memory.heard(id, exchange.spoken, exchange.beside)
         return self._owner.remember(turn, exchange)
