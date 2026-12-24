@@ -16,6 +16,8 @@ from mikrobi.media.endpoint.kind import Kind
 from mikrobi.media.endpoint.policy import Moment, Situation
 
 PRETEND = 6
+LONGEST = 12
+"""Words of an answer or an order. With more of them only the end is judged."""
 SURE = pack.pauses.GIVE_UP | pack.pauses.HELP | pack.requests.STOPS
 SURE_IN_A_GAME = SURE | pack.game.STOPS | pack.pauses.IN_A_GAME
 COMMANDS = pack.pauses.COMMANDS | pack.requests.SAY_AGAIN
@@ -35,7 +37,8 @@ def moment(modes: Modes, history: History) -> Moment:
     def meaning(text: str) -> Kind | None:
         if pack.pauses.thinks(text):
             return Kind.THINKING
-        spoken = folded(text)
+        if len(spoken := folded(text)) > LONGEST:
+            return None
         if is_request(spoken, SURE_IN_A_GAME if game else SURE):
             return Kind.SURE
         if situation is Situation.YES_NO:

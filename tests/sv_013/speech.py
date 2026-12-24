@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from mikrobi.media.endpoint.decide import Endpoint, Endpointer, Heard, Policy
+from mikrobi.media.endpoint.policy import Moment
 from tools.metrics.contract import load_object
 
 MS = 16
@@ -111,12 +112,13 @@ def play(
     phase: int = 0,
     lag_ms: int = 640,
     missed_ms: int = 0,
+    moment: Moment | None = None,
 ) -> Outcome:
     """The VAD hears every window that touches speech, less missed_ms at each part's edges."""
     ranges = spoken_ranges(case, 320 * MS + phase)
     events = recognized(case, ranges, lag_ms)
     missed = missed_ms * MS
-    endpointer = Endpointer(policy or Policy())
+    endpointer = Endpointer(policy or Policy(), moment=moment or Moment())
     for start in range(0, 40_000 * MS, WINDOW):
         end = start + WINDOW
         voiced = any(start < b - missed and end > a + missed for a, b in ranges)

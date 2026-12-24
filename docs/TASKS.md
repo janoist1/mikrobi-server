@@ -1020,6 +1020,10 @@ One reader for private files, faster and steadier test groups, documents that sa
 
 **Status** Done: the devices, the weather, volume and battery, the segments of speech, the locale, the hints of the v1 adapter and the notices of the add-on. No sentence and no rule changed.
 
+### SV-083 · End the speech by the situation
+
+**Status** Part 1 is implemented and measured with simulated pauses, see [the table](HOLDS.md). Not tried with a real recognizer or robot. Part 2, taking an end back while the reply is prepared, is open.
+
 ### SV-032 · Apply allowlisted HA actions
 
 **M · 40 min** · **SIM-only** · **Bench** 0 min · **Owner** 0 min · **Calendar** 0 min
