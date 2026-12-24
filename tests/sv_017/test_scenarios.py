@@ -3,7 +3,7 @@
 import pytest
 
 from mikrobi.dialogue.turn.capture import NO_SPEECH_SAMPLES
-from mikrobi.dialogue.turn.turn import CALLED, FAREWELLS, FILLERS
+from mikrobi.language.hu.replies import CALLED, FAREWELLS, FILLERS
 from tests.sv_017.rig import MS, SECOND, conversation
 
 pytestmark = pytest.mark.asyncio

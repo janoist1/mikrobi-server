@@ -215,7 +215,7 @@ class Tools(Protocol):
     async def run(
         self, turn: int, live: Callable[[], bool], heard: str, calls: tuple[ToolCall, ...]
     ) -> str:
-        """Do it and tell in Hungarian what is true now. Without calls: what settles() took."""
+        """Do it and tell in the robot's language what is true now. Without calls: what settles() took."""
         ...
 
     def asked(self) -> None:

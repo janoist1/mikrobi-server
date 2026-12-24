@@ -10,8 +10,9 @@ import pytest
 from addon.v1 import persona as module
 from addon.v1.persona import FILE, PersonaError, persona
 from mikrobi.adapters.v1.turn.wire import EMOTIONS
-from mikrobi.dialogue.prompt import PERSONA, PERSONA_BYTES, RULES, Prompt
+from mikrobi.dialogue.prompt import PERSONA_BYTES, Prompt
 from mikrobi.identity.principals import Scope
+from mikrobi.language.hu.prompt import PERSONA, RULES
 from mikrobi.providers.tts.text import Segmenter
 from mikrobi.sessions.core.ports import Fence
 from tests.integration.v1.rig import Tls, lab

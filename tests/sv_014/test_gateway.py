@@ -9,9 +9,10 @@ from typing import Any
 import pytest
 from aiohttp import ClientSession, ClientTimeout, DummyCookieJar
 
-from mikrobi.dialogue.prompt import PERSONA, RULES, Prompt
+from mikrobi.dialogue.prompt import Prompt
 from mikrobi.identity.admission import Admission
 from mikrobi.identity.principals import DemoPrincipal
+from mikrobi.language.hu.prompt import PERSONA, RULES
 from mikrobi.providers.gateway.client import (
     TOTAL_US,
     Config,

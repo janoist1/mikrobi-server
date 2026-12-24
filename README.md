@@ -37,6 +37,10 @@ tools/ci.sh
 
 The script syncs locked wheels into `.venv/`, builds the editable package locally, and runs Ruff, strict mypy, compileall and pytest with independent coverage checks. It validates coverage in a fresh run directory and writes numeric evidence to `build/gate-evidence/`. Run `tools/ci.sh --fast` for pre-commit checks. The last stage runs the C++ sim robot and needs a checkout of `mikrobi-firmware`, see [interoperability](docs/QUALITY.md#interoperability-stage). `tools/ci.sh --server` leaves it out. [Gate design and proof](docs/quality/GATE_PROOF.md)
 
+## Language
+
+The robot speaks the language that `MIKROBI_LANGUAGE` names in the environment of the server process. The default and only one so far is `hu`. The server does not start with any other value. See [the language pack](docs/ARCHITECTURE.md#language-pack).
+
 ## Layout
 
 | Path | Responsibility |

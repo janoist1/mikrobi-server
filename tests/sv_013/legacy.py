@@ -1,20 +1,20 @@
-"""The fork's end-of-turn rules as a reference double. Source and MIT notice in hungarian.py.
+"""The fork's end-of-turn rules as a reference double. Source and MIT notice in kind.py.
 
 Only the word lists are shared, they are unchanged. The phrase list is the fork's own.
 """
 
 import re
 
-from mikrobi.media.endpoint.decide import Policy
-from mikrobi.media.endpoint.hungarian import (
+from mikrobi.language.hu.endpoint import (
     FILLERS,
     GREETINGS,
-    MEG_IMPERATIVES,
     OPEN_VERBS,
     OPEN_WORDS,
     QUESTION_WORDS,
-    Kind,
 )
+from mikrobi.language.hu.endpoint import PARTICLE_VERBS as MEG_IMPERATIVES
+from mikrobi.media.endpoint.decide import Policy
+from mikrobi.media.endpoint.kind import Kind
 
 LEGACY_QUICK = frozenset(
     {

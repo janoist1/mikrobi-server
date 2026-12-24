@@ -4,9 +4,9 @@ from collections.abc import Callable
 
 import pytest
 
-from mikrobi.dialogue.turn import turn
 from mikrobi.dialogue.turn.speech import Speaker
-from mikrobi.dialogue.turn.turn import APOLOGIES, CALLED, FAREWELLS, FILLERS
+from mikrobi.language.hu import replies
+from mikrobi.language.hu.replies import APOLOGIES, CALLED, FAREWELLS, FILLERS
 from mikrobi.sessions.core.ports import Child, Fence
 from tests.harness.clock import settle
 from tests.sv_017.doubles import Phrase
@@ -223,7 +223,7 @@ async def test_canned_phrase_that_cannot_be_spoken(fault: str) -> None:
 
 
 async def test_refused_phrase_leaves_no_other_part_behind(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(turn, "CALLED", ("Igen; mondd; hallgatlak!",))
+    monkeypatch.setattr(replies, "CALLED", ("Igen; mondd; hallgatlak!",))
     async with conversation() as rig:
         rig.mouth.refusals = {"Igen": 99}
         rig.greet()
@@ -232,7 +232,7 @@ async def test_refused_phrase_leaves_no_other_part_behind(monkeypatch: pytest.Mo
 
 
 async def test_refusal_inside_a_playing_phrase_cancels(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(turn, "CALLED", ("Igen; mondd!",))
+    monkeypatch.setattr(replies, "CALLED", ("Igen; mondd!",))
     async with conversation() as rig:
         rig.mouth.refusals = {"mondd": 99}
         rig.greet()

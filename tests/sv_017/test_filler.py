@@ -2,9 +2,9 @@
 
 import pytest
 
-from mikrobi.dialogue.turn import turn
 from mikrobi.dialogue.turn.speech import FILLER_AHEAD, Filler
-from mikrobi.dialogue.turn.turn import FILLERS
+from mikrobi.language.hu import replies
+from mikrobi.language.hu.replies import FILLERS
 from tests.sv_017.doubles import CHAR_SAMPLES, Phrase
 from tests.sv_017.rig import MS, SECOND, conversation
 
@@ -100,7 +100,7 @@ async def test_filler_that_arrived_is_not_cut_off() -> None:
 
 async def test_filler_of_several_parts(monkeypatch: pytest.MonkeyPatch) -> None:
     """A later part that is refused ends the filler, not the turn."""
-    monkeypatch.setattr(turn, "FILLERS", ("Egy pillanat; gondolkodom.",))
+    monkeypatch.setattr(replies, "FILLERS", ("Egy pillanat; gondolkodom.",))
     async with conversation() as rig:
         rig.brain.steps = (6 * SECOND, "Kész.")
         await rig.ask("Miért kék az ég?")
@@ -121,7 +121,7 @@ async def test_filler_is_read_ahead_within_a_bound(
     monkeypatch: pytest.MonkeyPatch, part: int
 ) -> None:
     long = "a" * 250 + "."
-    monkeypatch.setattr(turn, "FILLERS", (long,))
+    monkeypatch.setattr(replies, "FILLERS", (long,))
     async with conversation() as rig:
         rig.mouth.part = part
         rig.brain.steps = (15 * SECOND, "Kész.")

@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from statistics import median
 
-from mikrobi.media.endpoint.hungarian import Kind
+from mikrobi.media.endpoint.kind import Kind
 from tools.bench.reply.config import Candidate
 from tools.bench.reply.turn import Observed
 from tools.compare.join import CORPUS, REGISTRY, join

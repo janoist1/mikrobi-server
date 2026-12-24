@@ -5,7 +5,9 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol
 
-from mikrobi.media.endpoint.hungarian import DEFAULT_NAMES, QUICK_PHRASES, Kind, classify, words
+from mikrobi.language import pack
+from mikrobi.language.text import words
+from mikrobi.media.endpoint.kind import Kind, classify
 
 SAMPLES_PER_MS = 16
 # Consecutive voiced windows that open the speech. A click touches at most two.
@@ -43,8 +45,8 @@ class Policy:
     settle_ms: int = 720
     stale_ms: int = 2500
     capture_ms: int = 30_000
-    names: frozenset[str] = DEFAULT_NAMES
-    quick_phrases: frozenset[str] = QUICK_PHRASES
+    names: frozenset[str] = pack.words.ROBOT_NAMES
+    quick_phrases: frozenset[str] = pack.endpoint.QUICK_PHRASES
 
     def __post_init__(self) -> None:
         holds = [self.hold_ms(kind) for kind in Kind]

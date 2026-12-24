@@ -5,13 +5,9 @@ import json
 import pytest
 
 from mikrobi.dialogue.prompt import PERSONA_BYTES, Prompt, json_bytes
-from mikrobi.dialogue.turn.history import (
-    EARLIER,
-    INTERRUPTED,
-    MAX_EXCHANGES,
-    History,
-)
+from mikrobi.dialogue.turn.history import MAX_EXCHANGES, History
 from mikrobi.dialogue.turn.turn import TEXT_BYTES
+from mikrobi.language.hu.prompt import EARLIER, INTERRUPTED
 from mikrobi.providers.gateway import client
 from mikrobi.sessions.core.ports import Fence
 from tests.sv_017.rig import MS, SCOPE, SECOND, conversation

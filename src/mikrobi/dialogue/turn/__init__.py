@@ -27,15 +27,15 @@ code is its state, and each step runs only after the one before it returned:
 
     capture  -> close the upload -> recognize -> transcript -> intent
     empty    -> turn_end(empty)                               no reply
-    call     -> "Igen?"            -> turn_end(ok, listen)    no model
-    farewell -> "Rendben, szia!"   -> turn_end(ok, sleep)     no model
-    stop     -> "Rendben."         -> turn_end(ok, idle)      no model, the conversation stays
+    call     -> "Yes?"             -> turn_end(ok, listen)    no model
+    farewell -> "All right, bye!"  -> turn_end(ok, sleep)     no model
+    stop     -> "All right."       -> turn_end(ok, idle)      no model, the conversation stays
     command  -> what it answers    -> turn_end(ok, listen)    no model
     say it again -> the last answer -> turn_end(ok, listen)  no model
     command with GoOn -> a tale or its next part, if there is one, in place of what it answers
     question -> [filler] -> answer -> turn_end(ok, listen)
     question while `talk.refusal` tells why not -> those words -> turn_end(ok, idle)  no model
-    tempo    -> "Jó, lassítok."   -> turn_end(ok, listen)    no model
+    tempo    -> "I will slow down." -> turn_end(ok, listen)    no model
     a yes or no to what a tool asked back is a question that needs no model
 
 A question gets a Plan first (plan.py): a tale is a reply of the kind `story` with its own style,
@@ -58,7 +58,7 @@ Invariants
     `talk.command` judges each question first. Its work runs inside the turn, so a cancel
     can come before or after its effect. Neither the command nor its answer enters the
     history, and no Plan is made for it: an open riddle stays open, and a tale can go on
-    after it. Only for GoOn ("folytasd hangosabban", "mesélj egy mesét halkabban") the same turn
+    after it. Only for GoOn ("go on, but louder", "tell a tale, but quietly") the same turn
     goes on with the tale and the tempo, as if its `question` alone had been asked.
     `talk.refusal` is asked last, right before the model would be, so nothing above waits for the
     model or for its budget. A refusal leaves the history, the tale and the game as they were.
@@ -82,12 +82,12 @@ Invariants
     clean up, and the report in a late `cancelled` still counts.
 
 A new conversation has an empty history of its own. `recall` may add what was said before it,
-as a part of the prompt with its own title. It never makes "Szia!" anything but a hello.
+as a part of the prompt with its own title. It never makes the word for hello and bye anything but a hello.
 
 A conversation ends 120 s after the last voice or the end of the last reply,
 whichever is later, and with the confirmed drain of a farewell. One that is
 cancelled before that ends nothing, and no later cancel undoes the end. The next
-greeting or first voice then finds an empty history, and "Szia!" is a hello
+greeting or first voice then finds an empty history, and that word is a hello
 again. A greeting before that continues the conversation. `talk.conversation`
 is a number that grows in the step that ends one: at the greeting, in the
 hear() or stop() with the first voice, or at the drain of the farewell, before

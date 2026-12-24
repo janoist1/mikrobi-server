@@ -6,8 +6,8 @@ import pytest
 
 from mikrobi.dialogue.turn import intent
 from mikrobi.dialogue.turn.intent import Intent, classify
-from mikrobi.dialogue.turn.turn import APOLOGIES, CALLED, FAREWELLS, FILLERS
-from mikrobi.media.endpoint.hungarian import QUICK_PHRASES
+from mikrobi.language.hu.endpoint import QUICK_PHRASES
+from mikrobi.language.hu.replies import APOLOGIES, CALLED, FAREWELLS, FILLERS
 from mikrobi.providers.tts.text import Segmenter
 
 

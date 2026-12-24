@@ -3,8 +3,7 @@
 import pytest
 
 from mikrobi.dialogue.prompt import Prompt
-from mikrobi.dialogue.turn.again import NOTHING
-from mikrobi.dialogue.turn.turn import FAREWELLS
+from mikrobi.language.hu.replies import FAREWELLS, NOTHING
 from tests.integration.v1.rig import SECOND, Tls, lab
 from tests.integration.v1.test_talk import scripted
 from tests.sv_072.test_server import captions

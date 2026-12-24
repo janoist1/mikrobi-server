@@ -1008,6 +1008,10 @@ One reader for private files, faster and steadier test groups, documents that sa
 - **Verify** Refused owners, modes, links and sizes, both fragile tests under load and in another order.
 - **Source** Own work.
 
+### SV-079 · Make the language of the robot a setting
+
+**Status** First of three batches: the choice, words, endpoint, prompt and turn are in [the language pack](ARCHITECTURE.md#language-pack). Story, game, memory, home, robot and the speech markup are open. The v1 adapter has no such words.
+
 ### SV-032 · Apply allowlisted HA actions
 
 **M · 40 min** · **SIM-only** · **Bench** 0 min · **Owner** 0 min · **Calendar** 0 min

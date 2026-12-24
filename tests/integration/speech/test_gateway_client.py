@@ -6,7 +6,7 @@ from dataclasses import replace
 
 import pytest
 
-from mikrobi.dialogue.turn.turn import APOLOGIES
+from mikrobi.language.hu.replies import APOLOGIES
 from mikrobi.providers.gateway.client import TOTAL_US
 from mikrobi.providers.gateway.stream import ATTEMPT_UNITS
 from tests.integration.speech.rig import Path, missing, talking

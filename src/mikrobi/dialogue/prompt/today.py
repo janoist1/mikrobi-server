@@ -2,19 +2,13 @@
 
 from datetime import datetime
 
-from mikrobi.dialogue.phrases import folded
-
-_DAYS = ("hétfő", "kedd", "szerda", "csütörtök", "péntek", "szombat", "vasárnap")
-_MONTHS = (
-    "január", "február", "március", "április", "május", "június", "július", "augusztus",
-    "szeptember", "október", "november", "december",
-)  # fmt: skip
-_CHRISTMAS = ("karacson", "szentest", "jezusk")
+from mikrobi.language import pack
+from mikrobi.language.text import folded
 
 
 def weekday(number: int) -> str:
-    """Monday is 0."""
-    return _DAYS[number]
+    """Only for tools/home/weather.py, until SV-079 has moved its words. Then delete it."""
+    return pack.today.WEEKDAYS[number]
 
 
 def today(now: datetime, question: str) -> str:
@@ -22,20 +16,15 @@ def today(now: datetime, question: str) -> str:
 
     The nights until Christmas are counted here, because a model often miscounts them.
     """
-    said = (
-        f"Most {now.year}. {_MONTHS[now.month - 1]} {now.day}., {weekday(now.weekday())}, "
-        f"{now.hour} óra {now.minute} perc van. Csak akkor említsd, ha számít."
-    )
-    if any(word.startswith(_CHRISTMAS) for word in folded(question)):
+    said = pack.today.now(now)
+    if any(word.startswith(pack.today.CHRISTMAS) for word in folded(question)):
         said = f"{said} {_christmas(datetime(now.year, now.month, now.day))}"
     return said
 
 
 def _christmas(day: datetime) -> str:
     if day.month == 12 and day.day in (25, 26):
-        return "Ma karácsony van."
+        return pack.today.IS_CHRISTMAS
     eve = datetime(day.year, 12, 24)
     nights = ((eve if day <= eve else datetime(day.year + 1, 12, 24)) - day).days
-    if not nights:
-        return "Ma van szenteste."
-    return f"Szentestéig, december 24-ig még {nights} éjszakát kell aludni."
+    return pack.today.until_christmas_eve(nights) if nights else pack.today.IS_CHRISTMAS_EVE

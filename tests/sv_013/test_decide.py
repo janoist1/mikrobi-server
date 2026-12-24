@@ -9,7 +9,7 @@ from hypothesis import strategies as st
 from mikrobi.media.codec.opus import Encoder, Format
 from mikrobi.media.endpoint import decide
 from mikrobi.media.endpoint.decide import Endpoint, Endpointer, Heard, Policy, Reason
-from mikrobi.media.endpoint.hungarian import Kind, classify
+from mikrobi.media.endpoint.kind import Kind, classify
 from mikrobi.media.input.stream import Decision, InputStream
 from mikrobi.media.input.vad import ScriptedVad
 from tests.sv_013.legacy import LEGACY, LEGACY_QUICK, legacy_classify

@@ -7,8 +7,8 @@ from hashlib import sha256
 from pathlib import Path
 from random import Random
 
+from mikrobi.language.text import words
 from mikrobi.media.endpoint.decide import DEFAULT_POLICY, Policy
-from mikrobi.media.endpoint.hungarian import words
 from mikrobi.providers.tts.text import MAX_CHARS
 from tools.compare.join import CORPUS
 from tools.metrics.contract import JsonObject, unique_fields

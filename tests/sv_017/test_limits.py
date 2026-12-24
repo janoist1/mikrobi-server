@@ -2,7 +2,8 @@
 
 import pytest
 
-from mikrobi.dialogue.turn.turn import FILLERS, FIRST_AUDIO_US, PAUSE_US, REPLY_US
+from mikrobi.dialogue.turn.turn import FIRST_AUDIO_US, PAUSE_US, REPLY_US
+from mikrobi.language.hu.replies import FILLERS
 from tests.sv_017.rig import MS, SECOND, Rig, conversation
 
 pytestmark = pytest.mark.asyncio

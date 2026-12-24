@@ -4,9 +4,9 @@ from asyncio import Task, TaskGroup
 from collections.abc import AsyncIterator, Callable, Iterable
 
 from mikrobi.dialogue.game.tags import Tags
-from mikrobi.dialogue.prompt import PERSONA, Prompt, json_bytes
+from mikrobi.dialogue.prompt import Prompt, json_bytes
 from mikrobi.dialogue.story.tempo import only_tempo
-from mikrobi.dialogue.turn.again import AGAIN, NOTHING, asks_again, slower
+from mikrobi.dialogue.turn.again import asks_again, slower
 from mikrobi.dialogue.turn.capture import NO_SPEECH_SAMPLES, Capture, microseconds
 from mikrobi.dialogue.turn.history import Activity, History, Recall, Spoken
 from mikrobi.dialogue.turn.intent import Intent, classify
@@ -34,8 +34,9 @@ from mikrobi.dialogue.turn.ports import (
 )
 from mikrobi.dialogue.turn.speech import Filler, Patience, Refused, Script, Signal, Speaker
 from mikrobi.identity.principals import Scope
+from mikrobi.language import pack
+from mikrobi.language.text import words
 from mikrobi.media.endpoint.decide import Reason, Window
-from mikrobi.media.endpoint.hungarian import words
 from mikrobi.sessions.core.ports import Clock, Fence, wait_until
 from mikrobi.sessions.core.session import Session
 
@@ -53,16 +54,6 @@ CONVERSATION_US = 120_000_000
 # bytes of JSON with the note, after the longest persona, the rules, the model name and the envelope.
 TEXT_BYTES = 4_608
 
-CALLED = ("Igen?", "Hallgatlak!", "Mondd csak!")
-FAREWELLS = ("Rendben, szia!", "Jó, akkor pihenek.", "Szia, majd szólj!")
-STOPPED = ("Rendben.",)
-FILLERS = (
-    "Hadd gondolkozzam egy kicsit.",
-    "Egy kis türelmet kérek.",
-    "Hm, ezen gondolkodnom kell.",
-)
-APOLOGIES = ("Ne haragudj, most nem tudok válaszolni.", "Bocsánat, ez most nem sikerült.")
-
 
 class Dialogue[S: Segment]:
     """One conversation on one session. It holds nothing about a running turn."""
@@ -78,7 +69,7 @@ class Dialogue[S: Segment]:
         recognize: Recognize,
         listener: Callable[[bool], Listener],
         recall: Recall = tuple,
-        persona: str = PERSONA,
+        persona: str = pack.prompt.PERSONA,
         modes: Modes | None = None,
         tools: Tools | None = None,
     ) -> None:
@@ -228,7 +219,7 @@ class Turn[S: Segment]:
                 self._talk.resume(self._clock.now)
                 self._talk.wordless = 0
                 self._limit_silence()
-                return await self._canned(Role.GREETING, CALLED, Next.LISTEN)
+                return await self._canned(Role.GREETING, pack.replies.CALLED, Next.LISTEN)
             return await self._converse(self._capture)
         finally:
             for timer in self._timers:
@@ -267,14 +258,14 @@ class Turn[S: Segment]:
         following = Next.IDLE if capture.manual else Next.LISTEN
         intent = classify(text, first=not talk.history.started)
         if intent is Intent.CALL:
-            return await self._canned(Role.ANSWER, CALLED, following)
+            return await self._canned(Role.ANSWER, pack.replies.CALLED, following)
         if intent is Intent.FAREWELL and not talk.modes.takes(text):
             self._leaving = True
-            frame = await self._canned(Role.ANSWER, FAREWELLS, Next.SLEEP)
+            frame = await self._canned(Role.ANSWER, pack.replies.FAREWELLS, Next.SLEEP)
             self.drained()  # Nobody else tells if there was nothing to play.
             return frame
         if intent is Intent.STOP and not talk.modes.takes(text):
-            return await self._canned(Role.ANSWER, STOPPED, Next.IDLE)
+            return await self._canned(Role.ANSWER, pack.replies.STOPPED, Next.IDLE)
         if (work := talk.command(text)) is not None:
             if not asks_again(text):  # Else it may be the question that is said again.
                 talk.drop_question()
@@ -282,7 +273,7 @@ class Turn[S: Segment]:
             talk.history.started = True
             if not isinstance(answer, GoOn):
                 return await self._canned(Role.ANSWER, (answer,), following, kept=True)
-            if answer.question == AGAIN and talk.modes.again()[0]:
+            if answer.question == pack.requests.AGAIN and talk.modes.again()[0]:
                 return await self._again(text, following)
             if answer.question:
                 plan = talk.modes.beside(answer.question, talk.history.exchanges())
@@ -307,7 +298,7 @@ class Turn[S: Segment]:
             plan = talk.modes.plan(text, talk.history.exchanges())
         self._speaker.style = plan.style
         if plan.say:
-            # Who asks again after "jó, lassítok" means the answer before it.
+            # Who asks again after a change of the tempo means the answer before it.
             kept = not only_tempo(text)
             return await self._canned(Role.ANSWER, plan.say, following, kept=kept)
         return await self._answer(text, plan, hurry, following, settled=settled)
@@ -348,7 +339,7 @@ class Turn[S: Segment]:
             self._talk.drop_question()
         self._wire.answers("")
         self._speaker.style = modes.tempo.style(tale=tale, slower=slower(text))
-        return await self._phrase(Role.ANSWER, (said,) if said else NOTHING, following)
+        return await self._phrase(Role.ANSWER, (said,) if said else pack.replies.NOTHING, following)
 
     async def _phrase(
         self, kind: Role, choices: tuple[str, ...], following: Next, *, kept: bool = False
@@ -395,7 +386,7 @@ class Turn[S: Segment]:
                 if await self._say(kind, words):
                     talk.modes.played(plan, tags.latest)
                     return self._wire.turn_end(Outcome.OK, following)
-            await self._say(kind, APOLOGIES)
+            await self._say(kind, pack.replies.APOLOGIES)
             return self._wire.turn_end(Outcome.FAILED, Next.IDLE)
         spoken.progress(await self._reply(kind, answer, spoken.progress))
         if talk.tools is not None:
@@ -495,7 +486,7 @@ class Turn[S: Segment]:
         self._withdraw_filler()
 
     async def _fill(self, answer: Script[S]) -> None:
-        segments = self._talk.voice.segments(self._talk.phrase(FILLERS))
+        segments = self._talk.voice.segments(self._talk.phrase(pack.replies.FILLERS))
         self._filler = filler = Filler(segments, self._wire, self._signal)
         self._speaker.fill(filler)
         if await filler.ready() and not (answer.begun or answer.complete):

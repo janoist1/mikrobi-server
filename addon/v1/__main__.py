@@ -10,7 +10,7 @@
 
 Everything else it needs is made at the start in a new private directory and deleted at the end:
 secrets, key and certificate. It reads no other configuration and no household. Of the environment it
-uses only PATH, to find openssl. A provider set of its own may read more (tools/talk/live.py).
+uses only PATH, to find openssl, and MIKROBI_LANGUAGE (mikrobi/language). A provider set of its own may read more (tools/talk/live.py).
 
 stdout has one JSON object per line. The first one is `ready`, and robots may connect then:
 

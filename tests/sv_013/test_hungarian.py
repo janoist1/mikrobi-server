@@ -7,16 +7,12 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from mikrobi.media.endpoint import hungarian
+from mikrobi.language.hu.endpoint import QUICK_PHRASES
+from mikrobi.language.hu.words import ROBOT_NAMES as DEFAULT_NAMES
+from mikrobi.language.text import folded, words
+from mikrobi.media.endpoint import kind as ported
 from mikrobi.media.endpoint.decide import Policy
-from mikrobi.media.endpoint.hungarian import (
-    DEFAULT_NAMES,
-    QUICK_PHRASES,
-    Kind,
-    classify,
-    folded,
-    words,
-)
+from mikrobi.media.endpoint.kind import Kind, classify
 from tests.sv_013.legacy import LEGACY, LEGACY_QUICK, legacy_classify
 
 EXAMPLES = {
@@ -85,7 +81,7 @@ def test_names_and_commands_are_supplied_per_scope() -> None:
 
 
 def test_port_keeps_its_notice() -> None:
-    notice = hungarian.__doc__ or ""
+    notice = ported.__doc__ or ""
     assert "Copyright (c) 2025 xinnan-tech" in notice
     assert "The above copyright notice and this permission notice shall be included" in notice
     assert 'THE SOFTWARE IS PROVIDED "AS IS"' in notice

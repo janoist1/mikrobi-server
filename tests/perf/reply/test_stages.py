@@ -5,7 +5,7 @@ from dataclasses import replace
 import pytest
 
 from mikrobi.media.endpoint.decide import Policy
-from mikrobi.media.endpoint.hungarian import Kind
+from mikrobi.media.endpoint.kind import Kind
 from mikrobi.providers.tts.text import Segmenter
 from tests.harness.clock import Clock
 from tests.perf.reply.bench import EXACT, candidate, medians, requests, run, summary

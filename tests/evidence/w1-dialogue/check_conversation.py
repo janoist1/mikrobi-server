@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 import pytest_asyncio
 
-from mikrobi.dialogue.turn.turn import CALLED
+from mikrobi.language.hu.replies import CALLED
 from mikrobi.providers.asr.ports import Event, Kind
 from tests.integration.interop.firmware import ROOT, Build
 from tests.integration.interop.relay import SenderRules, relaying

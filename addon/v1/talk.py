@@ -23,13 +23,13 @@ from addon.speech.trial import Allowance, MeteredRecognizer, MeteredSynthesizer
 from addon.v1.hints import HINTS
 from addon.v1.notice import Notice
 from addon.v1.providers import Chosen
-from mikrobi.dialogue.prompt import PERSONA
 from mikrobi.dialogue.prompt.today import today
 from mikrobi.dialogue.turn.history import Recall
 from mikrobi.dialogue.turn.plan import Modes
 from mikrobi.dialogue.turn.ports import Audio, Command, Look, Voice, Wire
 from mikrobi.dialogue.turn.turn import Dialogue, Turn
 from mikrobi.identity.principals import Scope
+from mikrobi.language import pack
 from mikrobi.media.endpoint.decide import Endpointer, Window
 from mikrobi.memory.context.commands import commands
 from mikrobi.memory.context.family import Context
@@ -139,7 +139,7 @@ def open_talk(
     chosen: Chosen,
     owner: Owner,
     recall: Recall = tuple,
-    persona: str = PERSONA,
+    persona: str = pack.prompt.PERSONA,
     modes: Modes | None = None,
     family: Context | None = None,
     hand: Hand | None = None,

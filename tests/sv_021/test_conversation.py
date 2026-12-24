@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 
-from mikrobi.dialogue.turn.turn import CALLED, FAREWELLS, FILLERS
+from mikrobi.language.hu.replies import CALLED, FAREWELLS, FILLERS
 from tests.harness.clock import settle
 from tests.sv_014.test_unwind import slow_passes
 from tests.sv_021.home import QUIET, VOICE, House, conversation

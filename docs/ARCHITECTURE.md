@@ -37,15 +37,27 @@ Never layer over the historical server image. Use a distinct add-on identity, po
 | `sessions/` | One session owner, turn tasks, local clocks, cancellation and resume |
 | `media/`, `providers/` | Opus, voice activity, endpoint, output pacing, streaming recognition, gateway and synthesis |
 | `dialogue/` | Prompt, turn and intent, tales, quizzes and riddles |
+| `language/` | The language of the robot: its pack, and helpers for words that know no language |
 | `tools/` | Tool registry, home control and weather, volume and state of the robot |
 | `storage/`, `memory/` | One SQLite writer, history, facts, notes of a day, asked solutions |
 | `metrics/` | Monotonic marks of a turn |
 | `addon/v1/`, `addon/speech/` | The server that joins all of this for the robots of a household, and its provider sets |
 | `addon/supervisor/`, `addon/build/` | HA add-on, day limit, owner's page behind the ingress, and the image |
 
-The first nine rows are under `src/mikrobi/`. Not built: voice profiles, deferred jobs, vision, transit, releases and the public demo. What this document says about them is a plan.
+The first ten rows are under `src/mikrobi/`. Not built: voice profiles, deferred jobs, vision, transit, releases and the public demo. What this document says about them is a plan.
 
 The robot process owns its event loop, HTTP and WSS listeners, private ingress site and storage writer. The demo has its own process, limits, provider budget and ephemeral state, with no household storage or tool access. Match its isolated origin and exact path before the robot handler. Use existing tunnel infrastructure. Route only allowlisted public WSS and HTTPS endpoints, never metrics, debug, admin or internal readiness. Keep the candidate private until owner-controlled tests. A supervisor must isolate demo failures and stop admission before draining on shutdown.
+
+## Language pack
+
+The code is English. What the robot says, the words it listens for and the grammar behind them are in `src/mikrobi/language/hu/`. `MIKROBI_LANGUAGE` picks the pack once per process, `hu` by default, and any other value stops the start with an error. The launchers in `tools/talk/` and the add-on do not pass it yet, so they start with the default.
+
+- Use `from mikrobi.language import pack`, then `pack.<subject>.<NAME>`, for example `pack.replies.CALLED`. Read it where it is used, without a copy under another name.
+- One module per subject of the pack, imported in `hu/__init__.py`. Names are English and say the meaning. A sentence with a value in it, or a rule that only Hungarian has, is a function of the pack with plain arguments.
+- Whatever decides, counts or keeps state stays in its own package and asks the pack. The pack imports only `language/text.py`: folding of accents, clauses, runs of words. `language/request.py` needs words of the pack, so the pack cannot use it.
+- The notices of all ported words are in `language/__init__.py`.
+- `tests/sv_079/` refuses an accented letter in `src/` outside the pack. Its list of files that still have some can only shrink. Hungarian without accents is for the reader to find.
+- Until the last file has moved, `dialogue/phrases.py`, `media/endpoint/hungarian.py`, three names in `dialogue/turn/again.py` and `weekday` in `dialogue/prompt/today.py` pass the old names on.
 
 ## Concurrency and pressure
 

@@ -4,7 +4,7 @@ import pytest
 
 from mikrobi.dialogue.turn.capture import EARLY_BYTES, NO_SPEECH_SAMPLES, RATE, Capture
 from mikrobi.media.endpoint.decide import Endpoint, Endpointer, Heard, Reason
-from mikrobi.media.endpoint.hungarian import Kind
+from mikrobi.media.endpoint.kind import Kind
 from mikrobi.media.input.stream import Audio, Decision
 from tests.harness.clock import Clock, settle
 from tests.sv_017.doubles import Transcript

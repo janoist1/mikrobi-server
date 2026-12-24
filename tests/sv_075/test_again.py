@@ -2,9 +2,11 @@
 
 import pytest
 
-from mikrobi.dialogue.turn.again import AGAIN, NOTHING, TAIL, asks_again
+from mikrobi.dialogue.turn.again import TAIL, asks_again
 from mikrobi.dialogue.turn.history import Spoken
 from mikrobi.dialogue.turn.ports import GoOn
+from mikrobi.language.hu.replies import NOTHING
+from mikrobi.language.hu.requests import AGAIN
 from mikrobi.tools.robot.speech import Volume, find, goes_on
 from tests.sv_017.rig import MS, SECOND, Rig, conversation
 from tests.sv_071.test_play import BED, HAT, PLAY, say

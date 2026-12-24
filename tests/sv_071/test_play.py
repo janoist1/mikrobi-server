@@ -8,7 +8,8 @@ from mikrobi.dialogue.game.tags import Kind
 from mikrobi.dialogue.prompt import PERSONA_BYTES, Prompt, json_bytes
 from mikrobi.dialogue.turn.plan import Modes
 from mikrobi.dialogue.turn.ports import GoOn
-from mikrobi.dialogue.turn.turn import FAREWELLS, TEXT_BYTES
+from mikrobi.dialogue.turn.turn import TEXT_BYTES
+from mikrobi.language.hu.replies import FAREWELLS
 from mikrobi.memory.asked.asked import KEEP, Asked, recorded
 from mikrobi.providers.gateway import client
 from mikrobi.storage.store import Place, opened

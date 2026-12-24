@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from mikrobi.dialogue.prompt import Prompt
-from mikrobi.dialogue.turn.again import NOTHING
+from mikrobi.language.hu.replies import NOTHING
 from mikrobi.storage.store import FILE
 from tests.integration.v1.rig import Tls, lab
 from tests.integration.v1.test_talk import again, scripted, turn

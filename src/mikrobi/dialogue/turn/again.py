@@ -1,41 +1,28 @@
-""" "Mondd még egyszer!": the last answer as it was heard, without the model (SV-075)."""
+"""Say it again: the last answer as it was heard, without the model (SV-075)."""
 
 from dataclasses import dataclass
 
-from mikrobi.dialogue.phrases import folded, is_request, phrases, without
 from mikrobi.dialogue.turn.history import Spoken
+from mikrobi.language import pack
+from mikrobi.language.request import is_request
+from mikrobi.language.text import folded, without
 
-# Not "mondd el még egyszer", which may want a whole tale, and not a bare "nem értettem", which
-# may want other words. The model gets both.
-ASKS = phrases(
-    "mondd még egyszer", "mondjad még egyszer", "mondd mégegyszer", "mondd újra", "mondd megint",
-    "mondanád még egyszer", "ismételd", "ismételd meg", "ismételjed meg", "ismételd meg még egyszer",
-    "megismételnéd", "megismételed", "meg tudnád ismételni", "meg tudod ismételni",
-    "mit mondtál", "mit mondtál az előbb", "az előbb mit mondtál", "hogy mondtad",
-    "nem hallottalak",
-)  # fmt: skip
-# May stand beside it, and alone they ask for nothing here.
-BESIDE = phrases(
-    "nem értettem", "nem értettem jól", "nem jól értettem", "nem értem", "nem hallottam",
-    "nem hallottam jól", "nem jól hallottam", "nem hallom", "bocsánat", "bocs", "légy szíves",
-    "légyszíves", "na", "jó", "és", "de", "azt", "ezt", "amit mondtál", "amit az előbb mondtál",
-    "lassabban", "mi", "jaj", "mert", "kérlek szépen",
-)  # fmt: skip
-_LOUDNESS = phrases(
-    "hangosabban", "halkabban", "egy kicsit", "kicsit", "egy picit", "picit", "beszélj",
-)  # fmt: skip
-AGAIN = "Mondd még egyszer!"
-NOTHING = ("Most nincs mit megismételnem. Kérdezz tőlem valamit!",)
+# Only for tools/robot/speech.py, until SV-079 has moved its words. Then delete the three.
+AGAIN = pack.requests.AGAIN
+ASKS = pack.requests.SAY_AGAIN
+BESIDE = pack.requests.BESIDE_AGAIN
+
 TAIL = 400  # Characters of a tale, about half a minute. A part of it can take four minutes.
 
 
 def asks_again(text: str) -> bool:
-    """The whole request is this one. "Mondd még egyszer a nevét" is a question."""
-    return is_request(without(folded(text), BESIDE | _LOUDNESS), ASKS)
+    """The whole request is this one. To ask for one word of the answer again is a question."""
+    extra = pack.requests.BESIDE_AGAIN | pack.requests.LOUDNESS
+    return is_request(without(folded(text), extra), pack.requests.SAY_AGAIN)
 
 
 def slower(text: str) -> bool:
-    return "lassabban" in folded(text)
+    return pack.requests.SLOWER in folded(text)
 
 
 @dataclass(slots=True)

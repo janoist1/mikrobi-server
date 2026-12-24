@@ -43,6 +43,7 @@ PROCESS_GRANTS = """
 PROCESS_GRANTS.extend(f"asyncio.{name}" for name in LOOP_PROCESS)
 # Raw descriptors, and whole modules whose process-wide hooks one file replaces.
 PROCESS_STATE_GRANTS = """
+    os.getenv
     fcntl.LOCK_EX fcntl.LOCK_NB fcntl.flock os.O_CREAT os.O_DIRECTORY os.O_EXCL os.O_NOFOLLOW
     os.O_NONBLOCK os.O_RDONLY os.O_RDWR os.fstat os.fsync os.geteuid os.replace os.unlink stat.S_ISREG
     logging os.O_WRONLY os.close os.dup os.dup2 os.open os.write sys threading

@@ -2,7 +2,7 @@
 
 <data>/persona.txt    optional, UTF-8, a file of this user with mode 0600, no link
 
-It replaces PERSONA of mikrobi.dialogue.prompt. The rules for speech and safety stay. It is read
+It replaces the persona of the language pack. The rules for speech and safety stay. It is read
 once at the start, so a change needs a restart. A file that cannot be used stops the start with
 the event persona_rejected and a fixed word, because the robot would be somebody else without it.
 """
@@ -10,7 +10,8 @@ the event persona_rejected and a fixed word, because the robot would be somebody
 from pathlib import Path
 
 from addon.v1.private import PrivateFileError, read_private
-from mikrobi.dialogue.prompt import PERSONA, PERSONA_BYTES, json_bytes
+from mikrobi.dialogue.prompt import PERSONA_BYTES, json_bytes
+from mikrobi.language import pack
 from mikrobi.runtime.diagnostics import report
 
 FILE = "persona.txt"
@@ -22,11 +23,11 @@ class PersonaError(Exception):
 
 def persona(data: Path | None) -> str:
     if data is None:
-        return PERSONA
+        return pack.prompt.PERSONA
     try:
         return _read(data / FILE)
     except FileNotFoundError:
-        return PERSONA
+        return pack.prompt.PERSONA
     except PersonaError as error:
         report("persona_rejected", error=str(error))
         raise

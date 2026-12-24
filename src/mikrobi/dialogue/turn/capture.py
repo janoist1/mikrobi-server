@@ -3,8 +3,9 @@
 from collections.abc import Iterable
 
 from mikrobi.dialogue.turn.ports import Audio, Listener, Recognition
+from mikrobi.language.text import words
 from mikrobi.media.endpoint.decide import ONSET_WINDOWS, Endpoint, Heard, Reason, Window
-from mikrobi.media.endpoint.hungarian import Kind, words
+from mikrobi.media.endpoint.kind import Kind
 from mikrobi.sessions.core.ports import Clock
 
 RATE = 16_000

@@ -4,13 +4,11 @@ from collections import deque
 from collections.abc import Callable
 
 from mikrobi.dialogue.prompt import json_bytes
+from mikrobi.language import pack
 from mikrobi.sessions.core.ports import Clock
 
-INTERRUPTED = "[félbeszakítva]"
 MAX_EXCHANGES = 12
 LONG = 1_200  # Characters of one answer in a prompt.
-EARLIER = "Korábbi beszélgetések:"
-PRESENT = "Mostani beszélgetés:"
 
 type Recall = Callable[[], tuple[tuple[str, str], ...]]
 """Question and answer of what was said lately, oldest first. It must not wait."""
@@ -168,26 +166,26 @@ class History:
                 break
             if not (text := reply.text):
                 continue
-            mark = f" {INTERRUPTED}" if reply.interrupted else ""
-            line = f"Kérdés: {reply.question}\nVálasz: {_short(text)}{mark}"
+            mark = f" {pack.prompt.INTERRUPTED}" if reply.interrupted else ""
+            line = pack.prompt.exchange(reply.question, _short(text) + mark)
             # The two quotes stand for the escaped line break between exchanges.
             room -= json_bytes(line)
             if room < 0:
                 break
             lines.appendleft(line)
-        titles = (EARLIER, PRESENT) if lines else (EARLIER,)
+        titles = (pack.prompt.EARLIER, pack.prompt.PRESENT) if lines else (pack.prompt.EARLIER,)
         room -= sum(json_bytes(title) for title in titles)
         earlier = self._earlier_lines(MAX_EXCHANGES - len(lines), room)
         if not earlier:
             return "\n".join(lines)
-        return "\n".join([EARLIER, *earlier, *titles[1:], *lines])
+        return "\n".join([pack.prompt.EARLIER, *earlier, *titles[1:], *lines])
 
     def _earlier_lines(self, count: int, room: int) -> deque[str]:
         lines: deque[str] = deque()
         for question, answer in reversed(self.earlier):
             if not answer:
                 break  # Something is missing here. What is older is kept for a tale only.
-            line = f"Kérdés: {question}\nVálasz: {_short(answer)}"
+            line = pack.prompt.exchange(question, _short(answer))
             room -= json_bytes(line)
             if len(lines) == count or room < 0:
                 break

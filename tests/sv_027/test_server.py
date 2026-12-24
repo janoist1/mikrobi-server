@@ -11,7 +11,8 @@ from addon.v1.__main__ import options
 from addon.v1.providers import ANSWER, QUESTION
 from addon.v1.talk import _before
 from mikrobi.dialogue.prompt import Prompt, json_bytes
-from mikrobi.dialogue.turn.history import EARLIER, MAX_EXCHANGES, PRESENT, History
+from mikrobi.dialogue.turn.history import MAX_EXCHANGES, History
+from mikrobi.language.hu.prompt import EARLIER, PRESENT
 from mikrobi.storage.store import FILE, StorageError
 from tests.integration.v1.rig import SECOND, Tls, lab
 from tests.integration.v1.test_talk import BYE, again, scripted, turn

@@ -3,9 +3,9 @@
 Source: main/xiaozhi-server/core/utils/exit_phrases.py at
 d1aba69bfca30668470611f6495ef3b90a7ada32 (provenance record
 dialogue-exit-rules). Modified for Mikrobi: word tuples instead of regular
-expressions, all robot names of the endpoint rules, several farewells in a row
-("jó éjszakát, szia"), a name with a call in front ("hé Robi, aludj"), a rule
-for a bare call, and stops that are no farewell.
+expressions, all robot names of the endpoint rules, several farewells in a row,
+a name with a call in front, a rule for a bare call, and stops that are no
+farewell. The words are in the language pack.
 
 MIT License
 
@@ -32,7 +32,9 @@ SOFTWARE.
 
 from enum import StrEnum
 
-from mikrobi.dialogue.phrases import ADDRESSES, NAMES, folded, is_request, phrases
+from mikrobi.language import pack
+from mikrobi.language.request import is_request
+from mikrobi.language.text import folded
 
 
 class Intent(StrEnum):
@@ -42,30 +44,19 @@ class Intent(StrEnum):
     QUESTION = "question"
 
 
-# "szia" and "csá" mean hello as well as bye. They open a conversation as a hello.
-HELLO_OR_BYE = phrases("szia", "csá")
-# Not "kész": children say it in games.
-FAREWELLS = HELLO_OR_BYE | phrases(
-    "ne figyelj", "ne figyelj tovább", "ne figyelj rám", "most ne figyelj",
-    "aludj", "menj aludni", "pihenj", "pihenj le", "menj pihenni",
-    "elég", "elég lesz", "ennyi", "ennyi volt", "befejeztük",
-    "viszlát", "jó éjt", "jó éjszakát",
-    "kapcsolj ki", "kapcsold ki magad", "hagyj békén", "ne zavarj",
-    "lépj ki", "lépjél ki", "lépj ki figyelő üzemmódból", "lépjél ki figyelő üzemmódból",
-)  # fmt: skip
-# They end the listening, but no conversation: a policeman says them in a game of pretend.
-STOPS = phrases("csend", "stop", "állj", "hagyd abba", "elég volt")
-_CALLS = NAMES | ADDRESSES
+_CALLS = pack.words.NAMES | pack.words.ADDRESSES
 
 
 def classify(text: str, *, first: bool) -> Intent:
     """Judge a final transcript. `first` means that nothing was asked before."""
     spoken = folded(text)
-    if "?" not in text and is_request(spoken, STOPS):
+    if "?" not in text and is_request(spoken, pack.requests.STOPS):
         return Intent.STOP
-    if "?" not in text and is_request(spoken, FAREWELLS | STOPS):
-        if not (first and is_request(spoken, HELLO_OR_BYE)):
+    if "?" not in text and is_request(spoken, pack.requests.FAREWELLS | pack.requests.STOPS):
+        if not (first and is_request(spoken, pack.requests.HELLO_OR_BYE)):
             return Intent.FAREWELL
-    if any((word,) in NAMES for word in spoken) and all((word,) in _CALLS for word in spoken):
+    if any((word,) in pack.words.NAMES for word in spoken) and all(
+        (word,) in _CALLS for word in spoken
+    ):
         return Intent.CALL
     return Intent.QUESTION
