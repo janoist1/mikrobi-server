@@ -26,6 +26,7 @@ from mikrobi.storage.store import Place, Rows
 from tests.integration.v1.robot import Robot
 from tests.pr_030.private import until
 from tests.sv_026.ingress import LOOPBACK, PARENT, ingress
+from tests.sv_033.ears import TOOLS, Ears
 
 TALE = "Volt egyszer egy kis sárkány, aki félt a sötéttől. " * 30
 TALKS = [
@@ -69,11 +70,11 @@ async def noted(listener: Listener, place: Place, day: str) -> None:
     await context._store.run(place, work)
 
 
-async def arrive(robot: Robot, build: str) -> None:
+async def arrive(robot: Robot, build: str, *tools: str) -> None:
     assert await robot.dial() == 101
     robot.hello(build=build)
     await until(lambda: robot.device.state == "open")
-    robot.tell("capabilities", revision=1, tools=["status", "volume"])
+    robot.tell("capabilities", revision=1, tools=["status", "volume", *tools])
 
 
 @asynccontextmanager
@@ -90,7 +91,8 @@ async def shown() -> AsyncIterator[str]:
             await fill(listener)
             here, asleep = (Robot(listener.authority, r.secret, trusted) for r in house.robots)
             here.state |= {"battery": 82, "charging": False}
-            await arrive(here, "alpha-6")
+            Ears(here)
+            await arrive(here, "alpha-7", *TOOLS[2:])
             await arrive(asleep, "alpha-5")
             asleep.tell("goodbye", reason="sleep")
             await until(lambda: len(listener.connections) == 1)

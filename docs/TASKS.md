@@ -983,7 +983,9 @@ Restore device-specific status, power, brightness and half-degree thermostat con
 
 **Needs** SV-023, SV-026 · **Lane** Admin controls
 
-**Own** `src/mikrobi/admin/audio/`, `contracts/tools/tuning/`
+**Own** `addon/supervisor/hearing.py`, `contracts/tools/tuning/`
+
+**Status** Implemented against the sim robot, see [evidence](evidence/SV-033.md). The check on the robot is open.
 
 Implement scoped read, bounds, write, revision, effective/pending readback and offline handling. Publish the typed v1 fixtures.
 

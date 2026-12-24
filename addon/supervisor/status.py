@@ -5,6 +5,7 @@
     GET  /memory         what Mikrobi remembers
     POST /change         correct one fact or note
     POST /delete         what would be gone, and once that is confirmed its deletion
+    GET  /hearing        how a robot listens               POST: one new value, or all of the image
     GET  /livez          the event loop answers
     GET  /readyz         200 while robots may connect, else 503
 
@@ -30,7 +31,7 @@ from time import monotonic
 
 from aiohttp import web
 
-from addon.supervisor import family
+from addon.supervisor import family, hearing
 from addon.supervisor.family import Fields, Missing, View, clock, named
 from addon.supervisor.page import HEADERS, Html, described, framed, joined, tag
 from addon.supervisor.spend import EURO, Day
@@ -234,6 +235,8 @@ async def showing(
     app.router.add_get("/memory", private("memory", family.memory))
     app.router.add_post("/change", private("memory", family.change))
     app.router.add_post("/delete", private("conversations", family.delete))
+    app.router.add_get("/hearing", private("hearing", hearing.shown))
+    app.router.add_post("/hearing", private("hearing", hearing.change))
     runner = web.AppRunner(app, access_log=None, shutdown_timeout=1)
     await runner.setup()
     try:

@@ -39,8 +39,11 @@ They are read at each start, so a change needs a restart. What is wrong is told 
 - **Állapot**: each robot with its state, version, volume and battery, the spend of the day, faults since the start, and which settings are filled in. Any user of Home Assistant who gets to the ingress can see this.
 - **Beszélgetések**: what was said, by robot and day, with a search. One turn, one day or everything can be deleted.
 - **Amire emlékszik**: the facts and the notes on days. Each can be corrected or deleted.
+- **Hallás**: how a robot listens. Each value shows what is in force, what the image has and what is possible, with a sentence on higher and lower. **Mentés** sets one, **Gyári értékek** all of them.
 
-The last two are closed for everybody until an administrator writes the ID of a user into `page_users`. The page shows a user's own ID when it refuses, so: open **Beszélgetések**, copy the ID, save it in the options, restart the add-on. Home Assistant hides the panel from others, but it lets any signed-in user open an ingress and does not tell the add-on who is an administrator.
+A new value counts from the end of the present conversation, and only until the robot restarts. Neither the robot nor the server stores it, so note a value that works. Change one at a time and by two or three steps. The page does not show how loud the last question was, because the robot does not report it.
+
+The last three are closed for everybody until an administrator writes the ID of a user into `page_users`. The page shows a user's own ID when it refuses, so: open **Beszélgetések**, copy the ID, save it in the options, restart the add-on. Home Assistant hides the panel from others, but it lets any signed-in user open an ingress and does not tell the add-on who is an administrator.
 
 A deletion is final, except in a backup.
 

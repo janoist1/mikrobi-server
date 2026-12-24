@@ -20,7 +20,7 @@ dl{display:grid;grid-template-columns:minmax(8rem,2fr) 3fr;gap:.3rem 1rem}dd{mar
 article{border:1px solid #8888;border-radius:.5rem;padding:.5rem 1rem;margin:1rem 0}
 article p{margin:.3rem 0;white-space:pre-wrap}
 input,select,button{font:inherit;min-height:2.75rem;padding:.3rem .8rem;box-sizing:border-box}
-input[type=text],input[type=search]{width:100%}
+input[type=text],input[type=search]{width:100%}input[type=number]{width:8rem}
 form{margin:.5rem 0}.row{display:flex;flex-wrap:wrap;gap:.5rem;align-items:end}
 .danger{color:#c22;border:1px solid #c22;background:none;border-radius:.3rem}
 @media(prefers-color-scheme:dark){.danger{color:#ff8a8a;border-color:#ff8a8a}}
@@ -37,7 +37,12 @@ HEADERS = {
     "X-Content-Type-Options": "nosniff",
 }
 VOID = frozenset({"input", "meta"})
-PAGES = {".": "Állapot", "conversations": "Beszélgetések", "memory": "Amire emlékszik"}
+PAGES = {
+    ".": "Állapot",
+    "conversations": "Beszélgetések",
+    "memory": "Amire emlékszik",
+    "hearing": "Hallás",
+}
 
 
 class Html(str):

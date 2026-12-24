@@ -41,6 +41,7 @@ class Missing(Exception):
 
 @dataclass(frozen=True, slots=True)
 class View:
+    listener: Listener
     context: Context
     memories: Mapping[Place, Memory]
     token: str
@@ -61,7 +62,7 @@ class View:
 
 def view(listener: Listener, household: str, token: str) -> View | None:
     context = listener.shared.families.of(household)
-    return None if context is None else View(context, listener.shared.memories, token)
+    return None if context is None else View(listener, context, listener.shared.memories, token)
 
 
 def named(places: tuple[Place, ...]) -> dict[Place, str]:
