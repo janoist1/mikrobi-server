@@ -164,11 +164,11 @@ for _loud, _loudly, _by in (("hangos", "hangosan", -1), ("halk", "halkan", 1)):
         )  # fmt: skip
         _COMPLAINTS |= dict.fromkeys(_said, _by * STEP)
 
-_HOW_MUCH = _set("hány mennyi mekkora milyen százalék százalékon százalékos százaléka")
+_HOW_MUCH = _set("hány mennyi mekkora milyen százalék százalékon százalékban százalékos százaléka")
 _ASK = _HOW_MUCH | _set("mennyire hogy hogyan áll állsz vagy van")
 _LEVEL_ASK = _HOW_MUCH | _set("van most áll beszélsz")
 _BATTERY = _set(
-    "akku akkud akkuja akkudon akkudban akkuban akkumulátor akkumulátorod akkumulátorodban "
+    "akku akkud akkut akkuja akkudon akkudban akkuban akkumulátor akkumulátorod akkumulátorodban "
     "akkumulátorodon akksi akksid töltöttség töltöttséged töltöttségi szinted elemed"
 )
 _CELL = _set("elem")  # Of anything, unless one of these is said.
