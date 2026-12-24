@@ -23,7 +23,7 @@ from mikrobi.dialogue.prompt import Prompt
 from mikrobi.identity.admission import Admission
 from mikrobi.identity.principals import DemoPrincipal
 from mikrobi.identity.quotas import Reservation
-from mikrobi.providers.gateway.resolver import Resolver
+from mikrobi.providers.gateway.resolver import ADDONS, Resolver
 from mikrobi.providers.gateway.stream import (
     ATTEMPT_UNITS,
     MAX_TOKENS,
@@ -52,9 +52,16 @@ type Answered = Callable[[bool], None]
 type Slot = tuple[str, str]  # Household and device.
 
 
-def _allowed(endpoint: str, loopback_http: bool) -> bool:
-    """HTTPS to anyone. Plain HTTP only on request and only to the literal 127.0.0.1, because
-    a name can resolve to another machine."""
+def _addon(host: str) -> bool:
+    """The repository and the slug, such as local-gateway. It has a hyphen and no dot, so it is
+    neither an address nor a name of the home network."""
+    parts = host.split("-")
+    return len(parts) > 1 and all(part.isascii() and part.isalnum() for part in parts)
+
+
+def _allowed(endpoint: str, loopback_http: bool, container_http: bool) -> bool:
+    """HTTPS to anyone. Plain HTTP only on request: to the literal 127.0.0.1, because a name can
+    resolve to another machine, or to the name of an add-on, whose address the resolver checks."""
     scheme, _, rest = endpoint.partition("://")
     host = authority = rest.split("/")[0]
     if ":" in authority and not authority.endswith("]"):
@@ -64,7 +71,11 @@ def _allowed(endpoint: str, loopback_http: bool) -> bool:
             return False
     if scheme == "https":
         return bool(host)
-    return loopback_http is True and scheme == "http" and host == "127.0.0.1"
+    if scheme != "http":
+        return False
+    if container_http is True and _addon(host):
+        return True
+    return loopback_http is True and host == "127.0.0.1"
 
 
 class Account(Protocol):
@@ -89,6 +100,12 @@ class Config:
     model: str
     key: str
     loopback_http: bool = False
+    container_http: bool = False
+    """Inside the Supervisor only. Plain HTTP then never leaves the network of its containers."""
+
+    @property
+    def plain(self) -> bool:
+        return self.endpoint.startswith("http://")
 
     def __post_init__(self) -> None:
         if (
@@ -101,7 +118,7 @@ class Config:
                 or " " in value
                 for value in (self.endpoint, self.model, self.key)
             )
-            or not _allowed(self.endpoint, self.loopback_http)
+            or not _allowed(self.endpoint, self.loopback_http, self.container_http)
             or "@" in self.endpoint
             or "#" in self.endpoint
         ):
@@ -121,7 +138,8 @@ async def open_gateway(
     config: Config, access: Account, clock: Clock, answered: Answered = lambda _: None
 ) -> AsyncIterator["Gateway"]:
     async with TaskGroup() as jobs:
-        resolver = Resolver(jobs)
+        # A name over plain HTTP is one of an add-on. 127.0.0.1 is never looked up.
+        resolver = Resolver(jobs, within=ADDONS if config.plain else "")
         try:
             async with ClientSession(
                 connector=TCPConnector(

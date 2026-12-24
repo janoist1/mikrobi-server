@@ -13,7 +13,7 @@ configuration:
     name: Azure Speech régió
   gateway_url:
     name: A modell átjárója
-    description: Az alapcím, https-sel.
+    description: Az alapcím https-sel. Egy másik bővítményé lehet http is, például http://local-gateway:4000/v1.
   gateway_model:
     name: Modell
     description: Legfeljebb 5 EUR a bemenet és 25 EUR a kimenet millió tokenenként, különben a napi keret nem igaz.

@@ -425,6 +425,7 @@ critical_patterns = [
     "mikrobi.identity",
     "mikrobi.providers.gateway",
     "mikrobi.providers.gateway.resolver",
+    "mikrobi.providers.gateway.resolver.ADDONS",
     "mikrobi.sessions.core",
     "typing.Protocol",
 ]

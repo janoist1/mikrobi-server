@@ -145,7 +145,8 @@ def _host(base: str) -> str:
     return found[1]
 
 
-def settings(source: Mapping[str, str]) -> Settings:
+def settings(source: Mapping[str, str], *, container_http: bool = False) -> Settings:
+    """`container_http` is for the add-on only, see the gateway's Config."""
     missing = " ".join(name for name in (*SPEECH, *GATEWAY) if not source.get(name))
     unusable = ""
     if not missing:
@@ -159,7 +160,7 @@ def settings(source: Mapping[str, str]) -> Settings:
             unusable = " ".join(SPEECH)
         try:
             here = _host(base) in ("127.0.0.1", "[::1]")
-            gateway = GatewayConfig(endpoint, model, secret, plain)
+            gateway = GatewayConfig(endpoint, model, secret, plain, container_http)
         except ValueError:
             unusable = f"{unusable} {' '.join(GATEWAY)}".strip()
         if not unusable:

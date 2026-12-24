@@ -8,7 +8,7 @@
 | At the limit | The run ends | The robot says so in Hungarian and rests until midnight |
 | Start | A typed yes at each run | `providers: live` in the options |
 | Provider keys | Environment of the shell | Masked options. Only in the memory of the server, never in a file of its own |
-| Model gateway | May be plain HTTP and without usage reports on 127.0.0.1 | HTTPS only |
+| Model gateway | May be plain HTTP and without usage reports on 127.0.0.1 | HTTPS, or plain HTTP to another add-on. Has to report its usage |
 | Robot's token | Holds a day | Holds while the server runs |
 | Files | One private folder | The owner's in `/config`, all others in `/data/mikrobi` |
 
@@ -74,7 +74,9 @@ A backup stops the add-on while it runs, so the database is whole. It contains w
 
 ## Still missing for a daily run
 
-1. **A model gateway.** It has to be reachable by HTTPS with a certificate that a public authority issued, and report its usage. One in another add-on over plain HTTP is refused, because question and key would be readable on the way. Allowing the internal network of the host is a decision about security, and not made.
+1. **A model gateway.** One of two kinds, and it has to report its usage.
+   - Another add-on on the same host: `http://<repository>-<slug>:<port>/v1`, for example `http://local-gateway:4000/v1`, with `-` for each `_`. Question and key then stay on the Supervisor's network of containers (172.30.33.0/24), where other add-ons run too. A name that leads anywhere else gets no connection, and neither does an address, the home network, or an add-on on the host's own network.
+   - Any other: HTTPS with a certificate that a public authority issued.
 2. **Tunnel.** The robot trusts only its own `ca.crt` and connects to a numeric address. So this works in the home network, not behind a tunnel that shows a certificate of its own. SV-050 owns that.
 3. **Certificate.** Nobody warns before `server.crt` ends. From that day the robot does not connect, and a restarted add-on does not start. A new certificate from the same `ca.crt` needs no new firmware.
 4. **More than one robot.** One T25S, household `h1`.

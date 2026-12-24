@@ -6,6 +6,10 @@ from typing import Any
 from aiohttp import ThreadedResolver
 from aiohttp.abc import ResolveResult
 
+ADDONS = "172.30.33."
+"""Where the Supervisor puts the containers of add-ons, 172.30.33.0/24. A bridge inside
+the host, so it is neither the home network nor the address of the host itself."""
+
 
 class _Lookup:
     def __init__(self) -> None:
@@ -20,11 +24,14 @@ class Resolver(ThreadedResolver):
     Concurrent waiters share one service job. A native lookup cannot be
     interrupted, so the job holds the sole slot exactly until it returns. Each
     waiter is bounded by its own connect limit and never frees the slot.
+    Only addresses that begin with `within` count. The connection goes to exactly
+    the checked address, so a later answer of the name server changes nothing.
     """
 
-    def __init__(self, group: TaskGroup) -> None:
+    def __init__(self, group: TaskGroup, *, within: str = "") -> None:
         super().__init__()
         self._group = group
+        self._within = within
         self._pending: _Lookup | None = None
         self._task: Task[None] | None = None
 
@@ -43,9 +50,13 @@ class Resolver(ThreadedResolver):
         if self._task is not None:
             self._task.cancel()
 
+    def _near(self, address: str) -> bool:
+        return address.startswith(self._within)
+
     async def _lookup(self, host: str, port: int, family: Any, job: _Lookup) -> None:
         try:
-            job.result = await super().resolve(host, port, family)
+            found = await super().resolve(host, port, family)
+            job.result = [one for one in found if self._near(one["host"])]
         except Exception:
             pass
         finally:

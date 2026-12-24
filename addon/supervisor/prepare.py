@@ -108,7 +108,9 @@ def options(raw: bytes) -> Options:
         return Options(None, limit, turns, token, frozenset(readers))
     source = {name: str(found.get(option) or "") for option, name in SETTINGS.items()}
     try:
-        return Options(live.settings(source), limit, turns, token, frozenset(readers))
+        return Options(
+            live.settings(source, container_http=True), limit, turns, token, frozenset(readers)
+        )
     except live.SettingsError as error:
         named = {name: option for option, name in SETTINGS.items()}
         lines = [

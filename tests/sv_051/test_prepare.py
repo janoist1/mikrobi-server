@@ -104,6 +104,13 @@ def test_a_planted_link_is_not_followed(addon: Addon, tmp_path: Path) -> None:
         addon.prepare()
 
 
+def test_the_gateway_may_be_another_addon(addon: Addon) -> None:
+    addon.choose(LIVE | {"gateway_url": "http://local-gateway:4000/v1"})
+    found = addon.prepare().options.live
+    assert found is not None and found.gateway.plain
+    assert not found.unmetered  # The day limit needs its reports.
+
+
 @pytest.mark.parametrize(
     "options,reason",
     [
@@ -124,6 +131,10 @@ def test_a_planted_link_is_not_followed(addon: Addon, tmp_path: Path) -> None:
         ),
         (
             LIVE | {"gateway_url": "http://127.0.0.1:4000/v1"},
+            "one of these options is wrong: gateway_url",
+        ),
+        (
+            LIVE | {"gateway_url": "http://192.0.2.7:4000/v1"},
             "one of these options is wrong: gateway_url",
         ),
     ],
