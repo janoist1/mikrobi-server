@@ -11,6 +11,7 @@ The package tells the source.
 from dataclasses import dataclass
 from enum import StrEnum
 
+from mikrobi.language import pack
 from mikrobi.language.hu import play as lang
 from mikrobi.language.text import Words, words
 from mikrobi.play.speech import Said, settle
@@ -63,7 +64,7 @@ def check(text: str, answer: Answer) -> Verdict | None:
         return None
     if said.value is None and not left and not said.doubt:
         return None
-    if said.value is None or said.doubt or left:
+    if said.value is None or said.doubt or left or reader.is_asked_about(text):
         return Verdict.UNSURE
     return reader.judge(said)
 
@@ -102,6 +103,16 @@ class _Reader:
             elif lang.fold(word) not in lang.ANSWER_FILLERS | self._asked:
                 left += (word,)
         return found, left
+
+    def is_asked_about(self, text: str) -> bool:
+        """Whether a sentence that begins with a question word names an answer: "What is a B?"."""
+        asking = {lang.fold(word) for word in pack.endpoint.QUESTION_WORDS}
+        for part in text.split("?")[:-1]:
+            said = words(part.replace("!", ".").rsplit(".", 1)[-1])
+            first = next((w for w in map(lang.fold, said) if w not in lang.ANSWER_FILLERS), "")
+            if first in asking and self.read(said)[0]:
+                return True
+        return False
 
     def _form(self, said: Words) -> tuple[int, int]:
         for at, form in self._forms:
