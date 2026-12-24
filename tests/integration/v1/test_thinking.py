@@ -17,6 +17,9 @@ from tests.integration.v1.test_talk import again
 
 pytestmark = pytest.mark.asyncio
 WORD_MS = 600
+RUNG_MS = WORD_MS + 40
+"""Where the codec has faded out. How long that takes depends on its build, and the short hold
+needs words that reach the end of the voice within 32 ms."""
 
 
 def heard(*words: tuple[int, str]) -> Script:
@@ -68,8 +71,8 @@ async def test_a_child_thinks_about_a_riddle(
         (heard((WORD_MS, "Szerintem egy"), (3_600, "Szerintem egy piros"),
                (6_600, "Szerintem egy piros, várj"), (11_200, "Szerintem egy piros, várj, a kalap")),
          "Majdnem! [[találós|Fejen ül, mi az?|sapka|nyitott]]"),
-        (heard((WORD_MS, "a sapka")), legs),
-        (heard((WORD_MS, "húsz"), (3_200, "huszonhárom")), "Szuper! [[vége|||jó]]"),
+        (heard((RUNG_MS, "a sapka")), legs),
+        (heard((WORD_MS, "húsz"), (2_000 + WORD_MS + RUNG_MS, "huszonhárom")), "Szuper! [[vége|||jó]]"),
         (heard((WORD_MS, "Hány óra van?")), "Öt óra."),
     )  # fmt: skip
     async with lab(loopback_tls, monkeypatch, providers=providers) as room:

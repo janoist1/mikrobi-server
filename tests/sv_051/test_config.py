@@ -75,14 +75,13 @@ def test_every_option_has_a_hungarian_name() -> None:
 
 
 def test_only_the_texts_of_the_page_are_hungarian() -> None:
-    """The three sentences of spend.py are spoken, and move into the language pack."""
     names = [*FOLDER.glob("*.py"), *(ROOT / "tools/talk").glob("*")]
     found = {
         path.name
         for path in names
         if path.is_file() and re.search("[áéíóöőúüű]", _without_examples(path.read_text()))
     }
-    assert found == {"texts.py", "spend.py"}
+    assert found == {"texts.py"}
 
 
 def _without_examples(text: str) -> str:

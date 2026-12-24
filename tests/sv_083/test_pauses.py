@@ -1,5 +1,7 @@
 """Simulated pauses in each situation, old against new. docs/HOLDS.md shows the result."""
 
+import pytest
+
 from mikrobi.media.endpoint.policy import Moment, Situation
 from tests.sv_013.speech import WINDOW, Case, play
 from tests.sv_083.moments import MOMENTS, after
@@ -52,11 +54,12 @@ def waits(words: str, now: Moment) -> int:
     return round(max(play(case, phase=p, lag_ms=LAG_MS, moment=now).wait_ms for p in PHASES))
 
 
-def test_the_page_shows_what_the_simulation_gives() -> None:
-    lines = [
+@pytest.mark.parametrize("name,now,parts", ROWS, ids=[row[0] for row in ROWS])
+def test_the_page_shows_what_the_simulation_gives(
+    name: str, now: Moment, parts: tuple[str, str]
+) -> None:
+    line = (
         f"| {name} | {survives(parts, OLD)} | {survives(parts, now)} "
         f"| {waits(parts[0], OLD)} | {waits(parts[0], now)} |"
-        for name, now, parts in ROWS
-    ]
-    page = (ROOT / "docs/HOLDS.md").read_text(encoding="utf-8").splitlines()
-    assert [line for line in lines if line not in page] == [], "\n" + "\n".join(lines)
+    )
+    assert line in (ROOT / "docs/HOLDS.md").read_text(encoding="utf-8").splitlines(), line
