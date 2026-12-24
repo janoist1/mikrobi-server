@@ -92,7 +92,7 @@ async def test_a_long_question_goes_before_the_time(letters: int) -> None:
         rig.talk.today = lambda question: today(at("2026-11-26T22:55:00"), XMAS)
         await say(rig, "Kérdezz egy találós kérdést!")
         assert rig.brain.prompts[0].now and rig.brain.prompts[0].note
-        await say(rig, "ő" * letters)
+        await say(rig, "é" * letters)
         prompt = rig.brain.prompts[1]
         assert bool(prompt.now) is (letters < 2_250)
         assert sum(map(json_bytes, (prompt.now, prompt.context, prompt.text))) <= TEXT_BYTES + 2
