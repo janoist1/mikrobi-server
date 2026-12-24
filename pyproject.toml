@@ -89,6 +89,8 @@ branch_modules = [
     "src/mikrobi/adapters/v1/control.py",
     "src/mikrobi/adapters/v1/hello/admission.py",
     "src/mikrobi/adapters/v1/hello/negotiation.py",
+    "src/mikrobi/dialogue/game/state.py",
+    "src/mikrobi/dialogue/game/tags.py",
     "src/mikrobi/dialogue/phrases.py",
     "src/mikrobi/dialogue/story/tale.py",
     "src/mikrobi/dialogue/story/tempo.py",
@@ -109,6 +111,7 @@ branch_modules = [
     "src/mikrobi/media/endpoint/hungarian.py",
     "src/mikrobi/media/output/pace.py",
     "src/mikrobi/media/output/stream.py",
+    "src/mikrobi/memory/asked/asked.py",
     "src/mikrobi/memory/history/memory.py",
     "src/mikrobi/metrics/trace.py",
     "src/mikrobi/providers/cancel/contain.py",
@@ -491,19 +494,16 @@ critical_patterns = [
     "typing.Protocol",
 ]
 "mikrobi.dialogue.prompt" = [
-    "dataclasses.dataclass",
-    "mikrobi.__init__",
-    "mikrobi.identity",
-    "mikrobi.sessions.core",
+    "dataclasses.dataclass", "mikrobi.__init__", "mikrobi.identity", "mikrobi.sessions.core",
 ]
 "mikrobi.dialogue.turn" = [
     "asyncio.CancelledError", "asyncio.Event", "asyncio.Task", "asyncio.TaskGroup",
     "asyncio.current_task", "collections.abc.AsyncIterator", "collections.abc.Callable",
     "collections.abc.Iterable", "collections.deque", "dataclasses.dataclass", "enum.StrEnum",
-    "json.dumps", "mikrobi.__init__", "mikrobi.dialogue.phrases", "mikrobi.dialogue.prompt",
-    "mikrobi.dialogue.story", "mikrobi.identity", "mikrobi.media.endpoint",
-    "mikrobi.providers.gateway", "mikrobi.providers.gateway.client", "mikrobi.providers.tts",
-    "mikrobi.sessions.core", "typing.Any", "typing.Protocol",
+    "json.dumps", "mikrobi.__init__", "mikrobi.dialogue.game", "mikrobi.dialogue.phrases",
+    "mikrobi.dialogue.prompt", "mikrobi.dialogue.story", "mikrobi.identity",
+    "mikrobi.media.endpoint", "mikrobi.providers.gateway", "mikrobi.providers.gateway.client",
+    "mikrobi.providers.tts", "mikrobi.sessions.core", "typing.Any", "typing.Protocol",
 ]
 "mikrobi.dialogue.phrases" = [
     "collections.abc.Iterable", "mikrobi.__init__", "mikrobi.media.endpoint",
@@ -512,17 +512,15 @@ critical_patterns = [
     "collections.abc.Sequence", "mikrobi.__init__", "mikrobi.dialogue.phrases",
     "mikrobi.providers.tts",
 ]
+"mikrobi.dialogue.game" = [
+    "collections.abc.Sequence", "dataclasses.dataclass", "enum.StrEnum", "mikrobi.__init__",
+    "mikrobi.dialogue.phrases", "typing.Protocol",
+]
 "mikrobi.dialogue" = ["dataclasses.dataclass", "enum.Enum"]
 "mikrobi.tools" = ["collections.abc.Callable", "typing.Protocol"]
 "mikrobi.tools.registry" = [
-    "collections.abc.Callable",
-    "collections.abc.Iterable",
-    "dataclasses.dataclass",
-    "enum.StrEnum",
-    "json.dumps",
-    "json.loads",
-    "mikrobi.__init__",
-    "mikrobi.identity",
+    "collections.abc.Callable", "collections.abc.Iterable", "dataclasses.dataclass",
+    "enum.StrEnum", "json.dumps", "json.loads", "mikrobi.__init__", "mikrobi.identity",
 ]
 "mikrobi.storage" = [
     "asyncio.Event", "asyncio.get_running_loop", "collections.abc.AsyncIterator",
@@ -532,6 +530,7 @@ critical_patterns = [
     "mikrobi.identity",
 ]
 "mikrobi.memory" = ["collections.abc.Iterable", "dataclasses.dataclass"]
+"mikrobi.memory.asked" = ["collections.abc.Callable", "mikrobi.__init__", "mikrobi.storage"]
 "mikrobi.memory.history" = [
     "collections.abc.Callable", "dataclasses.dataclass", "datetime.datetime",
     "datetime.timedelta", "datetime.tzinfo", "json.dumps", "json.loads", "mikrobi.__init__",

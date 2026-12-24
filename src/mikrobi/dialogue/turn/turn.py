@@ -3,6 +3,7 @@
 from asyncio import Task, TaskGroup
 from collections.abc import AsyncIterator, Callable, Iterable
 
+from mikrobi.dialogue.game.tags import Tags
 from mikrobi.dialogue.prompt import PERSONA, Prompt
 from mikrobi.dialogue.turn.capture import NO_SPEECH_SAMPLES, Capture, microseconds
 from mikrobi.dialogue.turn.history import Activity, History, Recall, Spoken, json_bytes
@@ -229,7 +230,7 @@ class Turn[S: Segment]:
         intent = classify(text, first=not talk.history.started)
         if intent is Intent.CALL:
             return await self._canned(Role.ANSWER, CALLED, following)
-        if intent is Intent.FAREWELL:
+        if intent is Intent.FAREWELL and not talk.modes.stops(text):
             self._leaving = True
             frame = await self._canned(Role.ANSWER, FAREWELLS, Next.SLEEP)
             self.drained()  # Nobody else tells if there was nothing to play.
@@ -270,16 +271,16 @@ class Turn[S: Segment]:
     async def _answer(self, question: str, plan: Plan, hurry: int, following: Next) -> str:
         talk, kind = self._talk, Role.STORY if plan.tale else Role.ANSWER
         room = TEXT_BYTES - json_bytes(question) - json_bytes(plan.note)
+        # A question that leaves no room for a note is a long one of its own.
+        note = plan.note if room >= 0 else ""
         context = talk.history.context(room)
-        prompt = Prompt(
-            talk.scope, self._fence, question, context, talk.persona, plan.note, plan.tale
-        )
+        prompt = Prompt(talk.scope, self._fence, question, context, talk.persona, note, plan.tale)
         self._wire.reply_begin(kind)
         spoken = talk.history.open(question)
-        answer = self._script(spoken)
+        answer, tags = self._script(spoken), Tags()
 
         async def think(fence: Fence) -> None:
-            await self._think(fence, prompt, answer)
+            await self._think(fence, prompt, answer, tags)
 
         self._session.spawn(self._fence, think)
         self._at(hurry, self._hurry)
@@ -290,9 +291,10 @@ class Turn[S: Segment]:
             await self._say(kind, APOLOGIES)
             return self._wire.turn_end(Outcome.FAILED, Next.IDLE)
         spoken.progress(await self._reply(kind, answer, spoken.progress))
+        talk.modes.played(plan, tags.latest)
         return self._wire.turn_end(Outcome.OK, following)
 
-    async def _think(self, fence: Fence, prompt: Prompt, answer: Script[S]) -> None:
+    async def _think(self, fence: Fence, prompt: Prompt, answer: Script[S], tags: Tags) -> None:
         segmenter = self._talk.voice.segmenter()
 
         def add(segments: Iterable[S]) -> None:
@@ -304,7 +306,13 @@ class Turn[S: Segment]:
         def emit(owner: Fence, text: str) -> bool:
             if not self._session.live(owner):
                 return False
-            add(segmenter.feed(text))
+            nonlocal segmenter
+            for said in tags.feed(text):
+                if said is None:  # A report. What was said before it is complete.
+                    add(segmenter.finish())
+                    segmenter = self._talk.voice.segmenter()
+                else:
+                    add(segmenter.feed(said))
             return True
 
         patience = Patience(self._clock)
@@ -318,6 +326,7 @@ class Turn[S: Segment]:
         # A failed model has fenced the turn, but the cancellation needs an await to arrive.
         if not self._session.live(fence):
             return
+        add(segmenter.feed(tags.finish()))
         add(segmenter.finish())
         answer.finish()
         self._withdraw_filler()

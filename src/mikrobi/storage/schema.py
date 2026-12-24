@@ -39,4 +39,16 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         ) STRICT
         """,
     ),
+    (  # SV-071. The device is always "*", because the household was asked. `n` is the order.
+        """
+        CREATE TABLE asked (
+            n INTEGER PRIMARY KEY,
+            household TEXT NOT NULL,
+            device TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            solution TEXT NOT NULL,
+            UNIQUE (household, device, kind, solution)
+        ) STRICT
+        """,
+    ),
 )

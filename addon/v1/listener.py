@@ -131,7 +131,7 @@ async def listening(
         lingering_time=0,
     )
     # The memories close last, after the last word of every session.
-    async with remembering(data, house, utc_ms) as memories, providers(clock) as chosen:
+    async with remembering(data, house, utc_ms) as (memories, asked), providers(clock) as chosen:
         who = persona(data)
         bound: Server = await get_running_loop().create_server(
             server,
@@ -153,6 +153,7 @@ async def listening(
             reads,
             chosen,
             memories,
+            asked,
             who,
         )
         listener = Listener(shared, directory, port)

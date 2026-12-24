@@ -39,6 +39,7 @@ from mikrobi.dialogue.turn.plan import Modes
 from mikrobi.identity.admission import SUBPROTOCOL, AccessControl, Denial, DeviceListener, Headers
 from mikrobi.identity.principals import DevicePrincipal
 from mikrobi.media.input.stream import InputStream
+from mikrobi.memory.asked.asked import Asked
 from mikrobi.memory.history.memory import Memory
 from mikrobi.sessions.core.ports import Clock
 from mikrobi.sessions.core.session import Session
@@ -62,6 +63,8 @@ class Shared:
     chosen: Chosen
     memories: Mapping[Place, Memory]
     """Of every robot, or empty if nothing is stored."""
+    asked: Mapping[str, Asked]
+    """Of every household."""
     persona: str
     modes: dict[Place, Modes] = field(default_factory=dict)
     """Of each robot that has connected. One robot has one live session (SV-022)."""
@@ -247,7 +250,7 @@ class Connection:
         assert isinstance(principal, DevicePrincipal)
         scope, memory = principal.scope, shared.memories.get(Place.of(principal.scope))
         recall = memory.recent if memory else tuple
-        modes = shared.modes.setdefault(Place.of(scope), Modes())
+        modes = shared.modes.setdefault(Place.of(scope), Modes(shared.asked[scope.household]))
         talk = open_talk(
             session, self._clock, jobs, scope, shared.chosen, owner, recall, shared.persona, modes
         )

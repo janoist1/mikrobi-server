@@ -897,7 +897,7 @@ Port story detection, slower voice, sentence pauses, per-session tempo overlay, 
 
 **Own** `src/mikrobi/dialogue/prompt/`, `src/mikrobi/dialogue/game/`, `src/mikrobi/memory/asked/`, `addon/v1/persona.py`
 
-**Status** Persona implemented, see [evidence](evidence/SV-071.md). Quiz and riddles are open.
+**Status** Implemented without a live provider, see [evidence](evidence/SV-071.md).
 
 Give the robot an original Hungarian persona that a private `persona.txt` can replace. Let the model lead a quiz or riddles while the server keeps the game, the open question, the score and what the household was asked before.
 

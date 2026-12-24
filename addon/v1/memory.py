@@ -1,7 +1,8 @@
 """What was said, in one folder of this server. Without a folder nothing is written.
 
 <data>/                   0700, made if it is missing
-  mikrobi.sqlite3         0600, the text of the conversations of every robot of the house
+  mikrobi.sqlite3         0600, the text of the conversations of every robot of the house,
+                          and the solutions of the riddles that each household had
 
 The only event is storage_failed with the fixed word of a StorageError. A server that cannot
 open its folder does not start. A write that fails later costs that text and no conversation.
@@ -13,6 +14,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from addon.v1.house import ZONE, House
+from mikrobi.memory.asked.asked import Asked, recorded
 from mikrobi.memory.history.memory import Memory, remembered
 from mikrobi.runtime.diagnostics import report
 from mikrobi.sessions.resume.ownership import Owner
@@ -27,16 +29,18 @@ def failed(reason: str) -> None:
 @asynccontextmanager
 async def remembering(
     data: Path | None, house: House, utc_ms: Callable[[], int]
-) -> AsyncIterator[Mapping[Place, Memory]]:
-    """One Memory for each robot, read before the first connection, so that no turn waits."""
+) -> AsyncIterator[tuple[Mapping[Place, Memory], Mapping[str, Asked]]]:
+    """One Memory for each robot and one Asked for each household, read before the first connection, so that no turn waits."""
+    households = dict.fromkeys(robot.household for robot in house.robots)
     if data is None:
-        yield {}
+        yield {}, {household: Asked() for household in households}
         return
     data.mkdir(mode=0o700, exist_ok=True)
     zone, places = ZoneInfo(ZONE), [Place(robot.household, robot.name) for robot in house.robots]
     try:
         async with opened(str(data), failed) as store:
-            yield {place: await remembered(store, place, zone, utc_ms) for place in places}
+            memories = {place: await remembered(store, place, zone, utc_ms) for place in places}
+            yield memories, {name: await recorded(store, name) for name in households}
     except StorageError as error:
         failed(error.reason)
         raise
