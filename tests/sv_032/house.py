@@ -97,8 +97,8 @@ class FakeHome:
 
 
 @asynccontextmanager
-async def fake_home() -> AsyncIterator[FakeHome]:
-    home = FakeHome()
+async def fake_home(home: FakeHome | None = None) -> AsyncIterator[FakeHome]:
+    home = home or FakeHome()
     app = web.Application()
     app.router.add_get("/api/states/{entity}", home.read)
     app.router.add_post("/api/services/{domain}/{name}", home.service)

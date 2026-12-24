@@ -945,6 +945,8 @@ Implement scoped read, bounds, write, revision, effective/pending readback and o
 
 **Own** `tests/integration/households/`, `addon/household/`
 
+**Status** The part without device controls is tested with doubles in `tests/sv_034/`. Four faults are open, see [evidence](evidence/SV-034.md).
+
 Compose scoped services, quotas, tools and admin. Run every PR-009 journey on FW-064 clients with simulated controls, battery, tuning and playout. Exercise enrollment, admin, story and effects through scoped doubles, including failure, cancel and restart.
 
 - **Accept** Zero cross-reads of dialogue, story, memory, voices, quotas, actions and admin data over 100 interleaved turns. Rejected sessions consume no provider slot.
