@@ -150,6 +150,7 @@ branch_modules = [
     "src/mikrobi/tools/home/devices.py",
     "src/mikrobi/tools/home/heard.py",
     "src/mikrobi/tools/home/speech.py",
+    "src/mikrobi/tools/home/weather.py",
     "src/mikrobi/tools/registry/methods.py",
     "src/mikrobi/tools/registry/registry.py",
     "src/mikrobi/tools/registry/wire.py",
@@ -193,6 +194,7 @@ critical_patterns = [
     "mikrobi.tools.home.devices",
     "mikrobi.tools.home.heard",
     "mikrobi.tools.home.speech",
+    "mikrobi.tools.home.weather",
     "mikrobi.tools.registry",
     "mikrobi.tools.robot",
     "mikrobi.providers.gateway.client",
@@ -272,10 +274,7 @@ critical_patterns = [
     "typing.Protocol",
 ]
 "mikrobi.adapters.v1.media" = [
-    "collections.abc.Callable",
-    "dataclasses.dataclass",
-    "mikrobi.__init__",
-    "mikrobi.media.codec",
+    "collections.abc.Callable", "dataclasses.dataclass", "mikrobi.__init__", "mikrobi.media.codec",
     "mikrobi.media.input",
 ]
 "mikrobi.adapters.v1.control" = ["json.loads", "math.isfinite"]
@@ -504,10 +503,12 @@ critical_patterns = [
     "typing.Protocol",
 ]
 "mikrobi.tools.home" = [
-    "collections.abc.Callable", "collections.abc.Mapping",
-    "dataclasses.dataclass", "enum.Enum", "enum.StrEnum", "json.dumps",
-    "mikrobi.__init__", "mikrobi.identity", "mikrobi.media.endpoint",
-    "mikrobi.providers.gateway", "mikrobi.storage", "typing.Protocol",
+    "asyncio.TaskGroup", "collections.abc.Callable", "collections.abc.Coroutine",
+    "collections.abc.Mapping", "collections.abc.Sequence",
+    "dataclasses.dataclass", "datetime.datetime", "enum.Enum", "enum.StrEnum", "json.dumps",
+    "math.isfinite", "mikrobi.__init__", "mikrobi.dialogue.prompt", "mikrobi.identity",
+    "mikrobi.media.endpoint", "mikrobi.providers.gateway", "mikrobi.storage", "typing.Any",
+    "typing.Protocol",
     "unicodedata.normalize",
 ]
 "mikrobi.tools.home.client" = [

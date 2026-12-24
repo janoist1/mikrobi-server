@@ -51,6 +51,8 @@ Invariants
     any and they fit beside the question and the note of the Plan. The history, and what
     stands in front of it (SV-060), get the room that is left. What the model proposes
     goes to tools.run() once, after its text, and the result is spoken as it is.
+    `talk.look` may tell facts for one question (SV-075, the weather). It runs in the task of the
+    model before its request, so a cancel ends it and a filler can bridge it. No tale asks for it.
     `talk.command` judges each question first. Its work runs inside the turn, so a cancel
     can come before or after its effect. Neither the command nor its answer enters the
     history, and no Plan is made for it: an open riddle stays open, and a tale can go on

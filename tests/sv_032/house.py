@@ -10,6 +10,7 @@ from aiohttp import web
 
 TOKEN = "invented-token"
 LAMP, HEATING, WARMTH = "light.lamp_one", "climate.heat_one", "sensor.warmth_one"
+WEATHER = "weather.sky_one"
 TOML = """
 [h1]
 url = "{url}"
@@ -49,6 +50,9 @@ class FakeHome:
             },
             WARMTH: {"state": "20.5", "attributes": {"unit_of_measurement": "°C"}},
         }
+        self.forecasts: dict[str, list[dict[str, Any]]] = {}
+        """The daily ones, for a test that has an entity of the weather."""
+        self.asked: list[dict[str, Any]] = []
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.called = asyncio.Event()
         self.reads = 0
@@ -85,6 +89,22 @@ class FakeHome:
             await asyncio.sleep(60)
         return web.json_response([], status=500 if self.fault == "late" else 200)
 
+    async def forecast(self, request: web.Request) -> web.Response:
+        """As documented for a service that only returns data: without the query it is a 400."""
+        if not self._known(request):
+            return web.Response(status=401)
+        data = await request.json()
+        self.asked.append(data)
+        entity = data.get("entity_id")
+        if "return_response" not in request.query or data.get("type") != "daily":
+            return web.Response(status=400)
+        if self.fault == "stuck":
+            await asyncio.sleep(60)
+        if isinstance(self.fault, int) or entity not in self.forecasts:
+            return web.Response(status=self.fault if isinstance(self.fault, int) else 500)
+        found = {entity: {"forecast": self.forecasts[entity]}}
+        return web.json_response({"changed_states": [], "service_response": found})
+
     def _apply(self, name: str, data: dict[str, Any]) -> None:
         state = self.states[data["entity_id"]]
         if name == "set_temperature":
@@ -101,6 +121,7 @@ async def fake_home(home: FakeHome | None = None) -> AsyncIterator[FakeHome]:
     home = home or FakeHome()
     app = web.Application()
     app.router.add_get("/api/states/{entity}", home.read)
+    app.router.add_post("/api/services/weather/get_forecasts", home.forecast)
     app.router.add_post("/api/services/{domain}/{name}", home.service)
     runner = web.AppRunner(app, access_log=None, shutdown_timeout=0.1)
     await runner.setup()

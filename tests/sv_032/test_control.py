@@ -66,8 +66,9 @@ class Room:
 async def opened_room(folder: Path, words: list[str]) -> AsyncIterator[Room]:
     async with fake_home() as fake, open_pool() as pool:
         configure(folder, fake.url)
-        ((url, token, known),) = load(folder, frozenset({"h1"})).values()
-        home = Home(known, RestAssistant(pool, url, token, words.append))
+        (allowed,) = load(folder, frozenset({"h1"})).values()
+        rest = RestAssistant(pool, allowed.url, allowed.token, words.append)
+        home = Home(allowed.known, rest)
         async with opened(str(folder), words.append) as store:
             yield Room(fake, home, store, folder)
 

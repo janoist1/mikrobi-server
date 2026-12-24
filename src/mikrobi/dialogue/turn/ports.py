@@ -172,6 +172,11 @@ type Command = Callable[[str], Coroutine[Any, Any, str | GoOn] | None]
 """Judges a question before the model gets it, without waiting. None if it is no command.
 Otherwise the work, whose result is the whole spoken answer. It handles its own failures."""
 
+type Look = Callable[[str], Coroutine[Any, Any, str] | None]
+"""Judges a question for the model, without waiting. None if there is nothing to look up for it.
+Otherwise the work, whose result the model is told. It handles its own failures and takes at most
+a few seconds, during which a filler may play."""
+
 
 class Gateway(Protocol):
     """At most one attempt per turn. GatewayError with a live fence is a refusal.

@@ -9,8 +9,10 @@ which half of it is in force.
 """
 
 import tomllib
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from datetime import datetime
 from os import O_NOFOLLOW, O_NONBLOCK, O_RDONLY, fstat, geteuid
 from os import open as os_open
 from pathlib import Path
@@ -18,12 +20,14 @@ from stat import S_ISREG
 from typing import Any
 
 from addon.v1.house import House
-from mikrobi.identity.principals import Scope
+from mikrobi.dialogue.turn.ports import Look
+from mikrobi.identity.principals import Redacted, Scope
 from mikrobi.runtime.diagnostics import report
 from mikrobi.storage.store import Place, Store
 from mikrobi.tools.home.client import RestAssistant, open_pool
 from mikrobi.tools.home.control import Hand, Home
 from mikrobi.tools.home.devices import Device, devices
+from mikrobi.tools.home.weather import Sky, entity
 
 FILE = "home.toml"
 TOKEN = "home-{}.token"
@@ -38,9 +42,22 @@ def failed(reason: str) -> None:
     report("home_failed", error=reason)
 
 
+@dataclass(frozen=True, slots=True, repr=False)
+class Allowed(Redacted):
+    """What one household allows."""
+
+    url: str
+    token: str
+    known: tuple[Device, ...]
+    weather: str | None
+
+
 class Homes:
-    def __init__(self, homes: Mapping[str, Home], store: Store | None) -> None:
+    def __init__(
+        self, homes: Mapping[str, Home], skies: Mapping[str, Sky], store: Store | None
+    ) -> None:
         self._homes = homes
+        self._skies = skies
         self._store = store
 
     def hand(self, scope: Scope, sid: str) -> Hand | None:
@@ -49,6 +66,11 @@ class Homes:
         if home is None or self._store is None:
             return None
         return Hand(home, self._store, Place.of(scope), sid)
+
+    def look(self, scope: Scope, now: Callable[[], datetime]) -> Look:
+        """The weather of its own household, or nothing."""
+        sky = self._skies.get(scope.household)
+        return lambda question: None if sky is None else sky.look(question, now)
 
 
 def _read(path: Path) -> str:
@@ -72,10 +94,8 @@ def _read(path: Path) -> str:
         raise HomeError("TEXT") from None
 
 
-def load(
-    folder: Path, households: frozenset[str]
-) -> dict[str, tuple[str, str, tuple[Device, ...]]]:
-    """URL, token and devices of each household. ValueError with a fixed word."""
+def load(folder: Path, households: frozenset[str]) -> dict[str, Allowed]:
+    """What each household allows. ValueError with a fixed word."""
     try:
         text = _read(folder / FILE)
     except FileNotFoundError:
@@ -88,7 +108,9 @@ def load(
         raise HomeError("HOUSEHOLD")
     found = {}
     for name, table in tables.items():
-        if not isinstance(table, dict) or table.keys() != {"url", "devices"}:
+        if not isinstance(table, dict) or table.keys() - {"url", "devices", "weather"}:
+            raise HomeError("FIELDS")
+        if "url" not in table or not table.keys() & {"devices", "weather"}:
             raise HomeError("FIELDS")
         if type(table["url"]) is not str:
             raise HomeError("URL")
@@ -96,7 +118,12 @@ def load(
             token = _read(folder / TOKEN.format(name)).strip()
         except FileNotFoundError:
             raise HomeError("TOKEN") from None
-        found[name] = table["url"], token, devices(table["devices"])
+        found[name] = Allowed(
+            table["url"],
+            token,
+            devices(table["devices"]) if "devices" in table else (),
+            entity(table["weather"]) if "weather" in table else None,
+        )
     return found
 
 
@@ -106,17 +133,19 @@ async def opened_homes(
 ) -> AsyncIterator[Homes]:
     """Without a store nobody could tell after a restart what may have happened: no devices."""
     if folder is None or store is None:
-        yield Homes({}, None)
+        yield Homes({}, {}, None)
         return
     async with open_pool() as pool:
         try:
-            homes = {
-                name: Home(known, RestAssistant(pool, url, token, failed))
-                for name, (url, token, known) in load(
-                    folder, frozenset(robot.household for robot in house.robots)
-                ).items()
-            }
+            homes, skies = {}, {}
+            households = frozenset(robot.household for robot in house.robots)
+            for name, allowed in load(folder, households).items():
+                assistant = RestAssistant(pool, allowed.url, allowed.token, failed)
+                if allowed.known:
+                    homes[name] = Home(allowed.known, assistant)
+                if allowed.weather is not None:
+                    skies[name] = Sky(allowed.weather, assistant)
         except ValueError as error:
             report("home_rejected", error=str(error))
             raise
-        yield Homes(homes, store)
+        yield Homes(homes, skies, store)

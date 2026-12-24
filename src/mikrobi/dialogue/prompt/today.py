@@ -12,8 +12,9 @@ _MONTHS = (
 _CHRISTMAS = ("karacson", "szentest", "jezusk")
 
 
-def weekday(day: datetime) -> str:
-    return _DAYS[day.weekday()]
+def weekday(number: int) -> str:
+    """Monday is 0."""
+    return _DAYS[number]
 
 
 def today(now: datetime, question: str) -> str:
@@ -22,7 +23,7 @@ def today(now: datetime, question: str) -> str:
     The nights until Christmas are counted here, because a model often miscounts them.
     """
     said = (
-        f"Most {now.year}. {_MONTHS[now.month - 1]} {now.day}., {weekday(now)}, "
+        f"Most {now.year}. {_MONTHS[now.month - 1]} {now.day}., {weekday(now.weekday())}, "
         f"{now.hour} óra {now.minute} perc van. Csak akkor említsd, ha számít."
     )
     if any(word.startswith(_CHRISTMAS) for word in folded(question)):

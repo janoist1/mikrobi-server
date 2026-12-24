@@ -124,7 +124,8 @@ def device_names(folder: Path) -> tuple[str, ...]:
             f"A {' vagy a '.join(DEVICES)} nem használható ({error}). "
             "A docs/ops/home-assistant.md írja le őket."
         ) from None
-    return tuple(device.name for _, _, known in found.values() for device in known)
+    names = [device.name for allowed in found.values() for device in allowed.known]
+    return (*names, *("az időjárás" for allowed in found.values() if allowed.weather))
 
 
 def _address(text: str) -> bool:

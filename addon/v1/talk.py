@@ -24,7 +24,7 @@ from mikrobi.dialogue.prompt import PERSONA
 from mikrobi.dialogue.prompt.today import today
 from mikrobi.dialogue.turn.history import Recall
 from mikrobi.dialogue.turn.plan import Modes
-from mikrobi.dialogue.turn.ports import Audio, Command, Voice, Wire
+from mikrobi.dialogue.turn.ports import Audio, Command, Look, Voice, Wire
 from mikrobi.dialogue.turn.turn import Dialogue, Turn
 from mikrobi.identity.principals import Scope
 from mikrobi.media.endpoint.decide import Endpointer, Window
@@ -142,6 +142,7 @@ def open_talk(
     own: Recall = tuple,
     robot: Command = lambda _: None,
     now: Callable[[], datetime] | None = None,
+    look: Look = lambda _: None,
 ) -> Dialogue[Segment] | Budgeted:
     """Pre: `scope` is that of the session's admission and `owner`. `jobs` outlives the session.
 
@@ -152,6 +153,7 @@ def open_talk(
     `hand` is that of this scope on the devices of its household, if it has any.
     `robot` takes the spoken orders about the robot itself.
     `now` is the time where the household lives. Without it the model is told none.
+    `look` looks up what a question needs, such as the weather.
     """
     providers, trial = chosen.providers, chosen.trial
     devices = (Source(0, hand.phrases, scope),) if hand else ()
@@ -182,6 +184,7 @@ def open_talk(
     )
     talk.history.own = own
     talk.command = robot
+    talk.look = look
     if now is not None:
         talk.today = lambda question: today(now(), question)
     if family is not None:

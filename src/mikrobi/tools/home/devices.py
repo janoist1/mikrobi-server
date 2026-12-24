@@ -64,6 +64,11 @@ class DevicesError(ValueError):
     """A fixed word. It never quotes."""
 
 
+def is_entity(text: str, domain: str) -> bool:
+    found, _, rest = text.partition(".")
+    return found == domain and rest != "" and _ENTITY.issuperset(rest)
+
+
 def _name(value: object) -> str:
     if type(value) is not str or not value.isprintable() or not folded(value):
         raise DevicesError("NAME")
@@ -90,8 +95,7 @@ def _device(raw: object) -> Device:
         raise DevicesError("KIND")
     if type(entity) is not str or not isinstance(aliases, list):
         raise DevicesError("ENTITY" if type(entity) is not str else "NAME")
-    domain, _, rest = entity.partition(".")
-    if domain != kind or not rest or not _ENTITY.issuperset(rest):
+    if not is_entity(entity, kind):
         raise DevicesError("ENTITY")
     found = Kind(kind)
     least, most = found.bounds

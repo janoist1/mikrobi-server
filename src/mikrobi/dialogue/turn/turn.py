@@ -21,6 +21,7 @@ from mikrobi.dialogue.turn.ports import (
     GatewayError,
     GoOn,
     Listener,
+    Look,
     Next,
     Outcome,
     Recognize,
@@ -101,6 +102,7 @@ class Dialogue[S: Segment]:
         self.command: Command = lambda _: None
         self.today: Callable[[str], str] = lambda question: ""
         """The date and the time, for the answer to this question."""
+        self.look: Look = lambda _: None
         self.quiet_at: int | None = None
         self.conversation = 0
         """Grows with each end. Text from before belongs to no later conversation."""
@@ -345,27 +347,17 @@ class Turn[S: Segment]:
         self, question: str, plan: Plan, hurry: int, following: Next, *, settled: bool
     ) -> str:
         talk, kind = self._talk, Role.STORY if plan.tale else Role.ANSWER
-        now = talk.today(question)
-        room = TEXT_BYTES - json_bytes(question) - json_bytes(now)
-        now = now if room >= 0 else ""
-        room -= json_bytes(plan.note)
-        # A question that leaves no room for a note is a long one of its own.
-        note = plan.note if room >= 0 else ""
-        functions: Functions = ()
-        if talk.tools is not None and talk.tools.size <= room:
-            functions = talk.tools.functions
-            room -= talk.tools.size
-        context = talk.history.context(room)
-        prompt = Prompt(
-            talk.scope, self._fence, question, context, talk.persona, note, plan.tale, now
-        )
         self._wire.reply_begin(kind)
         spoken = talk.history.open(question)
         talk.modes.latest.open(spoken, tale=plan.tale)
         answer, tags = self._script(spoken), Tags()
 
         async def think(fence: Fence) -> None:
-            await self._think(fence, prompt, answer, tags, functions, settled=settled)
+            looking = None if plan.tale else talk.look(question)
+            facts = "" if looking is None else await looking
+            if self._session.live(fence):
+                prompt, functions = self._prompt(question, plan, facts)
+                await self._think(fence, prompt, answer, tags, functions, settled=settled)
 
         self._session.spawn(self._fence, think)
         self._at(hurry, self._hurry)
@@ -385,6 +377,23 @@ class Turn[S: Segment]:
         if not self._aside:
             talk.modes.played(plan, tags.latest, spoken.own)
         return self._wire.turn_end(Outcome.OK, following)
+
+    def _prompt(self, question: str, plan: Plan, facts: str) -> tuple[Prompt, Functions]:
+        talk = self._talk
+        now = talk.today(question)
+        room = TEXT_BYTES - json_bytes(question) - json_bytes(now)
+        now = now if room >= 0 else ""
+        room -= json_bytes(note := " ".join(filter(None, (facts, plan.note))))
+        # A question that leaves no room for a note is a long one of its own.
+        note = note if room >= 0 else ""
+        functions: Functions = ()
+        if talk.tools is not None and talk.tools.size <= room:
+            functions = talk.tools.functions
+            room -= talk.tools.size
+        context = talk.history.context(room)
+        return Prompt(
+            talk.scope, self._fence, question, context, talk.persona, note, plan.tale, now
+        ), functions
 
     async def _think(
         self,

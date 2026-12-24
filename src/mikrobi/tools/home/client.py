@@ -84,9 +84,42 @@ class RestAssistant(Redacted):
         self._failed = failed
 
     async def read(self, entity: str) -> State | None:
+        found = await self._ask("GET", f"/api/states/{entity}")
+        if isinstance(found, dict) and found.get("entity_id") == entity:
+            value, attributes = found.get("state"), found.get("attributes")
+            # An unchanged state is only reported again. Before 2024.4 nothing told that.
+            reported = found.get("last_reported", found.get("last_updated"))
+            if isinstance(value, str) and isinstance(attributes, dict):
+                return State(value, attributes, reported if isinstance(reported, str) else "")
+        if found is not None:
+            self._failed("ANSWER")
+        return None
+
+    async def forecast(self, entity: str) -> list[object] | None:
+        """The daily one of a weather entity. This service changes nothing, it only answers."""
+        found = await self._ask(
+            "POST",
+            "/api/services/weather/get_forecasts?return_response",
+            {"entity_id": entity, "type": "daily"},
+        )
+        if found is None:
+            return None
+        for name in ("service_response", entity, "forecast"):
+            found = found.get(name) if isinstance(found, dict) else None
+        if isinstance(found, list):
+            return found
+        self._failed("ANSWER")
+        return None
+
+    async def _ask(self, method: str, path: str, data: object = None) -> object:
+        """The JSON of an answer, or None after a failure that is reported here."""
         try:
-            async with self._pool.get(
-                f"{self._url}/api/states/{entity}", headers=self._headers, allow_redirects=False
+            async with self._pool.request(
+                method,
+                f"{self._url}{path}",
+                json=data,
+                headers=self._headers,
+                allow_redirects=False,
             ) as response:
                 if response.status != 200:
                     self._status(response.status)
@@ -100,19 +133,13 @@ class RestAssistant(Redacted):
         except (ClientError, OSError, ValueError):  # A TimeoutError is an OSError.
             self._failed("CONNECTION")
             return None
-        return self._state(entity, bytes(body))
-
-    def _state(self, entity: str, body: bytes) -> State | None:
         try:
-            found = loads(body)
+            found: object = loads(body)
         except (ValueError, RecursionError):
             found = None
-        if isinstance(found, dict) and found.get("entity_id") == entity:
-            value, attributes = found.get("state"), found.get("attributes")
-            if isinstance(value, str) and isinstance(attributes, dict):
-                return State(value, attributes)
-        self._failed("ANSWER")
-        return None
+        if found is None:
+            self._failed("ANSWER")
+        return found
 
     async def call(self, service: str, entity: str, data: Mapping[str, object]) -> Sent:
         domain = entity.partition(".")[0]

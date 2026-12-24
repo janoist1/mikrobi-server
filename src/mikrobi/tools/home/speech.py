@@ -54,6 +54,8 @@ class State(Redacted):
 
     value: str
     attributes: Mapping[str, object]
+    reported: str = ""
+    """When it was last told, as an ISO time."""
 
     @property
     def known(self) -> bool:

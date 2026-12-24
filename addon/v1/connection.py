@@ -290,6 +290,10 @@ class Connection:
         modes = shared.modes.setdefault(place, Modes(shared.asked[scope.household]))
         family, spoken = shared.families.of(scope.household), shared.families.spoken
         hand = shared.homes.hand(scope, profile.sid)
+
+        def now() -> datetime:
+            return datetime.fromtimestamp(shared.utc_ms() / 1_000, HERE)
+
         talk = open_talk(
             session,
             self._clock,
@@ -304,7 +308,8 @@ class Connection:
             hand,
             own,
             robot=commands(lambda: self.desk),
-            now=lambda: datetime.fromtimestamp(shared.utc_ms() / 1_000, HERE),
+            now=now,
+            look=shared.homes.look(scope, now),
         )
         self.forget = talk.forget
         records = Kept(owner, memory, profile.sid, spoken) if memory else owner

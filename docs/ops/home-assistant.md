@@ -12,6 +12,7 @@ Without these two files the robot reaches no device and the model is offered no 
 ```toml
 [h1]
 url = "http://homeassistant.local:8123"
+weather = "weather.example"   # may be left out, or stand alone without devices
 
 [[h1.devices]]
 name = "olvasólámpa"          # as people say it, and as the robot says it
@@ -36,6 +37,8 @@ area = "kuckó"
 ```
 
 The names, areas and aliases go to the speech recognizer and to the model. The token goes only to `url`, in plain text if that is `http`. So `http` is accepted only for a private or loopback address, a name without a dot, `.local` and `.home.arpa`. Anything else is `URL` and needs `https`.
+
+`weather` names one weather entity. When somebody asks about the weather, the server reads its state and asks `weather.get_forecasts` for the daily forecast, which changes nothing. The model gets the conditions, degrees and chances of rain, but no name or place. If the state is unavailable or was last reported more than 6 hours ago, or if the forecast is missing, the robot says that it does not know. Only degrees Celsius are told.
 
 A name or alias is a promise: who says it means exactly that device. So with several lamps give none of them the alias `lámpa` or `villany`, or "kapcsold fel a lámpát" always means that one. Give each device its `area`. A request with a room ("a konyhában") that does not fit the lamp is asked back.
 
