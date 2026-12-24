@@ -47,6 +47,9 @@ async def test_the_volume_and_the_battery_by_voice(sim: Build) -> None:
     assert [m["id"] for m in results] == [m["id"] for m in calls]
     assert {m["status"] for m in results} == {"ok"}
 
+
+async def test_a_measured_battery_is_told(sim: Build) -> None:
+    """A conversation of its own, because each one takes ten seconds of real time."""
     _, call = await converse(sim, "--battery", "80")
     assert lengths(call)[1] == played(speech.charge(80, False))
     (told,) = {m["data"]["battery"] for m in call.sent("D", "result") if "battery" in m["data"]}
