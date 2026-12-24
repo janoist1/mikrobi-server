@@ -3,6 +3,8 @@
     GET  /               the state of the server and its robots: numbers and fixed words
     GET  /conversations  what was said on one day          POST: the turns with some words
     GET  /memory         what Mikrobi remembers
+    POST /change         correct one fact or note
+    POST /delete         what would be gone, and with `confirmed` its deletion
     GET  /livez          the event loop answers
     GET  /readyz         200 while robots may connect, else 503
 
@@ -32,6 +34,7 @@ from addon.supervisor.family import Fields, Missing, View, clock, named
 from addon.supervisor.page import HEADERS, Html, described, framed, joined, tag
 from addon.supervisor.spend import EURO, Day
 from addon.v1.listener import Listener
+from mikrobi.memory.context.family import Rejected
 from mikrobi.runtime.diagnostics import tally
 from mikrobi.storage.store import Place, StorageError
 from mikrobi.tools.registry.methods import STATUS
@@ -56,8 +59,15 @@ FAULTS = {
     "uncaught": "Belső hiba",
 }
 
+REJECTED = {
+    "EMPTY": "Ebben nincs megjegyezhető szöveg.",
+    "LONG": "Ez túl hosszú, írd le rövidebben.",
+    "FULL": "Ez már nem fér a robot fejébe. Előbb törölj valamit.",
+}
+
 type Handler = Callable[[web.Request], Awaitable[web.StreamResponse]]
-type Work = Callable[[View, Fields], Awaitable[Html]]
+type Work = Callable[[View, Fields], Awaitable[Html | str]]
+"""The content of a page, or a plain text with the page to go to."""
 
 
 @dataclass(slots=True)
@@ -189,7 +199,12 @@ async def showing(
                 told = "A szerver éppen indul vagy leáll. Próbáld meg egy perc múlva."
                 return answer(here, _notice(told), status=503)
             try:
-                return answer(here, await work(view, fields))
+                made = await work(view, fields)
+                if isinstance(made, Html):
+                    return answer(here, made)
+                return web.Response(status=303, headers={**HEADERS, "Location": made})
+            except Rejected as error:
+                return answer(here, _notice(REJECTED[error.reason]), status=400)
             except Missing:
                 return answer(here, _notice("Ilyen nincs, vagy már törölték."), status=404)
             except StorageError:
@@ -213,6 +228,8 @@ async def showing(
     app.router.add_get("/conversations", private("conversations", family.conversations))
     app.router.add_post("/conversations", private("conversations", family.search))
     app.router.add_get("/memory", private("memory", family.memory))
+    app.router.add_post("/change", private("memory", family.change))
+    app.router.add_post("/delete", private("conversations", family.delete))
     runner = web.AppRunner(app, access_log=None, shutdown_timeout=1)
     await runner.setup()
     try:

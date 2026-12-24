@@ -83,6 +83,13 @@ class Listener:
         ours = (c for c in self.connections if c.place == place)
         return next((c for c in ours if c.session is not None and c.session.check()), None)
 
+    def forget(self, place: Place) -> None:
+        """No later prompt has what was deleted of this robot, also not after a reconnect."""
+        for connection in self.connections:
+            if connection.place == place:
+                connection.forget()
+        self.shared.owners.forget(lambda scope: Place.of(scope) == place)
+
     def changed(self) -> None:
         self.shared.owners.check()
 
@@ -177,6 +184,7 @@ async def listening(
             homes,
         )
         listener = Listener(shared, directory, port)
+        contexts.follow(listener.forget)
         expiry = get_running_loop().create_task(owners.expire())
         digesting = get_running_loop().create_task(
             contexts.digest(chosen.digest, lambda: any(c.talking for c in listener.connections))

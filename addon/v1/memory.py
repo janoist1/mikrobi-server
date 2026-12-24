@@ -82,6 +82,6 @@ class Kept:
             if turn != self._turn:
                 self._turn = turn
                 self._memory.begin(id, exchange.heard)
-            if exchange.spoken:
-                self._memory.heard(id, exchange.spoken, exchange.beside)
+            if exchange.spoken and not self._memory.heard(id, exchange.spoken, exchange.beside):
+                exchange = Exchange("", "")  # Deleted while it plays, so no reconnect has it.
         return self._owner.remember(turn, exchange)

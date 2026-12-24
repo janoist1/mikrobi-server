@@ -162,6 +162,8 @@ class Connection:
         self._sid: str | None = None
         self._build = ""
         self.place: Place | None = None
+        self.forget: Callable[[], None] = lambda: None
+        """Drop the text of the conversation. What the store still has comes back."""
         self.session: Session | None = None
         self.adapter: Adapter | None = None
         self.desk: Desk | None = None
@@ -277,7 +279,7 @@ class Connection:
         principal = peer.admission.principal
         assert isinstance(principal, DevicePrincipal)
         scope, place = principal.scope, Place.of(principal.scope)
-        memory = shared.memories.get(place)
+        self.place, memory = place, shared.memories.get(place)
         recall, own = (memory.recent, memory.own) if memory else (tuple, tuple)
         modes = shared.modes.setdefault(place, Modes(shared.asked[scope.household]))
         family, spoken = shared.families.of(scope.household), shared.families.spoken
@@ -297,10 +299,11 @@ class Connection:
             own,
             robot=commands(lambda: self.desk),
         )
+        self.forget = talk.forget
         records = Kept(owner, memory, profile.sid, spoken) if memory else owner
         async with session.open():
             self.desk = shared.reads.open(session, peer.admission, profile.sid, caps)
-            self._sid, self.session, self.place = profile.sid, session, place
+            self._sid, self.session = profile.sid, session
             shared.presence[place] = presence = Presence(self._build, shared.utc_ms())
             frame: Frame = b""
             try:

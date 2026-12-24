@@ -24,12 +24,14 @@ import pytest
 from aiohttp import ClientSession
 
 from addon.supervisor import bundle
+from addon.supervisor.status import USER
 from addon.v1.providers import ANSWER, QUESTION
 from tests.integration.interop.firmware import ROOT, environment
 from tests.integration.v1.robot import Robot
 from tests.pr_030.private import BEARER, free_port, put, until, write
 from tests.sv_051.test_prepare import OPTIONS
 
+PARENT = "0123456789abcdef0123456789abcdef"
 LAUNCHER = """
 import sys
 from pathlib import Path
@@ -71,6 +73,10 @@ async def visit(port: int, status: int, ca: Path) -> None:
         for path in ("livez", "readyz"):
             async with client.get(f"http://127.0.0.1:{status}/{path}") as reply:
                 assert reply.status == 200
+        for user, allowed in ((PARENT, 200), ("somebody-else", 403)):
+            headers = {USER: user}
+            async with client.get(f"http://127.0.0.1:{status}/conversations", headers=headers) as r:
+                assert r.status == allowed
     robot = Robot(f"localhost:{port}", BEARER, ssl.create_default_context(cafile=ca))
     robot.device.offer |= {"board": "t25s"}
     async with asyncio.timeout(20):
@@ -99,7 +105,7 @@ def test_start_talk_stop_and_restart(
     port, status = free_port(), free_port()
     config = write(place / "config", identity, port=port)
     (data := place / "data").mkdir()
-    put(data / "options.json", json.dumps(OPTIONS).encode())
+    put(data / "options.json", json.dumps(OPTIONS | {"page_users": PARENT}).encode())
     command = [sys.executable, "-s", "-c", LAUNCHER, str(data), str(config), str(status)]
     said = []
     for _ in range(2):

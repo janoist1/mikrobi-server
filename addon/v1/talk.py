@@ -68,6 +68,9 @@ class Budgeted:
     def conversation(self) -> int:
         return self._talk.conversation
 
+    def forget(self) -> None:
+        self._talk.forget()
+
     def listen(self, wire: Wire, *, manual: bool) -> Turn[Segment] | Refused:
         if self._charged():
             return self._talk.listen(wire, manual=manual)

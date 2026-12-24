@@ -156,9 +156,9 @@ class Records:
     def forget(self, dead: Callable[[Record], bool]) -> None:
         self._by_sid = {sid: old for sid, old in self._by_sid.items() if not dead(old)}
 
-    def blank(self, scope: Scope) -> None:
+    def blank(self, ours: Callable[[Scope], bool]) -> None:
         self._by_sid = {
-            sid: old.blank() if old.scope == scope else old for sid, old in self._by_sid.items()
+            sid: old.blank() if ours(old.scope) else old for sid, old in self._by_sid.items()
         }
 
     def expire(self, now: int) -> None:

@@ -96,6 +96,8 @@ class Context:
         self._running: dict[Event, Task[Any]] = {}
         self._deletions = 0
         self.facts: list[Fact] = []
+        self.gone: Callable[[Place], None] = lambda place: None
+        """Called after each deletion for every robot whose turns or notes it may have reached."""
 
     @property
     def places(self) -> tuple[Place, ...]:
@@ -245,6 +247,8 @@ class Context:
                     await self._load_notes(place)
             self.facts = await self._store.run(self._house, last)
         finally:
+            for place in self._memories:
+                self.gone(place)
             gone()  # Again, for what was said or read meanwhile.
 
     # Turns and notes
@@ -253,30 +257,46 @@ class Context:
         """All of them, oldest first."""
         return await self._store.run(place, _notes)
 
+    async def change_note(self, place: Place, n: int, text: str) -> bool:
+        """Until its day is asked for again. False if there is no such note."""
+        row: dict[str, str | int | bytes] = {"text": _clean(text)}
+        found = await self._store.run(place, lambda rows: rows.update("notes", row, "n = ?", n))
+        await self._load_notes(place)
+        return found > 0
+
+    async def _delete[T](self, places: Iterable[Place], work: Coroutine[Any, Any, T]) -> T:
+        """Pre: the places are ours. Post: no prompt has what `work` deleted there."""
+        self._deletions += 1
+
+        async def run() -> T:
+            try:
+                return await work
+            finally:
+                for place in places:
+                    self.gone(place)
+                for place in places:
+                    await self._load_notes(place)
+
+        return await self._finish(run())
+
     async def delete_note(self, place: Place, n: int) -> bool:
         """It comes back only if the day is asked for again."""
-        self._deletions += 1
-        gone = await self._store.run(place, lambda rows: rows.delete("notes", "n = ?", n))
-        await self._load_notes(place)
-        return gone > 0
+        work = self._store.run(place, lambda rows: rows.delete("notes", "n = ?", n))
+        return await self._delete([place], work) > 0
 
     async def delete_turn(self, place: Place, day: str, id: str) -> bool:
         """False if that day has no such turn."""
-        self._deletions += 1
-        found = await self._memories[place].delete_turn(day, id)
-        await self._load_notes(place)
-        return found
+        return await self._delete([place], self._memories[place].delete_turn(day, id))
 
     async def delete_day(self, place: Place, day: str) -> None:
-        self._deletions += 1
-        await self._memories[place].delete_day(day)
-        await self._load_notes(place)
+        await self._delete([place], self._memories[place].delete_day(day))
 
     async def delete_everything(self) -> None:
-        self._deletions += 1
-        for place, memory in self._memories.items():
+        await self._delete(self.places, self._delete_everything())
+
+    async def _delete_everything(self) -> None:
+        for memory in self._memories.values():
             await memory.delete_all()
-            await self._load_notes(place)
         await self._asked.delete_all()
         await self._store.run(self._house, lambda rows: rows.delete("facts"))
         self.facts = []

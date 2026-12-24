@@ -7,6 +7,7 @@ from base64 import b64encode
 from collections.abc import Callable
 from datetime import datetime
 from hashlib import sha256
+from html import unescape
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -199,8 +200,8 @@ async def test_what_mikrobi_remembers(
         await noted(home, "h1d1", "2030-01-01", "Sárkányt rajzoltak.")
         await noted(home, "h2d1", "2030-01-01", "A szomszéd elutazott.")
         await parent.get("memory")
-        assert "alert('x')" in parent.shown and "<script" not in parent.text
-        assert "2030-01-01, Mikrobi Sárkányt rajzoltak." in parent.shown
+        assert "alert('x')" in unescape(parent.text) and "<script" not in parent.text
+        assert "2030-01-01, Mikrobi" in parent.shown and "Sárkányt rajzoltak." in parent.text
         assert "szomszéd" not in parent.text
 
 

@@ -182,7 +182,7 @@ class Owner:
         self._carried = blank(self._carried)
         if self._inherited is not None:
             self._inherited = blank(self._inherited)
-        self._owners._records.blank(self.scope)
+        self._owners._records.blank(lambda scope: scope == self.scope)
 
     def jobs(self, store: DurableJobs) -> JobPlan:
         """Compare with the offer only if it was accepted, otherwise rediscover everything."""
@@ -380,6 +380,13 @@ class Owners:
         self._forget_void()
         if failure is not None:
             raise failure
+
+    def forget(self, ours: Callable[[Scope], bool]) -> None:
+        """Owner.forget() for all these scopes, also if nobody is connected."""
+        for owner in self._live.values():
+            if ours(owner.scope):
+                owner.forget()
+        self._records.blank(ours)
 
     def lookup(self, scope: Scope, offer: Offer) -> bool:
         """The SV-019 port. Only the owner that claimed the scope can resume in it."""

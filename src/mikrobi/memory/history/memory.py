@@ -110,16 +110,19 @@ class Memory:
             self._today = day
             self._store.post(self._place, lambda rows: _archive(rows, limit))
 
-    def heard(self, id: str, answer: str, beside: int = 0) -> None:
-        """Pre: begun. Only the latest turn can still change, and none that was deleted."""
+    def heard(self, id: str, answer: str, beside: int = 0) -> bool:
+        """Pre: begun. Only the latest turn can still change. False if it was deleted."""
         turn = self._recent.get(id)
-        if turn is None or (turn.answer, turn.beside) == (answer, beside):
-            return
+        if turn is None:
+            return False
+        if (turn.answer, turn.beside) == (answer, beside):
+            return True
         self._recent[id] = SpokenTurn(id, turn.at_ms, turn.question, answer, beside)
         self._store.post(
             self._place,
             lambda rows: rows.update("turns", {"answer": answer, "beside": beside}, "id = ?", id),
         )
+        return True
 
     def recent(self) -> tuple[tuple[str, str], ...]:
         """Question and answer, oldest first. Before the latest RECENT ones only what is kept."""

@@ -1,14 +1,21 @@
 """The pages with what the family said and what Mikrobi remembers of it (SV-030).
 
+A deletion comes twice. The first POST shows what will be gone and changes nothing, the second one
+has `confirmed`. Context of SV-060 then does it, so the notes, the running conversation and a later
+reconnect lose the text too. A correction changes one fact or one note and nothing that was said.
+
 Each function gets a View, which is made for one request and has the robots of one household only,
 and the fields of the request. A robot, a day or a number that is not of that household is Missing.
 status.py decides who gets here.
 """
 
 from asyncio import to_thread
-from collections.abc import Mapping
+from collections.abc import Callable, Coroutine, Mapping
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
+from typing import Any
+from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
 from addon.supervisor.page import Html, hidden, joined, tag
@@ -20,7 +27,9 @@ from mikrobi.memory.history.memory import Memory, SpokenTurn
 from mikrobi.storage.store import Place
 
 FOUND = 50  # Turns that a search shows.
+DONE = {"deleted": "Törölve.", "changed": "Kijavítva."}
 type Fields = Mapping[str, str]
+type Deletion = Callable[[], Coroutine[Any, Any, object]]
 
 
 class Missing(Exception):
@@ -62,12 +71,28 @@ def clock(at_ms: int, form: str = "%H:%M") -> str:
     return datetime.fromtimestamp(at_ms / 1_000, ZoneInfo(ZONE)).strftime(form)
 
 
-def _turn(turn: SpokenTurn, day: str = "") -> Html:
+def _done(fields: Fields) -> list[Html]:
+    told = DONE.get(fields.get("done", ""))
+    return [tag("p", told, class_="notice")] if told else []
+
+
+def _delete(view: View, title: str, **what: str) -> Html:
+    return tag(
+        "form",
+        hidden(token=view.token, **what),
+        tag("button", title, class_="danger"),
+        method="post",
+        action="delete",
+    )
+
+
+def _turn(view: View, place: Place, day: str, turn: SpokenTurn, where: str = "") -> Html:
     return tag(
         "article",
-        tag("small", f"{day} {clock(turn.at_ms)}"),
+        tag("small", f"{where} {clock(turn.at_ms)}"),
         tag("p", tag("b", "Kérdés: "), turn.question),
         tag("p", tag("b", "Mikrobi: "), turn.answer or "(nem hallatszott)"),
+        _delete(view, "Törlés…", what="turn", robot=place.device, day=day, id=turn.id),
     )
 
 
@@ -87,7 +112,12 @@ async def conversations(view: View, fields: Fields) -> Html:
         ]
         choice = tag("label", "Robot ", tag("select", *robots, name="robot"))
         dates = [tag("option", date, value=date, selected=date == day) for date in days]
+        ends = [
+            _delete(view, "Az egész nap törlése…", what="day", robot=place.device, day=day),
+            _delete(view, "Minden törlése…", what="all"),
+        ]
         return joined(
+            *_done(fields),
             tag(
                 "form",
                 *([choice] if len(robots) > 1 else []),
@@ -98,7 +128,8 @@ async def conversations(view: View, fields: Fields) -> Html:
             ),
             _searching(view, ""),
             tag("h2", f"{view.names[place]}, {day}") if day else tag("p", "Még nincs beszélgetés."),
-            *(_turn(turn) for turn in turns),
+            *(_turn(view, place, day, turn) for turn in turns),
+            *(ends if day else ends[1:]),
         )
 
     return await to_thread(shown)  # A long day would hold up the voices of the robots.
@@ -125,36 +156,161 @@ async def search(view: View, fields: Fields) -> Html:
     def says(turn: SpokenTurn) -> bool:
         return any(words in " ".join(folded(text)) for text in (turn.question, turn.answer))
 
-    found: list[tuple[int, str, SpokenTurn]] = []
-    for place, name in view.names.items() if words else ():
+    found: list[tuple[int, Place, str, SpokenTurn]] = []
+    for place in view.context.places if words else ():
         memory, count = view.memories[place], 0
         for day in reversed(await memory.days()):
             turns = await memory.read(day, says)
-            found += [(turn.at_ms, f"{name}, {day}", turn) for turn in turns]
+            found += [(turn.at_ms, place, day, turn) for turn in turns]
             if (count := count + len(turns)) > FOUND:
                 break
     found.sort(key=lambda hit: hit[0], reverse=True)
     told = f"{len(found)} találat" if len(found) <= FOUND else f"A legújabb {FOUND} találat"
-    hits = (_turn(turn, where) for _, where, turn in found[:FOUND])
+    hits = (
+        _turn(view, place, day, turn, f"{view.names[place]}, {day}")
+        for _, place, day, turn in found[:FOUND]
+    )
     return joined(_searching(view, asked), tag("h2", told), *hits)
 
 
+def _item(view: View, where: str, text: str, **what: str) -> Html:
+    """A fact or a note, with its correction. Both buttons send the same form."""
+    return tag(
+        "article",
+        tag(
+            "form",
+            hidden(token=view.token, **what),
+            tag("label", tag("small", where), tag("input", type="text", name="text", value=text)),
+            tag(
+                "p",
+                tag("button", "Javítás"),
+                tag("button", "Törlés…", class_="danger", formaction="delete"),
+                class_="row",
+            ),
+            method="post",
+            action="change",
+        ),
+    )
+
+
 async def memory(view: View, fields: Fields) -> Html:
-    facts = [
-        tag("article", tag("small", fact.day), tag("p", fact.text)) for fact in view.context.facts
-    ]
-    parts = [
-        tag("h2", "Amit a család kért megjegyezni"),
-        *(facts or [tag("p", "Még semmit.")]),
-        tag("h2", "Rövid emlékek a napokról"),
-        tag("p", tag("small", "Ezeket a modell írta a beszélgetésekből, tévedhet.")),
-    ]
-    notes: list[tuple[str, str, Note]] = []
-    for place, name in view.names.items():
-        notes += [(note.day, name, note) for note in await view.context.notes(place)]
-    notes.sort(key=lambda row: row[0], reverse=True)
-    parts += [
-        tag("article", tag("small", f"{day}, {name}"), tag("p", note.text))
-        for day, name, note in notes
-    ]
-    return joined(*parts, *([] if notes else [tag("p", "Még egy sincs.")]))
+    facts = view.context.facts
+    notes: list[tuple[Place, Note]] = []
+    for place in view.context.places:
+        notes += [(place, note) for note in await view.context.notes(place)]
+    notes.sort(key=lambda row: row[1].day, reverse=True)
+
+    def shown() -> Html:
+        told = [_item(view, fact.day, fact.text, what="fact", n=str(fact.n)) for fact in facts]
+        written = [
+            _item(
+                view,
+                f"{note.day}, {view.names[place]}",
+                note.text,
+                what="note",
+                robot=place.device,
+                n=str(note.n),
+            )
+            for place, note in notes
+        ]
+        return joined(
+            *_done(fields),
+            tag("p", tag("small", "A javítás a korábbi beszélgetéseket nem írja át.")),
+            tag("h2", "Amit a család kért megjegyezni"),
+            *(told or [tag("p", "Még semmit.")]),
+            tag("h2", "Rövid emlékek a napokról"),
+            tag("p", tag("small", "Ezeket a modell írta a beszélgetésekből, tévedhet.")),
+            *(written or [tag("p", "Még egy sincs.")]),
+        )
+
+    return await to_thread(shown)
+
+
+def _number(fields: Fields) -> int:
+    text = fields.get("n", "")
+    if not (text.isascii() and text.isdigit() and len(text) < 16):
+        raise Missing
+    return int(text)
+
+
+async def change(view: View, fields: Fields) -> str:
+    """Rejected if the text is empty, too long or too much."""
+    number, text = _number(fields), fields.get("text", "")
+    match fields.get("what"):
+        case "fact":
+            found = await view.context.change(number, text)
+        case "note":
+            found = await view.context.change_note(view.place(fields), number, text)
+        case _:
+            raise Missing
+    if not found:
+        raise Missing
+    return "memory?done=changed"
+
+
+async def delete(view: View, fields: Fields) -> Html | str:
+    told, back, work = await _deletion(view, fields)
+    if fields.get("confirmed") == "yes":
+        await work()
+        return f"{back}{'&' if '?' in back else '?'}done=deleted"
+    kept = {name: fields[name] for name in ("what", "robot", "day", "id", "n") if name in fields}
+    return joined(
+        tag("h2", "Biztosan törlöd?"),
+        *(tag("p", line) for line in told),
+        tag("p", "Ezt nem lehet visszavonni."),
+        _delete(view, "Igen, végleg törlöm", confirmed="yes", **kept),
+        tag("p", tag("a", "Mégsem", href=back)),
+    )
+
+
+async def _deletion(view: View, fields: Fields) -> tuple[list[str], str, Deletion]:
+    """What will be gone, the page to go on with, and the work. Missing if there is no such thing."""
+    context, day = view.context, fields.get("day", "")
+    match fields.get("what"):
+        case "all":
+            count = 0
+            for memory in (view.memories[place] for place in context.places):
+                count += sum([len(await memory.read(day)) for day in await memory.days()])
+            told = [
+                f"Minden beszélgetés ({count} forduló), minden rövid emlék és mind a "
+                f"{len(context.facts)} megjegyzett dolog, a család összes robotjánál."
+            ]
+            return told, "conversations", context.delete_everything
+        case "fact":
+            number = _number(fields)
+            facts = [fact.text for fact in context.facts if fact.n == number]
+            if not facts:
+                raise Missing
+            reach = await context.reach(facts[0])
+            told = [
+                f"„{facts[0]}”",
+                f"Vele törlődik minden, ami ugyanezt mondja: {reach.turns} forduló és "
+                f"{reach.notes} rövid emlék.",
+            ]
+            return told, "memory", partial(context.delete_fact, number)
+    place = view.place(fields)
+    notes = await context.notes(place)
+    if fields.get("what") == "note":
+        number = _number(fields)
+        texts = [note.text for note in notes if note.n == number]
+        if not texts:
+            raise Missing
+        return [f"„{texts[0]}”"], "memory", partial(context.delete_note, place, number)
+    turns = await view.memories[place].read(day)
+    work: Deletion
+    match fields.get("what"):
+        case "turn":
+            id = fields.get("id", "")
+            turns = [turn for turn in turns if turn.id == id]
+            told = [f"„{turn.question}”" for turn in turns]
+            work = partial(context.delete_turn, place, day, id)
+        case "day":
+            told = [f"{view.names[place]}, {day}: {len(turns)} forduló."]
+            work = partial(context.delete_day, place, day)
+        case _:
+            raise Missing
+    if not turns:
+        raise Missing
+    beside = f"A nap rövid emlékei is törlődnek: {sum(note.day == day for note in notes)}."
+    back = f"conversations?{urlencode({'robot': place.device, 'day': day})}"
+    return [*told, beside], back, work

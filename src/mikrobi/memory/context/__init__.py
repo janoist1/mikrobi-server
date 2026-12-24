@@ -8,6 +8,8 @@
     await context.reach(text)            # how many turns and notes say it
     await context.digest(ask)            # make the notes of one finished day, if one is due
     await context.again(place, day)      # have the notes of that day made anew
+    await context.change_note(place, n, text)   # delete_note, delete_turn, delete_day, delete_everything
+    context.gone = forget                # told of each robot after a deletion, for its conversation
 
     command = commands(context, forgot)  # "jegyezd meg, hogy ...", "felejtsd el, hogy ..."
     command(text)                        # None, or the work that ends with what to say
@@ -48,5 +50,6 @@ Deletion
     A statement in quite other words, or one that several turns make only together, is not found.
     Every deletion of turns also reaches the last tale that SV-027 keeps in memory. Deleting
     everything also deletes the solutions of the riddles that the household had.
-    A fact is corrected with change(), which deletes nothing else.
+    A fact is corrected with change() and a note with change_note(). They delete nothing else.
+    A deletion that has begun ends, also if its caller is cancelled. settled() waits for it.
 """

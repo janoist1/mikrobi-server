@@ -32,6 +32,11 @@ class Families:
         """None if nothing is stored."""
         return self._contexts.get(household)
 
+    def follow(self, gone: Callable[[Place], None]) -> None:
+        """`gone` is called when something of that robot was deleted."""
+        for context in self._contexts.values():
+            context.gone = gone
+
     def spoken(self) -> None:
         self._spoken_at = self._clock.now
 

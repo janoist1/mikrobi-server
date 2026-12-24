@@ -3,7 +3,7 @@
     memory = await remembered(store, place, zone, utc_ms, kept)    # one per place and store
 
     memory.begin(id, question)            # a new turn. The id is unique for ever
-    memory.heard(id, answer, beside)      # all that was really played of it so far
+    memory.heard(id, answer, beside)      # all that was really played of it so far. False if deleted
     memory.recent()                       # question and answer of the latest turns, for a prompt
     memory.own()                          # the same without what tells of a device
 

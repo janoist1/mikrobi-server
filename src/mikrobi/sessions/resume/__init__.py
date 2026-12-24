@@ -69,6 +69,7 @@ the offer counts. Call it before or in the step in which the turn's end is commi
 
 forget() blanks all text of the scope up to now, in this session and in every record, also for
 an offer below a mark and also after the end. The turns stay, so an offer is still accepted.
+owners.forget(ours) does it for every scope that `ours` names, connected or not.
 
 follow(present) dates the record. present() gives the activity of the live conversation,
 and a new object once that one has ended. The text of a record is as old as the last
