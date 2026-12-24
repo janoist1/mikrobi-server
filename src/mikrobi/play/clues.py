@@ -5,12 +5,14 @@ A guessed word begins with one clue given, a riddle with none, and a quiz has no
 
 from dataclasses import dataclass
 
-from mikrobi.language.hu import play as lang
+from mikrobi.language import pack
 from mikrobi.language.request import is_request
 from mikrobi.language.text import folded, words
 from mikrobi.play.answer import Answer, Verdict, begins, check
 from mikrobi.play.mode import Ask, Note, Outcome, View, Waiting
 from mikrobi.play.speech import finished
+
+lang = pack.play
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

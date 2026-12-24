@@ -4,8 +4,9 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from mikrobi.language import pack
-from mikrobi.language.hu import play as lang
 from mikrobi.language.text import Words, words
+
+lang = pack.play
 
 LONGEST = 300
 """Characters. Nobody needs more for a move, and so every check stays cheap."""
