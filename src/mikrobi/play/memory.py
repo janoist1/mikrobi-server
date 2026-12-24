@@ -9,8 +9,8 @@ from enum import StrEnum
 
 from mikrobi.language.hu import play as lang
 from mikrobi.language.text import Words
-from mikrobi.play.mode import Outcome, Source, View
-from mikrobi.play.speech import Said, settle
+from mikrobi.play.mode import Ask, Note, Outcome, Source, View, Waiting
+from mikrobi.play.speech import Said, finished, settle
 
 
 def said(text: str, count: int) -> Said[tuple[int, ...]]:
@@ -86,6 +86,31 @@ class Memory:
         row = 3 if len(self.cards) == 6 else 4
         shown = [card if at in up else str(at + 1) for at, card in enumerate(self.cards)]
         return tuple(tuple(shown[at : at + row]) for at in range(0, len(shown), row))
+
+    @property
+    def waits(self) -> Waiting | None:
+        return None if self.over else Waiting.MOVE
+
+    def heard(self, text: str) -> tuple["Memory", Outcome | Note | None]:
+        named = said(text, len(self.cards))
+        among = meant(named)
+        if self.over or among is None:
+            return self, None
+        if named.left:  # One number stands in many a sentence, two are seldom chance.
+            return self, Note(Ask.JUDGE, among) if len(among) == 2 else None
+        if not among or len(self.waiting + self.adds(among)) > 2:
+            return self, Note(Ask.WHICH, among)
+        return self.turn(among)
+
+    def complete(self, text: str) -> bool:
+        among = cards(text, len(self.cards)) or ()
+        return not self.over and len(self.waiting + self.adds(among)) == 2 and finished(text)
+
+    def right(self, text: str) -> bool:
+        return False
+
+    def keeps(self, text: str) -> bool:
+        return False
 
     def adds(self, named: tuple[int, ...]) -> tuple[int, ...]:
         """What `named` turns up beside the card that waits."""

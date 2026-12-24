@@ -34,7 +34,7 @@ def test_exactly_one_cell(text: str, cell: str) -> None:
         ("a jobb sarokba", "C1 C3"), ("a középső sorba", "A2 B2 C2"),
         ("Tedd be egy sarokba!", "A1 C1 A3 C3"), ("fent jobbra, nem, lent", "A3 B3 C3"),
         ("B2 és C3", "B2 C3"), ("B2 vagy B3", "B2 B3"), ("fent jobbra vagy balra", ""),
-        ("fent lent", ""), ("a középső sarokba", ""), ("ne a B2-re", ""),
+        ("fent lent", ""), ("nem a sorba", ""), ("fent középen balra", ""), ("a középső sarokba", ""), ("ne a B2-re", ""),
         ("B2, nem", ""), ("B2! Mégse!", ""), ("B2 vagy", ""), ("B2...", ""),
     ],
 )  # fmt: skip

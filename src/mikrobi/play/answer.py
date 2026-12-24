@@ -68,6 +68,13 @@ def check(text: str, answer: Answer) -> Verdict | None:
     return reader.judge(said)
 
 
+def begins(text: str, answer: Answer) -> bool:
+    """Whether the text is one word that a known answer begins with, as "stop" does a stop sign."""
+    said = words(text)
+    forms = answer.right + answer.wrong
+    return len(said) == 1 and any(" ".join(_core(form)).startswith(said) for form in forms)
+
+
 class _Reader:
     def __init__(self, answer: Answer) -> None:
         forms = [(0, _core(form)) for form in answer.right]
