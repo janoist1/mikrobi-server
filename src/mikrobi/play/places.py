@@ -1,8 +1,10 @@
 """The place on a board of three by three that a child names. The package tells the source."""
 
-from mikrobi.language.hu import play as lang
+from mikrobi.language import pack
 from mikrobi.language.text import Words
 from mikrobi.play.speech import Said, settle
+
+lang = pack.play
 
 type Marks = frozenset[str]
 """What was said of the place, as `places` of the language gives it."""

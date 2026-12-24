@@ -7,10 +7,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 
-from mikrobi.language.hu import play as lang
+from mikrobi.language import pack
 from mikrobi.language.text import Words, words
 from mikrobi.play.mode import Ask, Note, Outcome, Source, View, Waiting
 from mikrobi.play.speech import Said, finished, settle
+
+lang = pack.play
 
 
 def said(text: str, count: int) -> Said[tuple[int, ...]]:

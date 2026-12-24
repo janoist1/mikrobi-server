@@ -12,9 +12,10 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from mikrobi.language import pack
-from mikrobi.language.hu import play as lang
 from mikrobi.language.text import Words, words
 from mikrobi.play.speech import Said, settle
+
+lang = pack.play
 
 SHORT = 3
 """Unknown words that may still be an answer in other words. More of them are a talk."""
