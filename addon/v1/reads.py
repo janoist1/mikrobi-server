@@ -156,14 +156,14 @@ class Desk:
             return None
         return hearing(loads(result.data))
 
-    async def tune(self, revision: int, change: tuple[str, int] | None) -> Tuned | None:
-        """One new value, or all those of the image. None if the robot did not confirm it."""
+    async def tune(self, revision: int, change: tuple[str, int] | None) -> Tuned | Code:
+        """One new value, or all those of the image. A code if the robot did not confirm it."""
         what: dict[str, object] = {"factory": True}
         if change is not None:
             what = {"name": change[0], "value": change[1]}
         result = await self._answer(AUDIO_SET.name, dumps(what | {"revision": revision}))
         if result.status is not Code.OK or result.data is None:
-            return None
+            return result.refusal or result.status
         return Tuned(loads(result.data)["waits"])
 
     async def _read(self, name: str) -> Result:

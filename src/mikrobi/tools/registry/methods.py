@@ -44,7 +44,7 @@ class Method:
         """
         status, data = answer.get("status"), answer.get("data", {})
         if status in ("failed", "busy", "denied", "invalid"):
-            return Result(Code.FAILED)
+            return Result(Code.FAILED, refusal=Code(str(status)) if status != "failed" else None)
         if status == "unknown":
             return Result(Code.UNKNOWN if self.mutates else Code.FAILED)
         if not isinstance(data, dict):

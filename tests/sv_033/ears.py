@@ -27,7 +27,8 @@ class Ears:
     )
     revision: int = 7
     talks: bool = False
-    obeys: bool = True
+    refuses: str | None = None
+    """The status of every change, without any effect."""
     silent: set[str] = field(default_factory=set)
     """The calls whose answer gets lost."""
 
@@ -49,7 +50,9 @@ class Ears:
         if call["name"] == "audio.get":
             data: dict[str, Any] = {"revision": self.revision, "values": self.knobs}
             return {"status": "ok", "data": data}
-        if not self.obeys or args["revision"] != self.revision:
+        if self.refuses:
+            return {"status": self.refuses}
+        if args["revision"] != self.revision:
             return {"status": "invalid"}
         data = {"waits": self.talks}
         for found in self.knobs:

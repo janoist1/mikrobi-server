@@ -41,7 +41,7 @@ They are read at each start, so a change needs a restart. What is wrong is told 
 - **Amire emlékszik**: the facts and the notes on days. Each can be corrected or deleted.
 - **Hallás**: how a robot listens. Each value shows what is in force, what the image has and what is possible, with a sentence on higher and lower. **Mentés** sets one, **Gyári értékek** all of them.
 
-A new value counts from the end of the present conversation, and only until the robot restarts. Neither the robot nor the server stores it, so note a value that works. Change one at a time and by two or three steps. The page does not show how loud the last question was, because the robot does not report it.
+A new value counts from the end of the present reply, also in a conversation that goes on, and only until the robot restarts. Neither the robot nor the server stores it, so note a value that works. At most 64 changes fit in 15 minutes, the volume included. After that the page says so, and a restart of the robot brings the factory values back at once. Change one at a time and by two or three steps. The page does not show how loud the last question was, because the robot does not report it.
 
 The last three are closed for everybody until an administrator writes the ID of a user into `page_users`. The page shows a user's own ID when it refuses, so: open **Beszélgetések**, copy the ID, save it in the options, restart the add-on. Home Assistant hides the panel from others, but it lets any signed-in user open an ingress and does not tell the add-on who is an administrator.
 

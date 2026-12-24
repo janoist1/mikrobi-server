@@ -14,6 +14,7 @@ from addon.supervisor.page import Html, hidden, joined, tag
 from addon.v1.reads import Desk
 from mikrobi.storage.store import Place
 from mikrobi.tools.registry.methods import AUDIO_GET, AUDIO_SET
+from mikrobi.tools.registry.types import Code
 from mikrobi.tools.robot.hearing import Hearing, Knob
 
 UNITS = {"percent": "%", "ms": " ms", "permille": " ezrelék"}
@@ -45,9 +46,11 @@ WORDS = {
 }
 DONE = {
     "saved": "Elmentve, a robot már így figyel.",
-    "waits": "A robot éppen beszélget. A változás a beszélgetés végén lép életbe.",
+    "waits": "A robot éppen beszélget. A változás a mostani válasza után lép életbe.",
     "wrong": "Ez az érték nem jó, ezért semmi sem változott. A határok az értékek mellett vannak.",
     "stale": "Közben megváltozott valami, ezért ezt nem mentettem el. Itt vannak a mostani értékek.",
+    "busy": "Az utóbbi negyedórában túl sok változás volt, ezért ezt most nem mentettem el. "
+    "Próbáld újra néhány perc múlva. A robot újraindítása is visszahozza a gyári értékeket.",
     "gone": "Nem sikerült elérni a robotot, ezért semmi sem változott.",
     "unsure": "A robot nem erősítette meg a változást. Itt az látszik, amit most mond magáról.",
 }
@@ -82,7 +85,7 @@ def _article(knob: Knob, common: Html) -> Html:
     title, meaning = WORDS[knob.name]
     now = f"Most: {_shown(knob, knob.value)}"
     if knob.wanted != knob.value:
-        now += f", a beszélgetés után: {_shown(knob, knob.wanted)}"
+        now += f", a mostani válasz után: {_shown(knob, knob.wanted)}"
     # A browser counts the steps from the lowest value. One of the image may lie between two.
     even = all((value - knob.low) % knob.step == 0 for value in (knob.wanted, knob.default))
     entry = tag(
@@ -182,6 +185,7 @@ async def _change(view: View, place: Place, fields: Fields) -> str:
             return "wrong"
         wanted = knob.name, value
     tuned = await desk.tune(found.revision, wanted)
-    if tuned is None:
-        return "unsure"
+    if isinstance(tuned, Code):
+        # What was allowed a moment ago is invalid only if something has changed since the read.
+        return {Code.BUSY: "busy", Code.INVALID: "stale"}.get(tuned, "unsure")
     return "waits" if tuned.waits else "saved"

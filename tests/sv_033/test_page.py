@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 
 from addon.supervisor.hearing import DONE, UNTIL, WORDS
+from mikrobi.tools.registry.registry import CAPACITY
+from mikrobi.tools.robot.hearing import Tuned
 from tests.integration.v1.rig import SECOND, Tls
 from tests.integration.v1.test_talk import turn
 from tests.pr_030.private import until
@@ -132,10 +134,41 @@ async def test_an_old_page_overwrites_nothing(
         shown = await save(home, "speech_gain", 600)
         assert DONE["stale"] in shown and "Most: 400 ms" in shown
         assert ears.values == [300, 400, 853]
-        # It may also change between our read and our change. Then the robot refuses.
-        ears.obeys = False
+
+
+@pytest.mark.parametrize(
+    ("status", "told"),
+    [("invalid", "stale"), ("busy", "busy"), ("failed", "unsure"), ("unknown", "unsure")],
+)
+async def test_a_refusal_of_the_robot_has_its_reason(
+    status: str,
+    told: str,
+    loopback_tls: Tls,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Invalid: the value was good a moment ago, so the robot has changed after our read."""
+    async with living(loopback_tls, monkeypatch, tmp_path / "data") as home:
+        ears = await listening(home.room)
+        await home.parent.get("hearing")
+        ears.refuses = status
         shown = await save(home, "speech_gain", 600)
-        assert DONE["unsure"] in shown and "Most: 300%" in shown
+        assert DONE[told] in shown and "Most: 300%" in shown
+
+
+async def test_too_many_changes_are_told_as_such(
+    loopback_tls: Tls, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """This server has no place for another change, so the robot is not even asked."""
+    async with living(loopback_tls, monkeypatch, tmp_path / "data") as home:
+        ears = await listening(home.room)
+        desk = home.room.served(ears.robot).desk
+        assert desk is not None
+        for number in range(CAPACITY):
+            assert isinstance(await desk.tune(ears.revision, ("hold", 300 + number % 2)), Tuned)
+        await home.parent.get("hearing")
+        assert DONE["busy"] in await save(home, "hold", 400)
+        assert len(ears.changes) == CAPACITY and ears.values[1] == 301
 
 
 async def test_during_a_turn_the_page_tells_both_values(
@@ -147,7 +180,7 @@ async def test_during_a_turn_the_page_tells_both_values(
         await home.parent.get("hearing")
         shown = await save(home, "hold", 400)
         assert DONE["waits"] in shown
-        assert "Most: 200 ms, a beszélgetés után: 400 ms" in shown
+        assert "Most: 200 ms, a mostani válasz után: 400 ms" in shown
         ears.rest()
         await home.parent.get("hearing")
         assert "Most: 400 ms" in home.parent.shown and "után:" not in home.parent.shown

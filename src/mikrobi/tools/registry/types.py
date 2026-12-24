@@ -43,3 +43,5 @@ class Result(Redacted):
 
     status: Code
     data: str | None = None
+    refusal: Code | None = None
+    """Why the device did not run a call that has FAILED, if it said so."""
