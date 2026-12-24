@@ -2,6 +2,7 @@
 
 import pytest
 
+from mikrobi.language import pack
 from mikrobi.tools.home import speech
 from mikrobi.tools.home.devices import Device, Kind, devices, named
 from mikrobi.tools.home.speech import State, Step
@@ -34,7 +35,7 @@ SENSOR = device(Kind.SENSOR, "páratartalom")
     ],
 )
 def test_numbers(value: float, said: str) -> None:
-    assert speech.spoken_number(value) == said
+    assert pack.numbers.spoken_number(value) == said
 
 
 @pytest.mark.parametrize(
@@ -51,7 +52,7 @@ def test_numbers(value: float, said: str) -> None:
     ],
 )
 def test_the_accusative(name: str, said: str) -> None:
-    assert speech.accusative(name) == said
+    assert pack.grammar.accusative(name) == said
 
 
 @pytest.mark.parametrize(

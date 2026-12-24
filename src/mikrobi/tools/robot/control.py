@@ -5,23 +5,9 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from mikrobi.dialogue.turn.ports import Command, GoOn
+from mikrobi.language import pack
 
-from .speech import (
-    FAILED,
-    HAND_BATTERY,
-    HAND_VOLUME,
-    SILENT,
-    UNMEASURED,
-    Battery,
-    Request,
-    Volume,
-    changed,
-    charge,
-    find,
-    goes_on,
-    loudness,
-    same,
-)
+from .speech import Battery, Request, Volume, find, goes_on, same
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,16 +35,16 @@ def commands(hands: Callable[[], Hands | None]) -> Command:
     async def obey(asked: Request, then: str) -> str | GoOn:
         robot = hands()
         if robot is None or not robot.can("volume" if isinstance(asked, Volume) else "status"):
-            return HAND_BATTERY if isinstance(asked, Battery) else HAND_VOLUME
+            return pack.robot.HAND_BATTERY if isinstance(asked, Battery) else pack.robot.HAND_VOLUME
         state = await robot.state()
         if state is None:
-            return FAILED if isinstance(asked, Volume) else SILENT
+            return pack.robot.FAILED if isinstance(asked, Volume) else pack.robot.SILENT
         if isinstance(asked, Battery):
             if state.battery is None:
-                return UNMEASURED
-            return charge(state.battery, state.charging)
+                return pack.robot.UNMEASURED
+            return pack.robot.charge(state.battery, state.charging)
         if not isinstance(asked, Volume):
-            return loudness(state.level)
+            return pack.robot.loudness(state.level)
         level = asked.target(state.level)
         if level == state.level:
             return GoOn(then, same(level))
@@ -67,8 +53,8 @@ def commands(hands: Callable[[], Hands | None]) -> Command:
             state = await robot.state()
             now = level if state is not None and state.level == level else None
         if now is None:
-            return FAILED
-        return GoOn(then, changed(now))
+            return pack.robot.FAILED
+        return GoOn(then, pack.robot.changed(now))
 
     def command(text: str) -> Coroutine[Any, Any, str | GoOn] | None:
         asked = find(text)

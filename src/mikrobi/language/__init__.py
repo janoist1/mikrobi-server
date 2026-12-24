@@ -16,6 +16,9 @@ at d1aba69bfca30668470611f6495ef3b90a7ada32 (provenance records endpoint-rules a
 dialogue-exit-rules). Modified for Mikrobi, as media/endpoint/kind.py and dialogue/turn/intent.py
 tell. hu/tale.py and hu/tempo.py contain those of core/utils/story_mode.py at the same revision
 (record story-policy), modified as dialogue/story/__init__.py tells.
+From the same revision hu/numbers.py, hu/grammar.py and hu/home.py have parts of
+plugins_func/functions/home_control_core.py (home-control-formatting), modified as
+tools/home/speech.py tells, and hu/segments.py of core/providers/tts/base.py (tts-segmentation).
 
 MIT License
 

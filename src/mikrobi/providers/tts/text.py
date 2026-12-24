@@ -1,6 +1,8 @@
-"""Hungarian segmentation and SSML. No I/O. Ported in part, see the package notice."""
+"""Segmentation and SSML. No I/O. Ported in part, see the package notice."""
 
 from dataclasses import dataclass
+
+from mikrobi.language import pack
 
 # A character is at most four UTF-8 bytes, so this also keeps a segment in 2,048 bytes.
 MAX_CHARS = 500
@@ -13,20 +15,6 @@ QUOTE_MAX = 200  # An unclosed quote or bracket cannot hold back sentences for l
 TERMINATORS = ("!", "?", "…", "..")
 OPENERS = "„“”\"'»«(["
 CLOSERS = "“”\"'’»«)]*_`"
-# Never end a segment on these words, and expect an ordinal after them.
-FUNCTION_WORDS = frozenset(
-    "a az egy és s meg hogy de mert vagy ha is nem már még csak the ez az e".split()
-)
-MONTHS = frozenset(
-    "január február március április május június július augusztus szeptember október "
-    "november december jan febr feb márc már ápr máj jún júl aug szept okt nov dec".split()
-)
-# A dot after these belongs to the word, whatever follows.
-ABBREVIATIONS = frozenset(
-    "dr ifj id özv prof mr mrs ms sz szt st kb ún pl ill vö ld tel u br gr kr bp krt ker "
-    "hiv ua uő évf ezr alez szds őrm kft bt zrt nyrt kkt".split()
-)
-BEFORE_NUMBER = MONTHS | {"max", "min", "old", "bek", "em", "fsz"}
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -46,18 +34,21 @@ def _bare(word: str) -> str:
 def _dot_ends(stem: str, before: str, after: str) -> bool:
     """Decide on `stem.` followed by a space and a character that is not lowercase."""
     if stem[-1:].isdigit():
-        # Years, dates and ordinals: '2026. 12. 5.', '1. Lépés', 'Az 1. Magyar', 'és 2. Béla'.
+        # Years, dates and ordinals: '2026. 12. 5.', '1. Step', 'The 1. Name', 'and 2. Name'.
         year = len(stem) == 4 and stem.isdigit()
-        ordinal = not before or before.endswith(".") or _bare(before) in FUNCTION_WORDS
+        ordinal = (
+            not before or before.endswith(".") or _bare(before) in pack.segments.FUNCTION_WORDS
+        )
         return after.isupper() and not year and not ordinal
     last = stem.rpartition(".")[2]
     if last and not last.strip("IVXLC"):
-        return False  # 'XIV. Lajos'
+        return False  # 'XIV. Name'
     last = last.casefold()
     if len(last) == 1 and last.isalpha():
-        # Initials and 'u. 5.', but 'ő' and 'ó' are words.
-        return last in "őó" and not after.isdigit()
-    return last not in ABBREVIATIONS and not (after.isdigit() and last in BEFORE_NUMBER)
+        return last in pack.segments.LETTER_WORDS and not after.isdigit()
+    return last not in pack.segments.ABBREVIATIONS and not (
+        after.isdigit() and last in pack.segments.BEFORE_NUMBER
+    )
 
 
 def ends_sentence(text: str, after: str) -> bool:
@@ -77,7 +68,7 @@ def ends_sentence(text: str, after: str) -> bool:
 
 
 def _dash(text: str) -> int | None:
-    """Where a lone dash with no word after it yet starts: 'Gyere! – mondta', '- alma', '-5'."""
+    """Where a lone dash with no word after it yet starts: 'Come! – she said', '- item', '-5'."""
     at = len(text.rstrip()) - 1
     lone = at >= 0 and text[at] in "-–—" and (at == 0 or text[at - 1].isspace())
     return at if lone else None
@@ -97,7 +88,7 @@ def _pauses(text: str, after: str, minimum: int) -> bool:
     head = text.rstrip().rstrip(CLOSERS)
     if len(head) <= minimum or head[-1] not in ",;:":
         return False
-    # '3, 5 és 7' stays whole, but numbers take long to say, so a long list does not.
+    # '3, 5 and 7' stays whole, but numbers take long to say, so a long list does not.
     return len(head) >= LIST_MAX or not (head[-2].isdigit() and after.isdigit())
 
 
@@ -106,7 +97,7 @@ def _splittable(text: str, after: str) -> bool:
     word = text.split()[-1].strip(OPENERS + CLOSERS)
     return (
         word[-1:].isalpha()
-        and _bare(word) not in FUNCTION_WORDS | MONTHS
+        and _bare(word) not in pack.segments.FUNCTION_WORDS | pack.segments.MONTHS
         and not (word[0].isupper() and after.isupper())
     )
 
@@ -191,7 +182,7 @@ class Segmenter:
             self._safe = len(text)
 
     def _track(self, char: str) -> None:
-        """Hungarian „…” and the mixtures models produce, tracked across cuts."""
+        """„…” and the mixtures models produce, tracked across cuts."""
         before = self._text[-2:-1]
         if (char == "(" and before in (":", ";")) or (
             char == '"' and before.isdigit() and not self._quote
@@ -257,12 +248,12 @@ def clean(raw: str) -> tuple[str, str | None]:
     )
     words = text.split()
     if words and not words[0].strip("#>-–•*"):
-        del words[0]  # Heading or bullet. '-5 fok' keeps its sign.
+        del words[0]  # Heading or bullet. '-5' keeps its sign.
     return " ".join(words), emoji
 
 
 def pronounce(text: str, words: tuple[tuple[str, str], ...]) -> str:
-    """Replace the longest entry at each word start, once. Hungarian suffixes stay."""
+    """Replace the longest entry at each word start, once. Suffixes stay."""
     entries = sorted(words, key=lambda entry: -len(entry[0]))
     result: list[str] = []
     at = 0
@@ -322,9 +313,10 @@ def ssml(segment: Segment, voice: Voice, style: Style) -> str:
         body = f"<prosody rate='{rate:+d}%' pitch='{voice.pitch:+d}%'>{body}</prosody>"
     if segment.sentence_end and style.pause_ms:
         body += f"<break time='{style.pause_ms}ms'/>"
-    if not voice.name.lower().startswith("hu-hu-"):  # A multilingual voice.
-        body = f"<lang xml:lang='hu-HU'>{body}</lang>"
+    if not voice.name.lower().startswith(f"{pack.LOCALE.lower()}-"):  # A multilingual voice.
+        body = f"<lang xml:lang='{pack.LOCALE}'>{body}</lang>"
     return (
-        "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='hu-HU'>"
+        "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' "
+        f"xml:lang='{pack.LOCALE}'>"
         f"<voice name='{voice.name}'>{body}</voice></speak>"
     )

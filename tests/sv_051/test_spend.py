@@ -13,6 +13,7 @@ from addon.supervisor import spend
 from addon.supervisor.spend import DIGESTS, EURO, KEPT, NOTICE, NOTICES, TURN, Day, Notes, price
 from mikrobi.identity.admission import Admission
 from mikrobi.identity.principals import DemoPrincipal
+from mikrobi.language import pack
 from mikrobi.providers.gateway.stream import ATTEMPT_UNITS, MAX_TOKENS, TALE_TOKENS, TALE_UNITS
 from tests.pr_030.private import until
 
@@ -71,9 +72,9 @@ def test_nothing_goes_beyond_the_limit(wall: Wall) -> None:
         pass
     assert day.account.spent <= day.limit - NOTICES * NOTICE
     for _ in range(NOTICES):
-        assert day.notice() == spend.SPENT
-        assert day.synthesize(SENDS * len(spend.SPENT))
-    assert day.notice() is None and not day.synthesize(SENDS * len(spend.SPENT))
+        assert day.notice() == pack.notices.SPENT
+        assert day.synthesize(SENDS * len(pack.notices.SPENT))
+    assert day.notice() is None and not day.synthesize(SENDS * len(pack.notices.SPENT))
     assert day.account.spent <= day.limit
 
 
@@ -90,7 +91,7 @@ def test_our_own_turns_go_on_within_the_limit(wall: Wall) -> None:
         # The longest upload, sent twice, and the longest answer that can be said again.
         assert day.recognize(SECOND_OF_SPEECH * 60) and day.synthesize(SENDS * 2_300)
     assert turns >= 1 and day.account.spent <= day.limit - NOTICES * NOTICE
-    assert day.notice() == spend.SPENT
+    assert day.notice() == pack.notices.SPENT
 
 
 def test_a_turn_that_has_listened_may_still_ask(wall: Wall) -> None:
@@ -119,7 +120,7 @@ def test_the_number_of_turns_is_a_limit_too(wall: Wall) -> None:
     for _ in range(2):
         assert not day.over
         day.start_turn()
-    assert day.over and day.closed and day.notice() == spend.SPENT
+    assert day.over and day.closed and day.notice() == pack.notices.SPENT
 
 
 def test_a_turn_refused_while_the_model_rests_does_not_count(wall: Wall) -> None:
@@ -129,13 +130,13 @@ def test_a_turn_refused_while_the_model_rests_does_not_count(wall: Wall) -> None
     for _ in range(5):
         assert not day.closed
         day.start_turn()
-        assert day.recognize(SECOND_OF_SPEECH) and day.refused() == spend.DOWN
+        assert day.recognize(SECOND_OF_SPEECH) and day.refused() == pack.notices.DOWN
     assert (
         day.account.turns == 0 and day.account.spent == 5 * len(SECOND_OF_SPEECH) * spend.PER_BYTE
     )
     day.start_turn()
     wall.at += timedelta(days=1)
-    assert day.refused() == spend.DOWN and day.account.turns == 0, "it began yesterday"
+    assert day.refused() == pack.notices.DOWN and day.account.turns == 0, "it began yesterday"
 
 
 def test_a_turn_refused_for_the_money_counts(wall: Wall) -> None:
@@ -143,7 +144,7 @@ def test_a_turn_refused_for_the_money_counts(wall: Wall) -> None:
     while day.left >= spend.ANSWER:
         assert day.synthesize(100)
     day.start_turn()
-    assert day.refused() == spend.SPENT and day.account.turns == 1
+    assert day.refused() == pack.notices.SPENT and day.account.turns == 1
 
 
 def test_the_next_day_starts_at_midnight_in_budapest(wall: Wall) -> None:
@@ -215,7 +216,7 @@ async def test_an_unreadable_file_is_a_day_without_money(
     file = tmp_path / "spend.json"
     file.write_text(text)
     async with spend.opened_day(file, 1, 9, wall) as day:
-        assert day.over and day.notice() == spend.SPENT
+        assert day.over and day.notice() == pack.notices.SPENT
         wall.at = datetime(2026, 1, 11, 12, tzinfo=UTC)
         assert not day.over
     assert said[0] == {"event": "spend_unreadable"}
@@ -236,7 +237,7 @@ async def test_no_turn_starts_while_the_file_cannot_be_written(
         monkeypatch.setattr(spend, "_save", full)
         day.start_turn()
         await until(lambda: day.broken)
-        assert day.over and day.closed and day.notice() == spend.BROKEN
+        assert day.over and day.closed and day.notice() == pack.notices.BROKEN
         monkeypatch.setattr(spend, "_save", save)
         await until(lambda: not day.over)
     assert [line["event"] for line in said].count("spend_failed") == 1
@@ -288,10 +289,10 @@ def test_a_model_that_does_not_work_is_not_a_spent_day(
         day.answered(ok)
         assert not day.over, "too early, or an answer did not count"
     day.answered(False)
-    assert day.over and day.resting and day.notice() == spend.DOWN
+    assert day.over and day.resting and day.notice() == pack.notices.DOWN
     assert not day.closed and not day.may_ask
     assert day.account.notices == 0, "it took the notice of the limit"
-    assert day.synthesize(SENDS * len(spend.DOWN))
+    assert day.synthesize(SENDS * len(pack.notices.DOWN))
     now[0] += spend.REST_S
     assert not day.over and not day.resting
     day.answered(False)
@@ -305,4 +306,4 @@ def test_a_model_that_does_not_work_is_not_a_spent_day(
         day.answered(False)
     while day.synthesize(100):
         pass
-    assert day.notice() == spend.SPENT, "no money is left even for that sentence"
+    assert day.notice() == pack.notices.SPENT, "no money is left even for that sentence"

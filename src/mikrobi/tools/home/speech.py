@@ -1,6 +1,6 @@
 """What the robot says about a device.
 
-Numbers, article, accusative, sentences and the command examples are ported from
+Which sentence it is. The sentences are in language/hu/home.py. Both have parts ported from
 main/xiaozhi-server/plugins_func/functions/home_control_core.py of xiaozhi-esp32-server at
 d1aba69bfca30668470611f6495ef3b90a7ada32 (provenance record home-control-formatting).
 Modified for Mikrobi: types, a question for each step, and "up/down" beside "on/off".
@@ -33,22 +33,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from mikrobi.identity.principals import Redacted
+from mikrobi.language import pack
 from mikrobi.tools.home.devices import Device, Kind
-
-UNAVAILABLE = "Az okosotthon most nem érhető el, próbáld újra kicsit később."
-UNRECORDED = (
-    "Ezt most nem tudom megcsinálni, mert nem sikerül feljegyeznem. Kérlek, szólj egy felnőttnek!"
-)
-UNKNOWN = "Ilyen eszközt nem találok az otthoni listában."
-CONFUSED = "Ezt nem értettem pontosan. Mondd még egyszer, légyszi!"
-ONE_AT_A_TIME = "Egyszerre csak egy dolgot tudok átállítani. Kérd őket külön, légyszi!"
-LEFT = "Rendben, így hagyom."
-UNSURE = "Nem tudom biztosan, hogy sikerült-e."
-GIVEN_UP = "Akkor most nem változtatok semmin. Kérd újra egy mondatban, légyszi!"
-DOUBT = "Nem vagyok benne biztos, hogy jól értettem."
-
-_VOWELS = "aáeéiíoóöőuúüű"
-_FRONT = frozenset("eéiíöőüű")
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -113,66 +99,6 @@ def level(device: Device, state: State) -> float | None:
 # What is said
 
 
-def article(word: str) -> str:
-    return "az" if word[:1].lower() in _VOWELS else "a"
-
-
-def _the(device: Device) -> str:
-    return f"{article(device.name)} {device.name}"
-
-
-def _cap(text: str) -> str:
-    return text[:1].upper() + text[1:]
-
-
-def accusative(name: str) -> str:
-    """Of the last word: "kis lámpa" becomes "kis lámpát"."""
-    head, _, word = name.rpartition(" ")
-    low = word.lower()
-    if low[-1] == "a":
-        word = word[:-1] + "át"
-    elif low[-1] == "e":
-        word = word[:-1] + "ét"
-    elif low[-1] in _VOWELS or low.endswith(("s", "z", "n", "ny", "l", "ly", "r", "j")):
-        word += "t"
-    else:
-        last = next((letter for letter in reversed(low) if letter in _VOWELS), "a")
-        word += ("öt" if last in "öőüű" else "et") if last in _FRONT else "ot"
-    return f"{head} {word}" if head else word
-
-
-_ONES = ("nulla", "egy", "két", "három", "négy", "öt", "hat", "hét", "nyolc", "kilenc")
-_TENS = (
-    ("", ""), ("tíz", "tizen"), ("húsz", "huszon"), ("harminc", "harminc"),
-    ("negyven", "negyven"), ("ötven", "ötven"), ("hatvan", "hatvan"), ("hetven", "hetven"),
-    ("nyolcvan", "nyolcvan"), ("kilencven", "kilencven"),
-)  # fmt: skip
-
-
-def numeral(number: int) -> str:
-    if number < 10:
-        return _ONES[number]
-    if number < 100:
-        tens, ones = divmod(number, 10)
-        return _TENS[tens][1] + _ONES[ones] if ones else _TENS[tens][0]
-    if number < 1000:
-        hundreds, rest = divmod(number, 100)
-        head = "száz" if hundreds == 1 else _ONES[hundreds] + "száz"
-        return head + numeral(rest) if rest else head
-    return str(number)
-
-
-def spoken_number(value: float) -> str:
-    """Before a noun: 22 is "huszonkét", 20.8 is "húsz egész nyolc tized"."""
-    whole, tenth = divmod(round(abs(value) * 10), 10)
-    sign = "mínusz " if value < 0 and (whole or tenth) else ""
-    if tenth == 0:
-        return sign + numeral(whole)
-    if tenth == 5:
-        return sign + (f"{numeral(whole)} és fél" if whole else "fél")
-    return f"{sign}{numeral(whole)} egész {_ONES[tenth]} tized"
-
-
 def _number(value: object) -> float | None:
     """States are text and attributes are numbers. Not NaN and not infinite."""
     if isinstance(value, bool) or not isinstance(value, str | int | float):
@@ -184,102 +110,56 @@ def _number(value: object) -> float | None:
     return number if abs(number) < 1e9 else None
 
 
-def _amount(device: Device, value: float, case: str) -> str:
-    unit = "százalék" if device.kind is Kind.LIGHT else "fok"
-    return f"{spoken_number(value)} {unit}{case}"
-
-
-def _switched(step: Step) -> str:
-    if step.device.kind is Kind.CLIMATE:
-        return "bekapcsol" if step.on else "kikapcsol"
-    return "felkapcsol" if step.on else "lekapcsol"
-
-
 def done(step: Step) -> str:
-    the = _cap(_the(step.device))
+    name, light = step.device.name, step.device.kind is Kind.LIGHT
     if step.level is None:
-        return f"{the} {_switched(step)}va."
-    return f"{the} {_amount(step.device, step.level, 'ra')} állítva."
+        return pack.home.switched(name, step.on, light=light)
+    return pack.home.set_to(name, step.level, light=light)
 
 
 def question(step: Step) -> str:
-    device = step.device
-    target = f"{article(device.name)} {accusative(device.name)}"
+    name, light = step.device.name, step.device.kind is Kind.LIGHT
     if step.level is None:
-        return f"{_cap(_switched(step))}jam {target}?"
-    return f"{_cap(_amount(device, step.level, 'ra'))} állítsam {target}?"
+        return pack.home.shall_i_switch(name, step.on, light=light)
+    return pack.home.shall_i_set(name, step.level, light=light)
 
 
 def already(step: Step) -> str:
-    """A light that is asked for what it is already: often a "le" that was heard as "fel"."""
-    the = _cap(_the(step.device))
-    if step.level is not None:
-        return f"{the} már {_amount(step.device, step.level, 'ra')} van állítva."
-    opposite = f"{_cap(_switched(Step(step.device, not step.on)))}jam?"
-    if step.device.kind is Kind.LIGHT:
-        return f"{the} már {'ég' if step.on else 'nem ég'}. {opposite}"
-    return f"{the} már {'be' if step.on else 'ki'} van kapcsolva. {opposite}"
-
-
-def off(device: Device) -> str:
-    return f"{_cap(_the(device))} ki van kapcsolva. Bekapcsoljam?"
-
-
-def refused(device: Device) -> str:
-    return f"Nem sikerült, {_the(device)} nem fogadta el a kérést."
-
-
-def cannot(device: Device) -> str:
-    return f"{_cap(_the(device))} ezt nem tudja."
+    """A light that is asked for what it is already: often a "down" that was heard as "up"."""
+    name, light = step.device.name, step.device.kind is Kind.LIGHT
+    if step.level is None:
+        return pack.home.already_switched(name, step.on, light=light)
+    return pack.home.already_set(name, step.level, light=light)
 
 
 def out_of_bounds(device: Device) -> str:
-    low, high = spoken_number(device.low), _amount(device, device.high, "")
-    return f"{_cap(_the(device))} csak {low} és {high} között állítható."
-
-
-_DOING = {"heating": "most fűt", "cooling": "most hűt", "idle": "most nem fűt"}
-_UNITS = {"°C": "fok", "%": "százalék", "hPa": "hektopascal", "lx": "lux", "ppm": "ppm"}
+    light = device.kind is Kind.LIGHT
+    return pack.home.out_of_bounds(device.name, device.low, device.high, light=light)
 
 
 def status(device: Device, state: State) -> str:
-    the = _cap(_the(device))
     if not state.known:
-        return f"{the} most nem elérhető."
+        return pack.home.unreachable(device.name)
     if device.kind is Kind.LIGHT:
-        if not state.on:
-            return f"{the} nem ég."
-        now = level(device, state)
-        return f"{the} ég." if now is None else f"{the} ég, {_amount(device, now, 'on')}."
+        return pack.home.light_state(device.name, state.on, level(device, state))
     if device.kind is Kind.CLIMATE:
-        room, target = state.number("current_temperature"), level(device, state)
-        said = "" if room is None else f"Bent {_amount(device, room, '')} van. "
-        if not state.on:
-            return f"{said}{the} ki van kapcsolva."
-        doing = _DOING.get(str(state.attributes.get("hvac_action")))
-        said += (
-            f"{the} be van kapcsolva"
-            if target is None
-            else (f"{the} {_amount(device, target, 'ra')} van állítva")
-        )
-        return f"{said}, és {doing}." if doing else f"{said}."
+        room = state.number("current_temperature")
+        action = str(state.attributes.get("hvac_action"))
+        return pack.home.thermostat_state(device.name, state.on, level(device, state), room, action)
     reading = _number(state.value)
     if reading is None:
-        return f"{the} értéke: {state.value[:40]}."
-    unit = _UNITS.get(str(state.attributes.get("unit_of_measurement")), "")
-    return f"{the} {spoken_number(reading)} {unit}".rstrip() + "."
+        return pack.home.sensor_text(device.name, state.value[:40])
+    unit = str(state.attributes.get("unit_of_measurement"))
+    return pack.home.sensor_state(device.name, reading, unit)
 
 
 def examples(device: Device) -> tuple[str, ...]:
     """Commands for the recognizer, each direction as often as its opposite.
 
-    Whole phrases, because it confuses a "le" or "fel" that stands alone. No "kapcsold be" for a
-    light: it already wins too often where "le" was said.
+    Whole phrases, because it confuses the short words for a direction that stand alone.
     """
-    target = f"{article(device.name)} {accusative(device.name)}"
     if device.kind is Kind.LIGHT:
-        return tuple(f"kapcsold {way} {target}" for way in ("fel", "le", "ki"))
+        return pack.home.light_orders(device.name)
     if device.kind is Kind.CLIMATE:
-        moves = [f"vedd {way} {target}" for way in ("feljebb", "lejjebb", "le")]
-        return (*moves, f"kapcsold be {target}", f"kapcsold ki {target}")
+        return pack.home.thermostat_orders(device.name)
     return (device.name,)

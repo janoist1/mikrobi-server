@@ -9,9 +9,10 @@ import pytest
 
 from addon.v1.homes import load
 from mikrobi.dialogue.prompt import Prompt
+from mikrobi.language.hu.weather import UNKNOWN
 from mikrobi.tools.home.client import LIMITS, RestAssistant, open_pool
 from mikrobi.tools.home.speech import State
-from mikrobi.tools.home.weather import OLD_S, UNKNOWN, Sky, about, describe
+from mikrobi.tools.home.weather import OLD_S, Sky, about, describe
 from tests.integration.v1.rig import Lab, Tls, lab
 from tests.integration.v1.test_talk import scripted, turn
 from tests.sv_017.rig import MS, SECOND, conversation

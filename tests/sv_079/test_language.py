@@ -12,13 +12,13 @@ from tools.gates.inventory import ROOT
 from tools.gates.source import check_edges
 
 SOURCE = ROOT / "src/mikrobi"
+ADAPTER = ROOT / "addon/v1"
 PACK = SOURCE / "language/hu"
+# The question and the answer of the offline doubles, which are test data.
+DOUBLES = {"providers.py"}
 # Later batches of SV-079 clear these. Take a file out with its last accented letter, add none.
 OPEN = set(
     """
-    providers/tts/text.py
-    tools/home/control.py tools/home/devices.py tools/home/heard.py tools/home/speech.py
-    tools/home/weather.py tools/robot/__init__.py tools/robot/speech.py
     """.split()
 )
 
@@ -27,16 +27,23 @@ def accented(text: str) -> bool:
     return any(combining(c) or (c.isalpha() and not c.isascii()) for c in text)
 
 
-def test_accented_letters_are_in_the_pack_only() -> None:
-    files = [path for path in SOURCE.rglob("*") if path.is_file() and path.suffix != ".pyc"]
-    assert PACK / "words.py" in files
-    found = {
-        path.relative_to(SOURCE).as_posix()
-        for path in files
-        if not path.is_relative_to(PACK) and accented(path.read_text(encoding="utf-8"))
+def with_accents(root: Path) -> set[str]:
+    return {
+        path.relative_to(root).as_posix()
+        for path in root.rglob("*")
+        if path.is_file()
+        and path.suffix != ".pyc"
+        and not path.is_relative_to(PACK)
+        and accented(path.read_text(encoding="utf-8"))
     }
+
+
+def test_accented_letters_are_in_the_pack_only() -> None:
+    assert (PACK / "words.py").is_file()
+    found = with_accents(SOURCE)
     assert not found - OPEN, "move these words to the language pack"
     assert not OPEN - found, "clean, or gone: take them off the list"
+    assert with_accents(ADAPTER) == DOUBLES, "move these words to the language pack"
 
 
 @pytest.mark.parametrize(

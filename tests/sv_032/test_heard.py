@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 
+from mikrobi.language import pack
 from mikrobi.providers.gateway.stream import ToolCall
 from mikrobi.storage.store import Place, opened
-from mikrobi.tools.home import speech
 from mikrobi.tools.home.control import NAME, Hand, Home
 from mikrobi.tools.home.devices import devices
 from mikrobi.tools.home.heard import verdict
@@ -185,7 +185,7 @@ async def test_the_sentences(tmp_path: Path, table: str, acts: bool) -> None:
             house = around(before)
             hand = Hand(Home(DEVICES, house), store, Place("h1", "d"), f"s{number}")
             said = await hand.run(1, lambda: True, heard, call(device, action, value))
-            if len(house.calls) != acts or (speech.DOUBT in said) is acts:
+            if len(house.calls) != acts or (pack.home.DOUBT in said) is acts:
                 wrong.append(f"{line} -> {said}")
     assert not wrong, "\n".join(wrong)
 
@@ -227,7 +227,7 @@ async def test_the_same_question_comes_at_most_twice(tmp_path: Path) -> None:
 
         said = [await say("A kislámpa!", number) for number in range(1, 5)]
         assert said[0] == said[1] and "Felkapcsoljam" in said[0]
-        assert said[2] == speech.GIVEN_UP and said[3] == said[0]
+        assert said[2] == pack.home.GIVEN_UP and said[3] == said[0]
         assert not hand.settles("Miért?") and not hand.settles("És?")
         assert [await say("A kislámpa!", n) for n in (5, 6)] == [said[0]] * 2, "a new start"
         assert hand.settles("Igen, kérem.") and house.calls == []

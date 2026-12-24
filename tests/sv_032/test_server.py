@@ -14,12 +14,12 @@ from addon.v1 import homes, memory
 from addon.v1.homes import HomeError, load
 from addon.v1.providers import ANSWER, Chosen, Open
 from mikrobi.dialogue.prompt import Prompt
+from mikrobi.language import pack
 from mikrobi.providers.asr.double import Script
 from mikrobi.providers.asr.ports import Event, Kind
 from mikrobi.providers.gateway.stream import ToolCall
 from mikrobi.sessions.core.ports import Clock
 from mikrobi.storage.store import FILE, StorageError
-from mikrobi.tools.home import speech
 from mikrobi.tools.home.control import NAME, Hand
 from tests.integration.v1.rig import Lab, Tls, lab
 from tests.integration.v1.test_talk import again, turn
@@ -129,7 +129,7 @@ async def test_a_full_disk_is_told_as_such(
             (store,) = {kept._store for kept in room.listener.shared.memories.values()}
             monkeypatch.setattr(store, "_transact", full)
             await turn(room, robot)
-            assert captions(robot) == speech.UNRECORDED and fake.calls == []
+            assert captions(robot) == pack.home.UNRECORDED and fake.calls == []
     assert set(map(str, lost)) == {str(("storage_failed", {"error": "SQLITE_FULL"}))}
 
 

@@ -12,12 +12,13 @@ from addon.speech.trial import SENDS
 from addon.supervisor import __main__ as entry
 from addon.supervisor import spend
 from addon.supervisor.spend import ANSWER as TALE
-from addon.supervisor.spend import DOWN, EURO, SPENT, Day, Notes
+from addon.supervisor.spend import EURO, Day, Notes
 from addon.v1.house import DAY_MS, House
 from addon.v1.providers import ANSWER, QUESTION, Chosen, Open
 from mikrobi.dialogue.prompt import Prompt
 from mikrobi.identity.credentials import Digest
 from mikrobi.identity.directory import Clocks, Directory
+from mikrobi.language.hu.notices import DOWN, SPENT
 from mikrobi.providers.asr.double import Script
 from mikrobi.providers.asr.ports import Event, Kind
 from mikrobi.sessions.core.ports import Clock

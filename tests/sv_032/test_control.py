@@ -13,6 +13,7 @@ import pytest_asyncio
 from aiohttp import ClientTimeout
 
 from addon.v1.homes import load
+from mikrobi.language import pack
 from mikrobi.providers.gateway.stream import ToolCall
 from mikrobi.storage import operations
 from mikrobi.storage.store import FILE, Place, StorageError, Store, opened
@@ -142,7 +143,7 @@ async def test_words_that_do_not_agree_are_asked_back(
     room: Room, heard: str, proposed: dict[str, Any], question: str
 ) -> None:
     before = room.lamp, room.target
-    assert await room.ask(heard, proposed) == f"{speech.DOUBT} {question}"
+    assert await room.ask(heard, proposed) == f"{pack.home.DOUBT} {question}"
     assert (room.lamp, room.target) == before and room.fake.calls == []
     said = await room.ask("Igen, légyszi.")
     assert len(room.fake.calls) == 1 and said.endswith(("felkapcsolva.", "állítva."))
@@ -157,7 +158,7 @@ async def test_words_that_do_not_agree_are_asked_back(
 async def test_a_tale_or_a_note_changes_nothing(room: Room, proposed: dict[str, Any]) -> None:
     """The model read "kapcsold fel a lámpát" there, but the words that were heard have none."""
     for heard in ("Folytasd a mesét!", "Sapka!", "Mesélj még 3 percig!"):
-        assert (await room.ask(heard, proposed)).startswith(speech.DOUBT)
+        assert (await room.ask(heard, proposed)).startswith(pack.home.DOUBT)
         room.hand.forget()
     assert room.fake.calls == [] and await room.outcomes() == []
 
@@ -175,7 +176,7 @@ async def test_another_device_than_the_named_one_is_asked_back(
     room: Room, heard: str, proposed: dict[str, Any], question: str
 ) -> None:
     said = await room.ask(heard, proposed)
-    assert said.startswith(f"{speech.DOUBT} {question}") and room.fake.calls == []
+    assert said.startswith(f"{pack.home.DOUBT} {question}") and room.fake.calls == []
     await room.ask("Igen.")
     assert len(room.fake.calls) == 1
 
@@ -183,7 +184,7 @@ async def test_another_device_than_the_named_one_is_asked_back(
 async def test_without_one_named_device_the_model_decides(room: Room) -> None:
     assert await room.ask("Kapcsold fel a villanyt!", do("turn_on")) == "A lámpa felkapcsolva."
     said = await room.ask("Vedd le a fűtést, ne a lámpát!", do("lower", "fűtés"))
-    assert speech.DOUBT in said, "a ne"
+    assert pack.home.DOUBT in said, "a ne"
     said = await room.ask("A lámpa jó, vedd le a fűtést!", do("lower", "fűtés"))
     assert said == "A fűtés húsz és fél fokra állítva."
 
@@ -193,14 +194,14 @@ async def test_a_light_that_is_on_already_was_probably_misheard(room: Room) -> N
     question = "A lámpa már ég. Lekapcsoljam?"
     assert await room.ask("Kapcsold fel a lámpát!", do("turn_on")) == question
     assert room.fake.calls == []
-    assert await room.ask("Nem.") == speech.LEFT and room.lamp == "on"
+    assert await room.ask("Nem.") == pack.home.LEFT and room.lamp == "on"
     assert await room.ask("Kapcsold fel a lámpát!", do("turn_on")) == question
     assert await room.ask("Igen") == "A lámpa lekapcsolva." and room.lamp == "off"
 
 
 async def test_a_yes_belongs_only_to_the_question_just_heard(room: Room) -> None:
     async def pose() -> None:
-        assert speech.DOUBT in await room.ask("Kapcsold a lámpát!", do("turn_on"))
+        assert pack.home.DOUBT in await room.ask("Kapcsold a lámpát!", do("turn_on"))
 
     await pose()
     await room.ask("Hány fok van?", do("status", "fűtés"))
@@ -214,22 +215,24 @@ async def test_a_yes_belongs_only_to_the_question_just_heard(room: Room) -> None
     await pose()
     room.connect("s2")
     assert not room.hand.settles("Igen."), "another connection"
-    assert speech.DOUBT in await room.ask("Igen.", do("turn_on")), "the model may not agree for us"
+    assert pack.home.DOUBT in await room.ask("Igen.", do("turn_on")), (
+        "the model may not agree for us"
+    )
     assert room.fake.calls == []
 
 
 @pytest.mark.parametrize(
     ("proposed", "said"),
     [
-        (do("turn_on", "bejárati zár"), speech.UNKNOWN),
-        (do("turn_on", "light.lamp_one"), speech.UNKNOWN),
+        (do("turn_on", "bejárati zár"), pack.home.UNKNOWN),
+        (do("turn_on", "light.lamp_one"), pack.home.UNKNOWN),
         (do("turn_on", "nappali hőmérséklet"), "A nappali hőmérséklet ezt nem tudja."),
-        (do("unlock"), speech.CONFUSED),
-        (do("set"), speech.CONFUSED),
-        (do("turn_on") | {"entity": "lock.door"}, speech.CONFUSED),
-        (do("set") | {"value": True}, speech.CONFUSED),
-        (do("set") | {"value": "20"}, speech.CONFUSED),
-        (do("raise", "fűtés", -1), speech.CONFUSED),
+        (do("unlock"), pack.home.CONFUSED),
+        (do("set"), pack.home.CONFUSED),
+        (do("turn_on") | {"entity": "lock.door"}, pack.home.CONFUSED),
+        (do("set") | {"value": True}, pack.home.CONFUSED),
+        (do("set") | {"value": "20"}, pack.home.CONFUSED),
+        (do("raise", "fűtés", -1), pack.home.CONFUSED),
         (do("set", "lámpa", 81), "A lámpa csak egy és nyolcvan százalék között állítható."),
         (do("set", "lámpa", 0), "A lámpa csak egy és nyolcvan százalék között állítható."),
         (do("set", "fűtés", 24.5), "A fűtés csak tizennyolc és huszonnégy fok között állítható."),
@@ -251,7 +254,7 @@ async def test_one_change_at_a_time_but_several_readings(room: Room) -> None:
     said = await room.ask("Hány fok van, és ég a lámpa?", *both)
     assert said == "A nappali hőmérséklet húsz és fél fok. A lámpa nem ég."
     said = await room.ask("Kapcsold fel, és mennyi?", do("turn_on"), do("status"))
-    assert said == speech.ONE_AT_A_TIME and room.fake.calls == []
+    assert said == pack.home.ONE_AT_A_TIME and room.fake.calls == []
 
 
 # What nobody knows for sure
@@ -268,16 +271,16 @@ async def test_an_uncertain_change_is_read_back(room: Room, fault: str) -> None:
 async def test_a_change_that_is_not_seen_stays_uncertain(room: Room, words: list[str]) -> None:
     room.fake.fault = "stuck"
     said = await room.ask("Kapcsold fel a lámpát!", do("turn_on"), turn=7)
-    assert said == f"{speech.UNSURE} A lámpa nem ég."
+    assert said == f"{pack.home.UNSURE} A lámpa nem ég."
     assert words == ["UNCERTAIN"]
     room.fake.fault = ""
     # The same operation again, as no caller should: it only reads.
     said = await room.ask("Kapcsold fel a lámpát!", do("turn_on"), turn=7)
-    assert said == f"{speech.UNSURE} A lámpa nem ég."
+    assert said == f"{pack.home.UNSURE} A lámpa nem ég."
     assert len(room.fake.calls) == 1 and await room.outcomes() == ["uncertain"]
     room.fake.unreadable = True
     call = room.hand._act(7, lambda: True, speech.Step(room.home.known[0]))
-    assert await call == speech.UNSURE
+    assert await call == pack.home.UNSURE
     assert len(room.fake.calls) == 1
 
 
@@ -316,7 +319,7 @@ async def test_no_change_without_its_record(room: Room, monkeypatch: pytest.Monk
     with monkeypatch.context() as patch:
         patch.setattr(control, "begin", broken)
         said = await room.ask("Kapcsold fel a lámpát!", do("turn_on"))
-        assert said == speech.UNRECORDED and room.fake.calls == []
+        assert said == pack.home.UNRECORDED and room.fake.calls == []
         assert "okosotthon" not in said, "the home is well, so nobody has to look there"
     assert room.lost == ["SQLITE_FULL"]
     monkeypatch.setattr(control, "settle", broken)
@@ -329,8 +332,8 @@ async def test_no_change_without_a_state(room: Room) -> None:
     said = await room.ask("Kapcsold fel a lámpát!", do("turn_on"))
     assert said == "A lámpa most nem elérhető."
     room.fake.unreadable = True
-    assert await room.ask("Kapcsold fel a lámpát!", do("turn_on")) == speech.UNAVAILABLE
-    assert await room.ask("Ég a lámpa?", do("status")) == speech.UNAVAILABLE
+    assert await room.ask("Kapcsold fel a lámpát!", do("turn_on")) == pack.home.UNAVAILABLE
+    assert await room.ask("Ég a lámpa?", do("status")) == pack.home.UNAVAILABLE
     assert room.fake.calls == []
 
 
@@ -372,7 +375,7 @@ async def test_the_token_is_nowhere(
     rest = room.home.assistant
     assert isinstance(rest, RestAssistant)
     rest._headers = {"Authorization": "Bearer another-secret"}
-    assert await room.ask("Ég a lámpa?", do("status")) == speech.UNAVAILABLE
+    assert await room.ask("Ég a lámpa?", do("status")) == pack.home.UNAVAILABLE
     rest._url = "http://127.0.0.1:1"
     assert await rest.read(LAMP) is None
     assert await rest.call("turn_on", LAMP, {}) is Sent.REFUSED

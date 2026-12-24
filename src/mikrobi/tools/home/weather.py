@@ -4,7 +4,7 @@
     work = sky.look(question, now)      # None if the question is not about the weather
     await work                          # what the model is told, in at most 3 s
 
-The model words the answer. It gets numbers and words of this file only, no text of the other
+The model words the answer. It gets numbers and words of the pack only, no text of the other
 side. If the state is missing, old or unavailable it is told that nothing is known, and a day
 without a forecast is never filled in.
 """
@@ -14,8 +14,8 @@ from collections.abc import Callable, Coroutine, Mapping, Sequence
 from datetime import datetime
 from typing import Any, Protocol
 
-from mikrobi.dialogue.prompt.today import weekday
 from mikrobi.identity.principals import Redacted
+from mikrobi.language import pack
 from mikrobi.tools.home.devices import DevicesError, is_entity, plain
 from mikrobi.tools.home.speech import State
 
@@ -23,70 +23,38 @@ DOMAIN = "weather"
 OLD_S = 6 * 3_600  # Home Assistant reports the entity at each update, usually every hour.
 AHEAD = 6  # Days after today.
 
-_CONDITIONS = {
-    "clear-night": "derült", "cloudy": "felhős", "exceptional": "szélsőséges",
-    "fog": "ködös", "hail": "jégeső", "lightning": "villámlás", "lightning-rainy": "zivatar",
-    "partlycloudy": "részben felhős", "pouring": "felhőszakadás", "rainy": "esős",
-    "snowy": "havazás", "snowy-rainy": "havas eső", "sunny": "napos", "windy": "szeles",
-    "windy-variant": "szeles és felhős",
-}  # fmt: skip
-_NEAR = ("Ma", "Holnap", "Holnapután")
-
-UNKNOWN = (
-    "Az időjárásról most nincs megbízható adatod. Ha arról kérdeznek, mondd meg, hogy most nem "
-    "tudod, és ne találgass."
-)
-_ONLY = (
-    "Az időjárásról csak ezekből felelj. Amiről itt nincs adat, arról mondd meg, hogy nem tudod. "
-    "Ha nem ezt kérdezték, ne említsd."
-)
-_NO_FORECAST = "Előrejelzésed most nincs."
-
 # Which questions get the data. One too many costs a request in the own network, and the model is
-# told to leave it out. A bare "esernyő" may answer a riddle, and "mennyi az idő" is the clock.
-_NAMES = ("idojaras", "elorejelz")
-_WEAR = ("esernyo", "esokabat", "gumicsizm", "kabat", "sapka")
-_NEEDS = frozenset("kell kellene vigyek vigyunk vegyek vegyunk erdemes".split())
-_ASKS = _NEEDS | frozenset("milyen mi mennyi hany lesz van fog varhato mondd lehet tudod".split())
-_KINDS = frozenset("milyen jo szep rossz".split())
-_FALLS = frozenset("esni esik havazni havazik".split())
-_SKY = _FALLS | frozenset(
-    "eso ho havazas napos felhos borus szel szeles fujni fuj sutni sut zivatar vihar jegeso".split()
-)
-_WARMTH = frozenset("fok hideg meleg".split())
-_OUTSIDE = frozenset("kint odakint odakinn holnap holnaputan hetvegen karacsonykor".split())
-_WHEN = _OUTSIDE | frozenset(
-    "ma most reggel delelott delutan este ejjel hetfon kedden szerdan csutortokon penteken "
-    "szombaton vasarnap".split()
-)
-_VERBS = _FALLS | frozenset("van lesz fuj sut".split())
-# Nothing but these words: "Hány fok van?", but not "Hány fok van a nappaliban?".
-_PLAIN = _SKY | _WARMTH | _WHEN | _VERBS | frozenset("a az e hany nap nagyon".split())
-_NOT = frozenset("miert meseben".split())
+# told to leave it out.
 
 
 def about(text: str) -> bool:
-    """Sentence by sentence: "Mi lesz holnap ebédre? Meleg leves?" is not about warmth."""
+    """Sentence by sentence: a warm soup for tomorrow is not about warmth."""
     return any(map(_about, text.replace("!", ".").replace("?", "?.").split(".")))
 
 
 def _about(sentence: str) -> bool:
+    w = pack.weather
     spoken = plain(sentence).split()
     said = set(spoken)
-    if said & _NOT or "mi az a" in " ".join(spoken):  # "Mi az az esernyő?"
+    if said & w.NOT_ABOUT_IT or w.WHAT_IS in " ".join(spoken):
         return False
-    asks = bool(said & _ASKS)
-    if asks and any(word.startswith(_NAMES) for word in spoken):
+    asks = bool(said & w.ASKS)
+    if asks and any(word.startswith(w.NAMES) for word in spoken):
         return True
-    if said & _NEEDS and any(word.startswith(_WEAR) for word in spoken):
+    if said & w.NEEDS and any(word.startswith(w.WEAR) for word in spoken):
         return True
-    if said & _KINDS and said & {"ido", "idonk"}:
+    if said & w.KINDS and said & w.WEATHER:
         return True
-    if said & _FALLS and ("fog" in said or "?" in sentence):
+    if said & w.FALLS and (w.WILL in said or "?" in sentence):
         return True
-    if (asks or "?" in sentence) and said <= _PLAIN and said & _VERBS and said & (_SKY | _WARMTH):
+    if (
+        (asks or "?" in sentence)
+        and said <= w.PLAIN
+        and said & w.VERBS
+        and said & (w.SKY | w.WARMTH)
+    ):
         return True
-    return asks and bool(said & _SKY and said & _WHEN or said & _WARMTH and said & _OUTSIDE)
+    return asks and bool(said & w.SKY and said & w.WHEN or said & w.WARMTH and said & w.OUTSIDE)
 
 
 class Reader(Protocol):
@@ -124,21 +92,22 @@ class Sky(Redacted):
 def describe(state: State | None, forecast: Sequence[object] | None, now: datetime) -> str:
     """Pre: `now` is in the time zone of the household."""
     if state is None or not state.known or not _fresh(state.reported, now):
-        return UNKNOWN
+        return pack.weather.UNKNOWN
     celsius = state.attributes.get("temperature_unit") == "°C"
-    present = [_CONDITIONS.get(state.value, ""), _degrees(state.attributes, "temperature", celsius)]
-    lines = [f"Most: {said}." if (said := ", ".join(filter(None, present))) else ""]
+    present = [
+        pack.weather.CONDITIONS.get(state.value, ""),
+        _degrees(state.attributes, "temperature", celsius),
+    ]
+    lines = [pack.weather.now(said) if (said := ", ".join(filter(None, present))) else ""]
     days: dict[int, str] = {}
     for entry in forecast or ():
         if isinstance(entry, Mapping) and (ahead := _ahead(entry.get("datetime"), now)) is not None:
             if ahead not in days and (said := _day(entry, celsius)):
-                name = weekday((now.weekday() + ahead) % 7)
-                near = f"{_NEAR[ahead]} ({name})" if ahead < len(_NEAR) else name.capitalize()
-                days[ahead] = f"{near}: {said}."
-    lines += [days[ahead] for ahead in sorted(days)] or [_NO_FORECAST]
+                days[ahead] = pack.weather.day(ahead, (now.weekday() + ahead) % 7, said)
+    lines += [days[ahead] for ahead in sorted(days)] or [pack.weather.NO_FORECAST]
     if not days and not lines[0]:
-        return UNKNOWN
-    return " ".join(filter(None, ("Időjárás a szabadban, otthon.", *lines, _ONLY)))
+        return pack.weather.UNKNOWN
+    return " ".join(filter(None, (pack.weather.PLACE, *lines, pack.weather.ONLY_THIS)))
 
 
 def _time(raw: object, now: datetime) -> datetime | None:
@@ -171,13 +140,9 @@ def _number(values: Mapping[str, object], name: str, low: int, high: int) -> int
     return round(value) if low <= value <= high else None  # Also none for NaN.
 
 
-def _signed(degrees: int) -> str:
-    return f"mínusz {-degrees}" if degrees < 0 else str(degrees)
-
-
 def _degrees(values: Mapping[str, object], name: str, celsius: bool) -> str:
     value = _number(values, name, -60, 60) if celsius else None
-    return "" if value is None else f"{_signed(value)} fok"
+    return "" if value is None else pack.weather.degrees(value)
 
 
 def _day(entry: Mapping[str, object], celsius: bool) -> str:
@@ -187,10 +152,10 @@ def _day(entry: Mapping[str, object], celsius: bool) -> str:
         filter(
             None,
             (
-                _CONDITIONS.get(condition, "") if isinstance(condition, str) else "",
-                high and f"legfeljebb {high}",
-                low and f"legalább {low}",
-                "" if chance is None else f"csapadék esélye {chance} százalék",
+                pack.weather.CONDITIONS.get(condition, "") if isinstance(condition, str) else "",
+                high and pack.weather.at_most(high),
+                low and pack.weather.at_least(low),
+                "" if chance is None else pack.weather.chance_of_rain(chance),
             ),
         )
     )

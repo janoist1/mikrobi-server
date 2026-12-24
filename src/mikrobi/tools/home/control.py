@@ -6,6 +6,7 @@ from enum import StrEnum
 from json import dumps
 
 from mikrobi.identity.principals import Redacted
+from mikrobi.language import pack
 from mikrobi.providers.gateway.stream import ToolCall
 from mikrobi.storage.operations import Outcome, begin, settle
 from mikrobi.storage.store import Place, Rows, StorageError, Store
@@ -61,7 +62,7 @@ def _function(known: tuple[Device, ...]) -> dict[str, object]:
                     "enum": [*Action],
                     "description": "status reads a state or temperature. set needs the new value. "
                     "raise and lower change by value, or by a usual step without it. "
-                    '"vedd le fél fokkal" is lower with 0.5.',
+                    f'"{pack.home.LOWER_BY_HALF}" is lower with 0.5.',
                 },
                 "value": {"type": "number", "description": "Percent or °C."},
             },
@@ -151,7 +152,7 @@ class Hand(Redacted):
     ) -> str:
         if not calls:
             agreed, self._agreed = self._agreed, None
-            return speech.LEFT if agreed is None else await self._act(turn, live, agreed)
+            return pack.home.LEFT if agreed is None else await self._act(turn, live, agreed)
         requests: list[_Request] = []
         for call in calls:
             request = self._request(call)
@@ -161,7 +162,7 @@ class Hand(Redacted):
         if all(request.action is Action.STATUS for request in requests):
             return await self._tell(requests)
         if len(requests) > 1:
-            return speech.ONE_AT_A_TIME
+            return pack.home.ONE_AT_A_TIME
         return await self._change(turn, live, heard, requests[0])
 
     def _request(self, call: ToolCall) -> _Request | str:
@@ -172,20 +173,22 @@ class Hand(Redacted):
         given = call.arguments
         name, action, value = given.get("device"), given.get("action"), given.get("value")
         if call.name != NAME or given.keys() - {"device", "action", "value"}:
-            return speech.CONFUSED
+            return pack.home.CONFUSED
         if not isinstance(name, str) or not isinstance(action, str) or action not in {*Action}:
-            return speech.CONFUSED
+            return pack.home.CONFUSED
         if value is not None and (isinstance(value, bool) or not isinstance(value, int | float)):
-            return speech.CONFUSED
+            return pack.home.CONFUSED
         device, wanted = find(self._known, name), Action(action)
         if device is None:
-            return speech.UNKNOWN
+            return pack.home.UNKNOWN
         if device.kind is Kind.SENSOR and wanted is not Action.STATUS:
-            return speech.cannot(device)
+            return pack.home.cannot(device.name)
         if wanted is Action.SET and value is None:
-            return speech.CONFUSED
+            return pack.home.CONFUSED
         if value is not None and not abs(value) <= 100:
-            return speech.CONFUSED if device.kind is Kind.SENSOR else speech.out_of_bounds(device)
+            if device.kind is Kind.SENSOR:
+                return pack.home.CONFUSED
+            return speech.out_of_bounds(device)
         return _Request(device, wanted, value)
 
     async def _tell(self, requests: list[_Request]) -> str:
@@ -193,7 +196,7 @@ class Hand(Redacted):
         for request in requests:
             state = await self._assistant.read(request.device.entity)
             if state is None:
-                return " ".join([*said, speech.UNAVAILABLE])
+                return " ".join([*said, pack.home.UNAVAILABLE])
             said.append(speech.status(request.device, state))
         return " ".join(said)
 
@@ -204,17 +207,17 @@ class Hand(Redacted):
         device = request.device
         state = await self._assistant.read(device.entity)
         if state is None:
-            return speech.UNAVAILABLE
+            return pack.home.UNAVAILABLE
         if not state.known:
             return speech.status(device, state)
         words = understand(heard, self._known, device)
         if device.kind is Kind.CLIMATE and not state.on and request.action not in _POWER:
-            return self._ask(Step(device), speech.off(device))
+            return self._ask(Step(device), pack.home.thermostat_is_off(device.name))
         step = _step(request, state, words)
         if isinstance(step, str):
             return step
         if _doubtful(words, request, step, state):
-            return self._ask(step, f"{speech.DOUBT} {speech.question(step)}")
+            return self._ask(step, f"{pack.home.DOUBT} {speech.question(step)}")
         if not step.holds(state):
             return await self._act(turn, live, step)
         if step.level is None:
@@ -226,7 +229,7 @@ class Hand(Redacted):
         times = self._times + 1 if step == self._repeated else 1
         if times > 2:
             self._repeated = None
-            return speech.GIVEN_UP
+            return pack.home.GIVEN_UP
         self._posed = self._repeated = step
         self._times = times
         return question
@@ -240,7 +243,7 @@ class Hand(Redacted):
             operation = await begin(self._store, self._place, id, request)
         except StorageError as error:
             self._failed(error.reason)
-            return speech.UNRECORDED
+            return pack.home.UNRECORDED
         outcome = operation.outcome
         if operation.fresh:
             # Without an await between the last look at the fence and the request.
@@ -251,15 +254,15 @@ class Hand(Redacted):
         if outcome is Outcome.DONE:
             return speech.done(step)
         if outcome is Outcome.NOT_DONE:
-            return speech.refused(step.device)
+            return pack.home.refused(step.device.name)
         state = await self._assistant.read(entity)
         if state is None:
-            return speech.UNSURE
+            return pack.home.UNSURE
         if step.holds(state):
             await self._settle(id, Outcome.DONE)
             return speech.done(step)
         # It may still come, so it stays uncertain.
-        return f"{speech.UNSURE} {speech.status(step.device, state)}"
+        return f"{pack.home.UNSURE} {speech.status(step.device, state)}"
 
     async def _settle(self, id: str, outcome: Outcome) -> None:
         try:
@@ -282,7 +285,7 @@ def _step(request: _Request, state: State, words: Heard) -> Step | str:
             return speech.status(device, state)
         by = _by(request)
         if by <= 0:
-            return speech.CONFUSED
+            return pack.home.CONFUSED
         wanted = now + by if action is Action.RAISE else now - by
         if by <= device.kind.move and not words.levels:  # "A bit more" goes as far as it can.
             wanted = min(max(wanted, device.low), device.high)
@@ -299,7 +302,7 @@ def _by(request: _Request) -> float:
 
 
 def _doubtful(words: Heard, request: _Request, step: Step, state: State) -> bool:
-    """The recognizer takes "le" for "fel" and back. Do the words agree with the change?"""
+    """The recognizer takes "down" for "up" and back. Do the words agree with the change?"""
     if words.refused or words.astray:
         return True
     if step.level is None:
@@ -316,7 +319,7 @@ def _doubtful(words: Heard, request: _Request, step: Step, state: State) -> bool
     agrees = words.move == {Way.UP if step.level > now else Way.DOWN}
     if step.level in words.levels:
         return bool(words.move) and not agrees
-    # "vedd lejjebb két fokkal", which the model has worked out, or no number at all.
+    # A difference, from which the model has worked out the level, or no number at all.
     return not agrees or (
         bool(words.levels) and round(abs(step.level - now), 1) not in words.levels
     )

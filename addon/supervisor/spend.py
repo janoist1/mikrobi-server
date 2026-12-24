@@ -50,6 +50,7 @@ from addon.speech.trial import SENDS
 from addon.v1.house import ZONE
 from mikrobi.identity.admission import Admission
 from mikrobi.identity.quotas import Reservation
+from mikrobi.language import pack
 from mikrobi.providers.gateway.stream import ATTEMPT_UNITS, MAX_TOKENS, TALE_TOKENS, TALE_UNITS
 from mikrobi.runtime.diagnostics import report
 
@@ -58,13 +59,10 @@ PER_BYTE = 9  # 1 EUR an hour of 16 kHz PCM is 8.7.
 PER_CHAR = 16_000
 PER_TOKEN_IN, PER_TOKEN_OUT = 5_000, 25_000
 
-SPENT = "Mára elfogyott a beszélgetésre szánt keret. Holnap újra beszélgethetünk!"
-BROKEN = "Most nem tudok beszélgetni. Kérlek, szólj egy felnőttnek!"
-DOWN = "Most nem érem el azt, aki a válaszokban segít. Próbáljuk meg pár perc múlva!"
 FAILURES = 3
 REST_S = 300.0
 NOTICES = 20
-NOTICE = SENDS * max(len(SPENT), len(BROKEN)) * PER_CHAR
+NOTICE = SENDS * max(len(pack.notices.SPENT), len(pack.notices.BROKEN)) * PER_CHAR
 DIGESTS = 4  # Requests for the notes on finished days.
 KEPT = 3  # Turns that they leave.
 PAUSE_S = 1.0
@@ -241,7 +239,7 @@ class Day:
     def notice(self) -> str | None:
         """Each one adds its price to what may be used. DOWN needs none, as there is money left."""
         if not self.broken and not self._used_up:
-            return DOWN
+            return pack.notices.DOWN
         account = self.account
         if account.notices >= NOTICES:
             return None
@@ -249,7 +247,7 @@ class Day:
             report("day_over", turns=account.turns, cents=account.spent * 100 // EURO)
         account.notices += 1
         self._changed.set()
-        return BROKEN if self.broken else SPENT
+        return pack.notices.BROKEN if self.broken else pack.notices.SPENT
 
     def refused(self) -> str | None:
         """What it has heard stays paid."""

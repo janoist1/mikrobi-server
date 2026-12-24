@@ -2,7 +2,7 @@
 
 import pytest
 
-from mikrobi.tools.robot import speech
+from mikrobi.language import pack
 from tests.integration.interop.firmware import Build
 from tests.integration.interop.relay import Call, relaying
 from tests.integration.interop.rig import Run, serving, talk
@@ -30,14 +30,14 @@ def lengths(call: Call) -> list[int]:
 async def test_the_volume_and_the_battery_by_voice(sim: Build) -> None:
     run, call = await converse(sim)
     if "tools" not in call.ack["caps"]:  # 1.0.0-alpha.4 and older.
-        hand = (speech.HAND_VOLUME, speech.HAND_BATTERY, speech.HAND_VOLUME)
+        hand = (pack.robot.HAND_VOLUME, pack.robot.HAND_BATTERY, pack.robot.HAND_VOLUME)
         assert lengths(call) == [played(text) for text in hand]
         assert call.sent("S", "call") == []
         return
     (offer,) = call.sent("D", "capabilities")
     assert offer["tools"][:2] == ["status", "volume"]  # A newer one can also be tuned.
     # The sim starts at 50 %.
-    said = (speech.changed(70), speech.UNMEASURED, speech.changed(35))
+    said = (pack.robot.changed(70), pack.robot.UNMEASURED, pack.robot.changed(35))
     assert lengths(call) == [played(text) for text in said]
     assert run.report["volume"] == 35
     calls, results = call.sent("S", "call"), call.sent("D", "result")
@@ -51,6 +51,6 @@ async def test_the_volume_and_the_battery_by_voice(sim: Build) -> None:
 async def test_a_measured_battery_is_told(sim: Build) -> None:
     """A conversation of its own, because each one takes ten seconds of real time."""
     _, call = await converse(sim, "--battery", "80")
-    assert lengths(call)[1] == played(speech.charge(80, False))
+    assert lengths(call)[1] == played(pack.robot.charge(80, False))
     (told,) = {m["data"]["battery"] for m in call.sent("D", "result") if "battery" in m["data"]}
     assert told == 80

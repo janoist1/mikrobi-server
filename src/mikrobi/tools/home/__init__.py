@@ -13,16 +13,16 @@ Invariants
     Only a device of the household's own list can be reached, and only a light, a thermostat or a
     sensor. The bounds of its kind hold whatever the list says.
     The model only proposes. A change needs a readable state and heard words that agree with it:
-    "fel/le/be/ki" for the power, "feljebb/lejjebb/..." or the number itself for a level. If they
+    "up/down/on/off" for the power, "higher/lower/..." or the number itself for a level. If they
     name exactly one device of the list, it is that one, and a room or a number has to fit
     (heard.py). Otherwise the robot asks back, at most twice in a row. The same if the device is
-    already as asked, or a thermostat is off. A plain "igen" in the next question of the
+    already as asked, or a thermostat is off. A plain "yes" in the next question of the
     conversation then does it, if the robot has played our question to its end.
     At most one change per turn. Its id is on the disk as uncertain before the request leaves,
     and nothing ever sends it again, also not after a reconnect or a restart. A store that does not
     take it is told as that, and not as a fault of the home.
 Postconditions
-    run() returns the Hungarian sentence that is true now. After an uncertain request it reads
+    run() returns the sentence that is true now. After an uncertain request it reads
     the state first. If that does not show the change, the operation stays uncertain, because
     it may still come.
     A turn that is cancelled during the request leaves it uncertain. The next request for the

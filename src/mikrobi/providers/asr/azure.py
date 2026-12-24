@@ -3,6 +3,9 @@
 `serve` is the worker entry point. The SDK is imported only there, because its
 import loads a native library. Names follow the 1.53.2 wheel. No diagnostics
 logger is started, and the Python SDK documents no other telemetry switch.
+
+The worker has an empty environment, so it always speaks the default language of the package
+language. With a second pack the locale has to come in the BEGIN frame.
 """
 
 import threading
@@ -10,10 +13,10 @@ from collections.abc import Callable
 from importlib import import_module
 from typing import Any, Protocol
 
+from mikrobi.language import pack
 from mikrobi.providers.asr import wire
 from mikrobi.providers.asr.ports import BYTES_PER_MS, ENDED, FAILED, Event, Kind
 
-LANGUAGE = "hu-HU"
 SEGMENT_SILENCE_MS = 600
 TICKS_PER_US = 10
 
@@ -52,7 +55,7 @@ def load_sdk() -> Sdk:
 def build(sdk: Sdk, key: str, region: str, phrases: tuple[str, ...]) -> tuple[Any, Any]:
     """Construct a push stream and its recognizer. This opens no connection."""
     config = sdk.SpeechConfig(subscription=key, region=region)
-    config.speech_recognition_language = LANGUAGE
+    config.speech_recognition_language = pack.LOCALE
     config.set_profanity(sdk.ProfanityOption.Raw)
     names = sdk.PropertyId
     config.set_property(names.SpeechServiceConnection_EnableAudioLogging, "false")

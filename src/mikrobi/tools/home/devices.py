@@ -6,17 +6,11 @@ from enum import StrEnum
 from unicodedata import normalize
 
 from mikrobi.identity.principals import Redacted
-from mikrobi.media.endpoint.hungarian import folded
+from mikrobi.language import pack
+from mikrobi.language.text import folded
 
 MAX_DEVICES = 24
 MAX_NAME = 40
-# What Hungarian adds to a noun, without accents: "lámpát", "lámpában", "lámpám", "lámpákat".
-_ENDINGS = frozenset(
-    " t et at ot ba be ban ben bol ra re on en n rol nal nel tol hoz hez val vel nak nek ig ert k ek "
-    "ak ok ket kat m em am om met mat emet amat omat d det dat ja je jat jet nk nkat nket".split(
-        " "
-    )
-)
 _ENTITY = frozenset("abcdefghijklmnopqrstuvwxyz0123456789_")
 
 
@@ -126,11 +120,11 @@ def find(known: tuple[Device, ...], name: str) -> Device | None:
 
 
 def inflects(word: str, stem: str) -> bool:
-    return word.startswith(stem) and word[len(stem) :] in _ENDINGS
+    return word.startswith(stem) and word[len(stem) :] in pack.grammar.ENDINGS
 
 
 def named(known: tuple[Device, ...], heard: str) -> tuple[Device, ...]:
-    """Every device that the words name. "konyhai lámpa" names no device "lámpa" beside it."""
+    """Every device that the words name. A longer name is not the shorter one in it."""
     spoken = plain(heard).split()
     found: list[tuple[int, int, Device]] = []
     for device in known:

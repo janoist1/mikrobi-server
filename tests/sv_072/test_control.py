@@ -3,7 +3,7 @@
 import pytest
 
 from mikrobi.dialogue.turn.ports import GoOn
-from mikrobi.tools.robot import speech
+from mikrobi.language import pack
 from mikrobi.tools.robot.control import State, commands
 
 pytestmark = pytest.mark.asyncio
@@ -60,8 +60,8 @@ async def test_a_step_starts_from_what_the_robot_has_now() -> None:
 @pytest.mark.parametrize(
     ("level", "text", "answer"),
     [
-        (100, "hangosabban", speech.TOP),
-        (10, "halkabban", speech.BOTTOM),
+        (100, "hangosabban", pack.robot.TOP),
+        (10, "halkabban", pack.robot.BOTTOM),
         (20, "legyen húsz százalék a hangerő", "Már most is húsz százalék."),
     ],
 )
@@ -76,12 +76,12 @@ async def test_a_lost_answer_is_read_back() -> None:
     robot.answers = False
     assert await said(robot, "hangosabban") == "Rendben, hetven százalék."
     robot.obeys = False
-    assert await said(robot, "hangosabban") == speech.FAILED
+    assert await said(robot, "hangosabban") == pack.robot.FAILED
     robot.states = [robot.now, None]
-    assert await said(robot, "hangosabban") == speech.FAILED
+    assert await said(robot, "hangosabban") == pack.robot.FAILED
     robot.states = [None]
     asked = len(robot.asked)
-    assert await said(robot, "hangosabban") == speech.FAILED
+    assert await said(robot, "hangosabban") == pack.robot.FAILED
     assert len(robot.asked) == asked, "a step from an unknown level"
 
 
@@ -91,10 +91,10 @@ async def test_the_battery_and_the_volume_are_told() -> None:
     )
     assert "a töltőn vagyok" in await said(Hands(battery=99, charging=True), "merülsz")
     robot = Hands(80)
-    assert await said(robot, "mennyi az akkud") == speech.UNMEASURED
+    assert await said(robot, "mennyi az akkud") == pack.robot.UNMEASURED
     assert await said(robot, "mennyi a hangerő") == "A hangerőm nyolcvan százalék."
     robot.states = [None]
-    assert await said(robot, "mennyi az akkud") == speech.SILENT
+    assert await said(robot, "mennyi az akkud") == pack.robot.SILENT
 
 
 async def test_other_sentences_go_to_the_model() -> None:
@@ -104,11 +104,11 @@ async def test_other_sentences_go_to_the_model() -> None:
 async def test_a_robot_that_cannot_do_it_tells_how_it_is_done_by_hand() -> None:
     robot = Hands()
     robot.tools = {"status"}
-    assert await said(robot, "hangosabban") == speech.HAND_VOLUME
+    assert await said(robot, "hangosabban") == pack.robot.HAND_VOLUME
     for nobody in (None, robot):
         robot.tools = set()
-        assert await said(nobody, "hangosabban") == speech.HAND_VOLUME
-        assert await said(nobody, "mennyi az akkud") == speech.HAND_BATTERY
+        assert await said(nobody, "hangosabban") == pack.robot.HAND_VOLUME
+        assert await said(nobody, "mennyi az akkud") == pack.robot.HAND_BATTERY
     assert robot.asked == []
 
 
@@ -116,7 +116,7 @@ async def test_half_and_nothing_are_levels() -> None:
     robot = Hands(80)
     assert await said(robot, "Fél hangerőt kérek!") == "Rendben, ötven százalék."
     assert await said(robot, "hangerő nulla") == "Rendben, tíz százalék."
-    assert await said(robot, "hangerő 0") == speech.BOTTOM
+    assert await said(robot, "hangerő 0") == pack.robot.BOTTOM
 
 
 async def test_going_on_waits_for_the_volume() -> None:
@@ -124,8 +124,8 @@ async def test_going_on_waits_for_the_volume() -> None:
     tale = GoOn("Folytasd a mesét!", "Rendben, hetven százalék.")
     assert await done(robot, "hangosabban, és folytasd a mesét") == tale
     robot.now = State(100)
-    assert await done(robot, "folytasd hangosabban") == GoOn("Folytasd!", speech.TOP)
+    assert await done(robot, "folytasd hangosabban") == GoOn("Folytasd!", pack.robot.TOP)
     robot.obeys = robot.answers = False
-    assert await done(robot, "folytasd halkabban") == speech.FAILED
+    assert await done(robot, "folytasd halkabban") == pack.robot.FAILED
     robot.tools = set()
-    assert await done(robot, "folytasd halkabban") == speech.HAND_VOLUME
+    assert await done(robot, "folytasd halkabban") == pack.robot.HAND_VOLUME

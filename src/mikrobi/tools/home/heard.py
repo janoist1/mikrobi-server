@@ -1,17 +1,17 @@
 """What the heard words ask of a device. The model proposes, and this has to agree.
 
 Whole words and simple rules. Whatever they do not know is no request, and then the robot asks.
-Accents do not count, because recognizers are not consistent about them. Only "fél" and "fel" are
-told apart where that is possible.
+Accents do not count, because recognizers are not consistent about them. Only "half" and "up" are
+told apart by them where that is possible. The words are in language/hu/devices.py and numbers.py.
 """
 
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 
-from mikrobi.media.endpoint.hungarian import NOT, YES, words
+from mikrobi.language import pack
+from mikrobi.language.text import folded, words
 from mikrobi.tools.home.devices import Device, Kind, inflects, named, plain
-from mikrobi.tools.home.speech import numeral
 
 
 class Way(Enum):
@@ -22,7 +22,7 @@ class Way(Enum):
 @dataclass(frozen=True, slots=True)
 class Heard:
     refused: bool
-    """A "nem", or something that is not for now."""
+    """A "no", or something that is not for now."""
     astray: bool
     """The words are about another device, kind or room."""
     power: frozenset[Way]
@@ -30,65 +30,8 @@ class Heard:
     levels: frozenset[float]
     """Numbers that can be a level or a difference, in the unit of the device."""
     limit: Way | None
-    """ "maximumra" or "minimumra", if there is no number."""
+    """To the maximum or the minimum, if there is no number."""
 
-
-def _set(text: str) -> frozenset[str]:
-    return frozenset(plain(text).split())
-
-
-_ALWAYS_NOT = _set("mégse mégsem")
-_NOT = (
-    NOT | _ALWAYS_NOT | _set("nehogy volt ha amikor mikor múlva majd később holnap miután mielőtt")
-)
-_SPLIT = _set("de és aztán utána hanem")
-_FILL = _set("a az vagyis inkább na jó kérlek légyszi lécci mikrobi robi robot most is")
-
-_UP, _DOWN = _set("fel föl be"), _set("le ki")
-_PARTICLES = ("fel", "fol", "le", "be", "ki", "el", "meg")
-_KINDLE, _QUENCH = ("gyujts", "gyujtan", "gyujthat"), ("olts", "oltan", "olthat")
-_SWITCH = ("kapcs", *_KINDLE, *_QUENCH)
-# Told and not asked: "felkapcsolta", "le van kapcsolva", "a nyuszi felkapcsolja".
-_NO_SWITCH = ("kapcsolt", "kapcsolv", "kapcsolom", "kapcsolok", "kapcsolodn", "kapcsolodi")
-_TELLS = _set("kapcsolja kapcsolják kapcsoló")
-_START, _STOP = ("indits", "inditan"), ("zard", "zarj", "zarn")
-_PUT = ("allits", "allitan", "allithat", "csinal", "nyomd", "nyomj")
-_TAKE = ("vedd", "venn", "vegyel", "veszed")
-_MORE = ("emeld", "emelj", "emeln", "novelj", "noveld", "noveln")
-_LESS = ("csokkents", "csokkenten")
-_SETTING = (
-    *_PUT, *_TAKE, *_MORE, *_LESS, "teker", "csavar", "huzd", "tedd", "legyen", "lehetne", "kerek",
-    "kernek", "szeretnek",
-)  # fmt: skip
-_VERBS = (*_SWITCH, *_START, *_STOP, *_SETTING)
-
-_THINGS = {
-    Kind.LIGHT: ("villany", "lampa", "feny", "fenyero", "vilagitas"),
-    Kind.CLIMATE: ("futes", "termosztat", "radiator", "homerseklet"),
-}
-# What people ask to be switched or turned as well. A device with such a name counts as named.
-_OTHERS = (
-    "teve", "tv", "televizio", "radio", "hang", "zene", "ebreszto", "idozito", "telefon", "tablet",
-    "szamitogep", "ventilator", "klima", "redony", "magad", "mese",
-)  # fmt: skip
-_UNITS = {Kind.LIGHT: "szazalek", Kind.CLIMATE: "fok"}
-_COMPARED = {
-    Kind.LIGHT: (("vilagosabb", "fenyesebb"), ("sotetebb", "halvanyabb")),
-    Kind.CLIMATE: (("melegebb",), ("hidegebb", "huvosebb")),
-}
-_EITHER = (
-    ("feljebb", "foljebb", "magasabb", "erosebb"),
-    ("lejjebb", "lejebb", "alacsonyabb", "gyengebb"),
-)
-_CHANGED = {  # Verbs that are about one kind only.
-    Kind.LIGHT: (("erosits", "vilagosits"), ("tompits", "gyengits", "halvanyits")),
-    Kind.CLIMATE: (("melegits",), ()),
-}
-_ROOMS = (
-    "konyha", "nappali", "haloszoba", "gyerekszoba", "furdo", "eloszoba", "folyoso", "vece", "pince",
-    "padlas", "garazs", "terasz", "erkely", "emelet", "foldszint", "kamra", "dolgozoszoba",
-    "etkezo",
-)  # fmt: skip
 
 # Numbers
 
@@ -97,34 +40,19 @@ _ROOMS = (
 class _Number:
     value: float
     to: bool = False
-    """ "húszra" or "hússzal", so it is no count of something else."""
+    """It has a case, as in "to twenty" or "by twenty", so it is no count of something else."""
 
 
-_HALF, _HALF_TO = "½", "½ra"
-_CASES = _set("ra re on en an nál nél val vel cal zal zel tel nel szal")
-
-
-def _spelled() -> dict[str, _Number]:
-    found = {"masfel": _Number(1.5), "masfelre": _Number(1.5, True), "husszal": _Number(20, True)}
-    for number in range(101):
-        form = plain(numeral(number))
-        for one in (form, f"{form}to") if form.endswith("ket") else (form,):
-            found[one] = _Number(number)
-            if number != 1:  # "egyre" and "egyen" are other words.
-                found |= {one + case: _Number(number, True) for case in _CASES}
-    return found
-
-
-_NUMBERS = _spelled()
-_NO_NUMBER = frozenset({"hát", "őt"})
+_NUMBERS = {word: _Number(*found) for word, found in pack.numbers.spelled().items()}
 
 type _Token = str | _Number
 
 
 def _unit(token: _Token | None) -> Kind | None:
     if isinstance(token, str):
-        for kind, unit in _UNITS.items():
-            if inflects(token, unit) or token == f"{unit}kal":
+        for kind in (Kind.LIGHT, Kind.CLIMATE):
+            unit, with_it = pack.devices.UNITS[kind]
+            if inflects(token, unit) or token == with_it:
                 return kind
     return None
 
@@ -133,32 +61,35 @@ def _number(word: str) -> _Token:
     """ "21_5" was "21,5"."""
     if word.replace("_", "", 1).isdecimal() and word[0] != "_" and word[-1] != "_":
         return _Number(float(word.replace("_", ".")))
-    if word.startswith("fél") and plain(word) in ("fel", "felre", "felen"):
-        return _HALF if word == "fél" else _HALF_TO
+    if half := pack.numbers.half(word):
+        return half
     bare = plain(word)
-    return bare if word in _NO_NUMBER else _NUMBERS.get(bare, bare)
+    return bare if word in pack.numbers.NO_NUMBERS else _NUMBERS.get(bare, bare)
 
 
 def _tokens(part: str) -> list[_Token]:
-    """The words, with every number as one token and "felkapcsolnád" as two."""
+    """The words, with every number as one token, and a verb apart from its particle."""
+    n = pack.numbers
     raw = [token for word in words(part) for token in _unglued(_number(word))]
     found: list[_Token] = []
     at = 0
     while at < len(raw):
         token, rest = raw[at], raw[at + 1 :]
         at += 1
-        if token == "fel" and _unit(rest[0] if rest else None):
-            token = _HALF
-        if token == _HALF and rest and _unit(rest[0]):
+        if token == n.HALF_OR_UP and _unit(rest[0] if rest else None):
+            token = n.HALF
+        if token == n.HALF and rest and _unit(rest[0]):
             token = _Number(0.5)
         elif isinstance(token, _Number):
-            joined = rest[:1] == ["es"]
+            joined = rest[:1] == [n.AND]
             half = rest[joined] if len(rest) > joined else None
             after = rest[joined + 1] if len(rest) > joined + 1 else None
-            if half in (_HALF, _HALF_TO, "felre") or (half == "fel" and _unit(after)):
-                token = _Number(token.value + 0.5, half in (_HALF_TO, "felre"))
+            if half in (n.HALF, n.HALF_TO, n.HALF_OR_UP_TO) or (
+                half == n.HALF_OR_UP and _unit(after)
+            ):
+                token = _Number(token.value + 0.5, half in (n.HALF_TO, n.HALF_OR_UP_TO))
                 at += joined + 1
-            elif rest and isinstance(rest[0], str) and rest[0] in _CASES:
+            elif rest and isinstance(rest[0], str) and rest[0] in n.CASES:
                 token = _Number(token.value, True)
                 at += 1
         found.append(token)
@@ -167,9 +98,9 @@ def _tokens(part: str) -> list[_Token]:
 
 def _unglued(token: _Token) -> tuple[_Token, ...]:
     if isinstance(token, str):
-        for particle in _PARTICLES:
+        for particle in pack.devices.PARTICLES:
             rest = token.removeprefix(particle)
-            if rest != token and rest.startswith(_VERBS):
+            if rest != token and rest.startswith(pack.devices.VERBS):
                 return particle, rest
     return (token,)
 
@@ -186,14 +117,15 @@ def _parts(text: str) -> list[list[_Token]]:
             marked += "_" if inside else "|"
         else:
             marked += "|" if letter in "!?;:…–—" else letter
-    marked = marked.replace("%", " százalék ").replace("°C", " fok ").replace("°", " fok ")
+    marked = marked.replace("%", f" {pack.numbers.PERCENT} ")
+    marked = marked.replace("°C", "°").replace("°", f" {pack.numbers.DEGREES} ")
     return [_tokens(part) for part in marked.split("|")]
 
 
 def _reasons_cut(part: list[_Token]) -> list[_Token]:
-    """Without "mert nem látok ki" and "hogy ne legyen sötét"."""
+    """Without what comes after "because" and "so that ... not"."""
     for at, token in enumerate(part):
-        if token in ("mert", "nehogy") or (token == "hogy" and part[at + 1 : at + 2] == ["ne"]):
+        if token in pack.devices.REASONS or tuple(part[at : at + 2]) == pack.grammar.SO_THAT_NOT:
             return part[:at]
     return part
 
@@ -203,7 +135,7 @@ def _clauses(parts: list[list[_Token]]) -> list[list[_Token]]:
     for part in parts:
         found.append([])
         for token in part:
-            if token in _SPLIT:
+            if token in pack.devices.SPLITS:
                 found.append([])
             else:
                 found[-1].append(token)
@@ -224,7 +156,7 @@ class _Clause:
         self.thing = any(_general(word) for word in self.said) or bool(
             named(known, " ".join(self.said))
         )
-        self.setting = self.has(_SETTING)
+        self.setting = self.has(pack.devices.SETTING)
 
     def has(self, stems: tuple[str, ...]) -> bool:
         return any(word.startswith(stems) for word in self.said)
@@ -232,13 +164,16 @@ class _Clause:
     @property
     def switching(self) -> bool:
         return any(
-            w.startswith(_SWITCH) and not w.startswith(_NO_SWITCH) and w not in _TELLS
+            w.startswith(pack.devices.SWITCH)
+            and not w.startswith(pack.devices.NO_SWITCH)
+            and w not in pack.devices.TELLS
             for w in self.said
         )
 
     def _bare(self, after_switch: bool) -> bool:
-        """ "lámpát le", or "vagyis le" after a request."""
-        rest = [w for w in self.tokens if w not in _FILL | _UP | _DOWN]
+        """A thing and a direction without a verb, or a direction alone after a request."""
+        aside = pack.devices.FILL | pack.devices.ON | pack.devices.OFF
+        rest = [w for w in self.tokens if w not in aside]
         about = all(
             isinstance(w, str) and (_general(w) or any(inflects(w, n) for n in self.names))
             for w in rest
@@ -246,47 +181,55 @@ class _Clause:
         return about if rest else after_switch
 
     def power(self, after_switch: bool) -> set[Way]:
-        weak = (*_PUT, *_TAKE) if self.kind is Kind.LIGHT else _PUT
+        weak = pack.devices.PUT + (pack.devices.TAKE if self.kind is Kind.LIGHT else ())
         found = set()
         said = set(self.said)
         if self.switching or (self.thing and self.has(weak)) or self._bare(after_switch):
-            found |= {Way.UP} if said & _UP else set()
-            found |= {Way.DOWN} if said & _DOWN else set()
-        if self.has(_KINDLE) or (self.thing and self.has(_START)):
+            found |= {Way.UP} if said & pack.devices.ON else set()
+            found |= {Way.DOWN} if said & pack.devices.OFF else set()
+        if self.has(pack.devices.KINDLE) or (self.thing and self.has(pack.devices.START)):
             found.add(Way.UP)
-        if self.has(_QUENCH) or (self.thing and self.has(_STOP)):
+        if self.has(pack.devices.QUENCH) or (self.thing and self.has(pack.devices.STOP)):
             found.add(Way.DOWN)
-        if self.thing and "kapcsolj" in said and not said & (_UP | _DOWN):
+        if (
+            self.thing
+            and pack.devices.SWITCH_ALONE in said
+            and not said & (pack.devices.ON | pack.devices.OFF)
+        ):
             found.add(Way.UP)
-        if self.kind is Kind.LIGHT and "legyen" in said:
-            found |= {Way.UP} if said & {"vilagos", "vilagossag", "feny"} else set()
-            found |= {Way.DOWN} if "sotet" in said else set()
+        if self.kind is Kind.LIGHT and pack.devices.LET_THERE_BE in said:
+            found |= {Way.UP} if said & pack.devices.LIGHT else set()
+            found |= {Way.DOWN} if pack.devices.DARKNESS in said else set()
         return found
 
     def move(self) -> set[Way]:
         about = self.thing or any(_unit(token) for token in self.tokens)
         found = set()
         for index, way in enumerate(Way):
-            compared = (*_COMPARED[self.kind][index], *_EITHER[index])
-            changed = _CHANGED[self.kind][index]
+            compared = (
+                *pack.devices.COMPARED[self.kind][index],
+                *pack.devices.HIGHER_OR_LOWER[index],
+            )
+            changed = pack.devices.CHANGED[self.kind][index]
             if (
                 (self.has(compared) and (self.setting or about))
-                or (bool({"fel", "fol"} & {*self.said} if way is Way.UP else {"le"} & {*self.said})
+                or (bool(pack.devices.UP_OR_DOWN[index] & {*self.said})
                     and self.setting and about)
-                or (self.has((_MORE, _LESS)[index]) and about)
-                or (("tobb", "kevesebb")[index] in self.said and self.thing)
-                or (bool(changed) and self.has(changed) and (self.thing or "melegits" in self.said))
+                or (self.has((pack.devices.MORE, pack.devices.LESS)[index]) and about)
+                or (pack.devices.MORE_OR_LESS[index] in self.said and self.thing)
+                or (bool(changed) and self.has(changed)
+                    and (self.thing or pack.devices.WARM_UP in self.said))
                 or (
                     self.kind is Kind.CLIMATE
-                    and self.has(("futs",))
-                    and ("jobban", "kevesbe")[index] in self.said
+                    and self.has(pack.devices.HEAT)
+                    and pack.devices.HEAT_MORE_OR_LESS[index] in self.said
                 )
             ):  # fmt: skip
                 found.add(way)
         return found
 
     def levels(self) -> set[float]:
-        """ "húsz percig" and "két lámpát" have none."""
+        """For so many minutes and so many lamps are none."""
         found = set()
         for at, token in enumerate(self.tokens):
             if not isinstance(token, _Number):
@@ -295,7 +238,11 @@ class _Clause:
             unit = _unit(following)
             level = token.to or following is None
             if isinstance(following, str):
-                level = level or following in _FILL or following.startswith(_SETTING)
+                level = (
+                    level
+                    or following in pack.devices.FILL
+                    or following.startswith(pack.devices.SETTING)
+                )
             if token.value == 1 and not unit:
                 continue  # An article.
             if unit is self.kind or (not unit and level and (self.thing or self.setting)):
@@ -306,17 +253,17 @@ class _Clause:
         if not (self.thing or self.setting):
             return set()
         full = any(
-            first == "teljes" and second.startswith("fenyer")
+            first == pack.devices.FULL and second.startswith(pack.devices.BRIGHTNESS)
             for first, second in zip(self.said, self.said[1:], strict=False)
         )
-        found = {Way.UP} if full or self.has(("maximum", "maximalis")) else set()
-        return found | ({Way.DOWN} if self.has(("minimum", "minimalis")) else set())
+        found = {Way.UP} if full or self.has(pack.devices.MOST) else set()
+        return found | ({Way.DOWN} if self.has(pack.devices.LEAST) else set())
 
 
 def _general(word: str, kind: Kind | None = None) -> bool:
     return any(
         inflects(word, stem)
-        for of, stems in _THINGS.items()
+        for of, stems in pack.devices.THINGS.items()
         if kind in (None, of)
         for stem in stems
     )
@@ -330,9 +277,9 @@ def _astray(
         return True
     other = Kind.CLIMATE if device.kind is Kind.LIGHT else Kind.LIGHT
     if device not in meant and not any(_general(word, device.kind) for word in said):
-        if any(_general(word, other) or word.startswith(_OTHERS) for word in said):
+        if any(_general(word, other) or word.startswith(pack.devices.OTHERS) for word in said):
             return True
-    rooms = [room for room in _ROOMS if any(word.startswith(room) for word in said)]
+    rooms = [room for room in pack.devices.ROOMS if any(word.startswith(room) for word in said)]
     # One thermostat may well heat a room that its name does not tell.
     near = (device,) if device.kind is Kind.LIGHT else known
     return any(not any(_is_in(one, room) for one in near) for room in rooms)
@@ -357,7 +304,7 @@ def understand(text: str, known: tuple[Device, ...], device: Device) -> Heard:
     levels = _all(clauses, _Clause.levels)
     limits = _all(clauses, _Clause.limit)
     return Heard(
-        refused=bool(everything & _ALWAYS_NOT or set(said) & _NOT),
+        refused=bool(everything & pack.devices.NEVER_MIND or set(said) & pack.devices.NOT_NOW),
         astray=_astray(said, known, changeable, device),
         power=frozenset(power),
         move=frozenset(_all(clauses, _Clause.move)),
@@ -372,19 +319,11 @@ def _all[T](clauses: list[_Clause], of: Callable[[_Clause], set[T]]) -> set[T]:
 
 # A plain answer
 
-_POLITE = _set(
-    "köszi köszönöm kösz kérlek légyszi légyszíves légy szíves lécci hát na akkor mikrobi robi "
-    "robika robot"
-)
-_YES = YES | _set("szeretném")
-_WITH_YES = _set("hogy legyen")
-_NO = NOT | _set("mégse mégsem hagyd dehogy dehogyis")
-_WITH_NO = _set("kell így inkább most persze hogy jó kérem szeretném")
-
 
 def verdict(text: str) -> bool | None:
     """A plain yes or no to a question of ours. Anything else is a new request."""
-    said = _set(text) - _POLITE
-    if said & _NO:
-        return False if said <= _NO | _WITH_NO else None
-    return True if said & _YES and said <= _YES | _WITH_YES else None
+    d = pack.devices
+    said = frozenset(folded(text)) - d.POLITE
+    if said & d.DECLINED:
+        return False if said <= d.DECLINED | d.BESIDE_NO else None
+    return True if said & d.AGREED and said <= d.AGREED | d.BESIDE_YES else None

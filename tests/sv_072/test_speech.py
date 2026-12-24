@@ -2,6 +2,7 @@
 
 import pytest
 
+from mikrobi.language import pack
 from mikrobi.tools.robot import speech
 from mikrobi.tools.robot.speech import Battery, Level, Volume, find, goes_on
 from tests.sv_072.sentences import ASIDE, BATTERIES, HALF, LEVELS, OTHERS, VOLUMES
@@ -64,8 +65,8 @@ def test_the_volume_stays_between_the_bounds_of_the_button(
 
 
 def test_the_answers_are_short_and_speak_the_numbers() -> None:
-    assert speech.changed(25) == "Rendben, huszonöt százalék."
-    assert speech.same(100) == speech.TOP and speech.same(10) == speech.BOTTOM
+    assert pack.robot.changed(25) == "Rendben, huszonöt százalék."
+    assert speech.same(100) == pack.robot.TOP and speech.same(10) == pack.robot.BOTTOM
     assert speech.same(50) == "Már most is ötven százalék."
-    assert speech.charge(0, False) == "Az akkum nulla százalékon áll."
-    assert speech.charge(100, True) == "Az akkum száz százalékon áll, és a töltőn vagyok."
+    assert pack.robot.charge(0, False) == "Az akkum nulla százalékon áll."
+    assert pack.robot.charge(100, True) == "Az akkum száz százalékon áll, és a töltőn vagyok."

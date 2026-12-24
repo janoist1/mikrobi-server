@@ -10,7 +10,7 @@ from addon.speech.doubles import Step
 from addon.v1.reads import Reads
 from mikrobi.dialogue.prompt import Prompt
 from mikrobi.identity.principals import Board
-from mikrobi.tools.robot import speech
+from mikrobi.language import pack
 from tests.integration.v1.rig import SECOND, Lab, Tls, lab
 from tests.integration.v1.robot import CAPS, Robot
 from tests.integration.v1.test_talk import again, scripted, turn
@@ -72,7 +72,7 @@ async def test_an_older_robot_gets_a_friendly_answer(
         else:
             robot = await equipped(room, *tools)
         await turn(room, robot)
-        assert " ".join(captions(robot)) == speech.HAND_VOLUME
+        assert " ".join(captions(robot)) == pack.robot.HAND_VOLUME
         assert robot.last("turn_end")["outcome"] == "ok" and calls(robot) == []
 
 
@@ -95,7 +95,7 @@ async def test_a_robot_that_does_not_answer_holds_no_turn(
         silent |= {"status"}
         before = room.clock.now
         await turn(room, robot)
-        assert captions(robot)[-1] == speech.FAILED
+        assert captions(robot)[-1] == pack.robot.FAILED
         assert room.clock.now - before < 6 * SECOND
         silent.clear()
         await turn(room, robot)
@@ -274,7 +274,7 @@ async def test_a_tale_waits_if_the_volume_did_not_change(
         await turn(room, robot)
         robot.log.clear()
         await turn(room, robot)
-        assert " ".join(captions(robot)) == speech.HAND_VOLUME and len(prompts) == 1
+        assert " ".join(captions(robot)) == pack.robot.HAND_VOLUME and len(prompts) == 1
         await turn(room, robot)
         assert prompts[1].tale
 

@@ -6,11 +6,6 @@ from mikrobi.language import pack
 from mikrobi.language.text import folded
 
 
-def weekday(number: int) -> str:
-    """Only for tools/home/weather.py, until SV-079 has moved its words. Then delete it."""
-    return pack.today.WEEKDAYS[number]
-
-
 def today(now: datetime, question: str) -> str:
     """Pre: `now` is in the time zone of the household.
 

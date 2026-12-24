@@ -7,11 +7,6 @@ from mikrobi.language import pack
 from mikrobi.language.request import is_request
 from mikrobi.language.text import folded, without
 
-# Only for tools/robot/speech.py, until SV-079 has moved its words. Then delete the three.
-AGAIN = pack.requests.AGAIN
-ASKS = pack.requests.SAY_AGAIN
-BESIDE = pack.requests.BESIDE_AGAIN
-
 TAIL = 400  # Characters of a tale, about half a minute. A part of it can take four minutes.
 
 

@@ -32,8 +32,8 @@ sees SpeechError or, if it was waiting, the cancellation. Diagnostics are fixed
 texts without provider detail, region, voice, key or spoken text.
 """
 
-# text.py and effect.py contain selected Hungarian segmentation, SSML and PCM
-# effect rules of xiaozhi-esp32-server and its fork, ledger records
+# text.py, effect.py and language/hu/segments.py contain selected Hungarian segmentation,
+# SSML and PCM effect rules of xiaozhi-esp32-server and its fork, ledger records
 # tts-segmentation, tts-ssml, tts-robot-effects and their tests, under this notice:
 #
 # MIT License

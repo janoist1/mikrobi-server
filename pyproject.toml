@@ -326,6 +326,7 @@ critical_patterns = [
     "contextlib.asynccontextmanager",
     "dataclasses.dataclass",
     "mikrobi.__init__",
+    "mikrobi.language",
     "mikrobi.sessions.core",
     "numpy",
     "numpy.typing.NDArray",
@@ -381,6 +382,7 @@ critical_patterns = [
     "json.loads",
     "mikrobi.__init__",
     "mikrobi.identity",
+    "mikrobi.language",
     "mikrobi.sessions.core",
     "threading.Lock",
     "typing.Any",
@@ -459,15 +461,15 @@ critical_patterns = [
 ]
 "mikrobi.tools.robot" = [
     "collections.abc.Callable", "collections.abc.Coroutine", "collections.abc.Mapping", "dataclasses.dataclass",
-    "mikrobi.__init__", "mikrobi.dialogue.phrases", "mikrobi.dialogue.story", "mikrobi.dialogue.turn",
-    "mikrobi.tools.home", "typing.Any", "typing.Protocol",
+    "mikrobi.__init__", "mikrobi.dialogue.story", "mikrobi.dialogue.turn", "mikrobi.language",
+    "typing.Any", "typing.Protocol",
 ]
 "mikrobi.tools.home" = [
     "asyncio.TaskGroup", "collections.abc.Callable", "collections.abc.Coroutine",
     "collections.abc.Mapping", "collections.abc.Sequence",
     "dataclasses.dataclass", "datetime.datetime", "enum.Enum", "enum.StrEnum", "json.dumps",
-    "math.isfinite", "mikrobi.__init__", "mikrobi.dialogue.prompt", "mikrobi.identity",
-    "mikrobi.media.endpoint", "mikrobi.providers.gateway", "mikrobi.storage", "typing.Any",
+    "math.isfinite", "mikrobi.__init__", "mikrobi.identity",
+    "mikrobi.language", "mikrobi.providers.gateway", "mikrobi.storage", "typing.Any",
     "typing.Protocol",
     "unicodedata.normalize",
 ]
