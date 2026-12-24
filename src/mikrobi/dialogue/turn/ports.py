@@ -64,6 +64,10 @@ class Wire(Protocol):
         """Send the final transcript."""
         ...
 
+    def answers(self, question: str) -> None:
+        """Keep the reply under this question instead of the transcript. Nothing is sent."""
+        ...
+
     def reply_begin(self, kind: Role) -> None: ...
 
     def cue(self, sample: int, emoji: str | None, caption: str) -> None:

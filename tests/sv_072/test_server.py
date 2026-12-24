@@ -1,10 +1,12 @@
 """The whole server: a robot turns louder and tells its battery without a model."""
 
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from addon.speech.doubles import Step
 from addon.v1.reads import Reads
 from mikrobi.dialogue.prompt import Prompt
 from mikrobi.identity.principals import Board
@@ -163,6 +165,41 @@ async def test_one_sentence_turns_it_up_and_goes_on_with_the_tale(
         assert len(prompts) == 3 and all(prompt.tale for prompt in prompts)
         assert "«Volt egy róka.»" in prompts[1].note
         assert "hangosabban" not in prompts[1].text.lower() + prompts[2].context.lower()
+
+
+class Parts:
+    """Another part of the tale for each prompt."""
+
+    def __init__(self, *parts: str) -> None:
+        self._left = iter(parts)
+
+    def __iter__(self) -> Iterator[Step]:
+        return iter((next(self._left),))
+
+
+@pytest.mark.parametrize("keeps", [True, False])
+@pytest.mark.parametrize("reconnects", [False, True])
+@pytest.mark.parametrize("both", ["Folytasd hangosabban!", "Hangosabban, és folytasd a mesét!"])
+async def test_the_part_after_a_volume_order_belongs_to_the_tale(
+    both: str,
+    reconnects: bool,
+    keeps: bool,
+    loopback_tls: Tls,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    prompts: list[Prompt] = []
+    parts = Parts("Volt egy róka.", "Elment az erdőbe.", "Talált egy medvét.")
+    said = scripted(prompts, TELL, both, GO_ON, reply=parts)
+    data = tmp_path / "data" if keeps else None
+    async with lab(loopback_tls, monkeypatch, providers=said, data=data) as room:
+        robot = await equipped(room, "status", "volume")
+        await turn(room, robot)
+        await turn(room, robot)
+        if reconnects:
+            assert await again(room, robot) == "context"
+        await turn(room, robot)
+        assert prompts[2].tale and "«Volt egy róka. Elment az erdőbe.»" in prompts[2].note
 
 
 async def test_without_a_tale_only_the_volume_changes(

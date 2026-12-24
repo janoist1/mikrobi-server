@@ -128,6 +128,12 @@ VOLUMES: tuple[tuple[str, Volume], ...] = (
     ("mesélj tovább kicsit hangosabban", MORE),
     ("Halkabban, mert alszik a baba, és folytasd a mesét!", DOWN),
     ("mondd még egyszer hangosabban", UP),
+    ("halkabban mert alszik a baba és folytasd a mesét", DOWN),
+    ("folytasd, de ne ilyen hangosan", DOWN),
+    ("Folytasd a mesét, de ne olyan halkan!", UP),
+    ("tudsz halkan beszélni", DOWN),
+    ("Halkabban! Mert alszik a baba.", DOWN),
+    ("halkabban, mert csendet kérek", DOWN),
     ("ismételd meg hangosabban", UP),
 )
 
@@ -263,4 +269,15 @@ OTHERS = (
     "vedd le a tévé hangerejét",
     "vedd le a tévé hangját",
     "Halkabban a tévét!",
+    # Another order beside it, which nobody may drop.
+    "Beszélj halkabban, mert alszik a baba. Kapcsold le a lámpát!",
+    "Halkabban, mert alszik a baba, és kapcsold le a lámpát!",
+    "halkabban mert alszik a baba és kapcsold le a lámpát",
+    "Halkabban, mert alszik a baba, és mesélj egy mesét!",
+    "Halkabban, hogy ne ébredjen fel a baba, és mondj egy viccet!",
+    "Halkabban, mert alszik a baba. Hány óra van?",
+    "halkabban mert alszik a baba és ne mesélj",
+    "Halkabban, mert alszik a baba. Szép ez a mese.",
+    "szeretnék hangosabb lenni",
+    "szeretnék hangosabban beszélni",
 )

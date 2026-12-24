@@ -175,6 +175,10 @@ class TurnWire:
         self._send("transcript", text=shorten(text), final=True)
         self._remember(Exchange(text, ""))
 
+    def answers(self, question: str) -> None:
+        self._heard = question
+        self._remember(Exchange(question, ""))
+
     def reply_begin(self, kind: Role) -> None:
         self._send("reply_begin", kind=kind)
 

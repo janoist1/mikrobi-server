@@ -268,6 +268,7 @@ class Turn[S: Segment]:
                 plan = talk.modes.go_on(answer.question, talk.history.exchanges())
                 if plan is not None:  # The tale itself sounds at the new volume.
                     self._speaker.style = plan.style
+                    self._wire.answers(answer.question)
                     return await self._answer(
                         answer.question, plan, hurry, following, settled=False
                     )

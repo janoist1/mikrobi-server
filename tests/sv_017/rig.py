@@ -56,6 +56,9 @@ class V1:
     def transcript(self, text: str) -> None:
         self._send("transcript", text=text, final=True)
 
+    def answers(self, question: str) -> None:
+        pass
+
     def reply_begin(self, kind: Role) -> None:
         self._send("reply_begin", kind=kind)
 

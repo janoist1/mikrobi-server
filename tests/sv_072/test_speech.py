@@ -3,13 +3,26 @@
 import pytest
 
 from mikrobi.tools.robot import speech
-from mikrobi.tools.robot.speech import Battery, Level, Volume, find
+from mikrobi.tools.robot.speech import Battery, Level, Volume, find, goes_on
 from tests.sv_072.sentences import BATTERIES, HALF, LEVELS, OTHERS, VOLUMES
 
 
 @pytest.mark.parametrize(("said", "wanted"), VOLUMES)
 def test_an_order_about_the_volume(said: str, wanted: Volume) -> None:
     assert find(said) == wanted
+
+
+@pytest.mark.parametrize(
+    ("said", "then"),
+    [
+        ("folytasd, de ne ilyen hangosan", "Folytasd!"),
+        ("halkabban mert alszik a baba és folytasd a mesét", "Folytasd a mesét!"),
+        ("hangosabban, mert tovább megyünk", ""),
+        ("halkabban", ""),
+    ],
+)
+def test_what_goes_on_beside_an_order(said: str, then: str) -> None:
+    assert find(said) is not None and goes_on(said) == then
 
 
 @pytest.mark.parametrize("said", BATTERIES)

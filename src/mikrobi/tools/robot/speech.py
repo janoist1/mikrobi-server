@@ -93,11 +93,20 @@ _DO = _set(
     "válts kérek kérem kérnék szeretnék adj magad magadat magadon"
 )
 _BE = _set("legyen legyél légy lenni lehetne lehetnél lennél lenne kérek kérnék szeretnék")
-_CAN = _set("tudnál tudnád tudsz tudod lehet lehetne lehetnél szeretnék")
+_CAN = _set("tudnál tudnád tudsz tudod lehet lehetne lehetnél")  # "Szeretnék" is about oneself.
 # "Halkabban beszélni nehéz" asks for nothing, so these need one of the words above.
 _INFINITIVES = _set("beszélni mesélni mondani venni állítani lenni hangosítani halkítani")
 _GO_ON = _set("folytasd folytassad folytassuk folytathatod folytatnád tovább")
 _TALE = _set("mesét meséd mesédet történetet sztorit")  # Only beside one of these.
+# With these somebody asks for something else after a reason.
+_ORDERS = _set(
+    "kapcsold kapcsolj kapcsoljad oltsd gyújtsd állítsd állíts vedd vegyél tedd tegyél húzd nyisd "
+    "zárd csukd indítsd tekerd fűts hűts mesélj meséld mondd mondj mondjad mondjál beszélj szólj "
+    "folytasd folytassuk ismételd olvass olvasd énekelj játsszunk játssz játsszál kérdezz számolj "
+    "csinálj csináld adj kérek kérünk keress mutass mutasd segíts hívd írd jegyezd felejtsd "
+    "emlékeztess ébressz hallgass hagyd halkíts halkítsd hangosíts hangosítsd "
+    "tudnál tudnád tudsz tudod hány mennyi milyen"
+)
 _FLY = phrases("a légy", "egy légy")  # No "légy halkabb".
 
 _VOLUME = _set(
@@ -146,6 +155,7 @@ for _loud, _loudly, _by in (("hangos", "hangosan", -1), ("halk", "halkan", 1)):
         _said = phrases(
             f"ne beszélj {_how} {_loudly}", f"ne mesélj {_how} {_loudly}",
             f"ne legyél {_how} {_loud}", f"ne légy {_how} {_loud}",
+            f"folytasd de ne {_how} {_loudly}", f"folytasd a mesét de ne {_how} {_loudly}",
         )  # fmt: skip
         _COMPLAINTS |= dict.fromkeys(_said, _by * STEP)
 
@@ -219,7 +229,7 @@ def _volume(spoken: Words) -> Volume | None:
     known = _DO | _GO_ON | _SMALL | _LARGE | _VOLUME | _VOICE | _LOUDER | _SOFTER
     if said & _GO_ON:
         known |= _TALE
-    if said & _SPEAK or {"tudnal", "lehetne"} & said and {"beszelni", "meselni"} & said:
+    if said & _SPEAK or {"tudnal", "tudsz", "lehetne"} & said and {"beszelni", "meselni"} & said:
         up, down = up or bool(said & _ALOUD), down or bool(said & _HUSHED)
         known |= _ALOUD | _HUSHED
         itself = up or down or itself
@@ -283,8 +293,9 @@ def find(text: str) -> Request | None:
     text = _halved(text)
     parts, whole = clauses(text), folded(text)
     plain = [_plain(part) for part in parts]
-    # A comma may also stand inside of it, or inside of its reason.
-    ways = (parts, [whole], plain, [_plain(whole)])
+    sentences = text.replace("!", ".").replace("?", ".").replace("…", ".").split(".")
+    # A comma may also stand inside of it, or inside of its reason, but no end of a sentence.
+    ways = (parts, [whole], plain, [_plain(folded(sentence)) for sentence in sentences])
     return next((one for way in ways if (one := _only(way)) is not None), None)
 
 
@@ -313,11 +324,21 @@ def goes_on(text: str) -> str:
 
 
 def _plain(spoken: Words) -> Words:
-    """Without its reason: "mert alszik a baba" or "hogy ne ébredjen fel"."""
+    """Without its reason: "mert alszik a baba" or "hogy ne ébredjen fel".
+
+    A reason ends where something else is asked for, so that this is never lost.
+    """
+    left: list[str] = []
+    reason = False
     for at, word in enumerate(spoken):
         if word == "mert" or spoken[at : at + 2] == ("hogy", "ne"):
-            return spoken[:at]
-    return spoken
+            reason = True
+        elif word in _ORDERS and reason:
+            reason = False
+            left += ["ne"] if spoken[at - 1] == "ne" else []
+        if not reason:
+            left.append(word)
+    return tuple(left)
 
 
 def _only(parts: list[Words]) -> Request | None:
