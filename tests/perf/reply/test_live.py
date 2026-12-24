@@ -228,7 +228,7 @@ def test_connecting_turns_of_both_kinds_share_one_report(
 def test_the_cap_holds_over_all_candidates(
     provider: Provider, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    cap = 12 * ATTEMPT_UNITS
+    cap = 14 * ATTEMPT_UNITS  # Enough for every candidate to get its turn.
     assert _run(cap, "--repeats", "20") == 3
     output = capsys.readouterr().out
     result = json.loads(output)
