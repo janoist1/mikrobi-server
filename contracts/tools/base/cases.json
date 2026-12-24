@@ -9,7 +9,7 @@
     },
     {
       "call":{"type":"call","v":1,"sid":"s1","id":"r-2","name":"status","args":{},"ttl_ms":30000},
-      "result":{"type":"result","v":1,"sid":"s1","id":"r-2","status":"ok","data":{"level":25}}
+      "result":{"type":"result","v":1,"sid":"s1","id":"r-2","status":"ok","data":{"battery":80,"charging":false,"level":25}}
     },
     {
       "call":{"type":"call","v":1,"sid":"s1","id":"r-3","name":"volume","args":{"level":0},"ttl_ms":1},

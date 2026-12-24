@@ -24,5 +24,6 @@ Guarantees
   gets its window in full. Transport delay is not compensated. A readback follows the expired call on the same ordered writer.
 * Every method first applies due deadlines. `expire` only frees the memory of idle devices.
 
-State lives in this process. SV-025 adds the durable record before any real effect is enabled.
+State lives in this process. SV-025 adds the durable record before any lasting effect is enabled.
+The volume is none: SV-072 sends it as an absolute value, after a read of the present one.
 """

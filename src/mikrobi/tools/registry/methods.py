@@ -64,7 +64,16 @@ def _level(data: Object) -> Object | None:
     return {"level": data["level"]} if _percent(data.get("level")) else None
 
 
-STATUS = Method("status", args=lambda args: not args, data=_level)
+def _state(data: Object) -> Object | None:
+    """A battery that is missing or makes no sense is not known. The level still counts."""
+    known = _level(data)
+    if known is not None and _percent(data.get("battery")):
+        known["battery"] = data["battery"]
+        known["charging"] = data.get("charging") is True
+    return known
+
+
+STATUS = Method("status", args=lambda args: not args, data=_state)
 VOLUME = Method(
     "volume",
     args=lambda args: args.keys() == {"level"} and _percent(args["level"]),

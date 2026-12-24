@@ -6,7 +6,7 @@ are in [cases.json](cases.json).
 
 | Method | Class | `args` | `data` on `ok` | Readback |
 |---|---|---|---|---|
-| `status` | read | none | `level`, current volume in percent | |
+| `status` | read | none | `level`, current volume in percent, optional `battery` in percent and `charging` | |
 | `volume` | mutation | `level`, absolute percent | optional `level` | `status` |
 
 S sends a `call` without `turn`, D answers with one `result`. Both need `tools` and hold
@@ -15,6 +15,10 @@ definitions `<method>.args`, `<method>.ok` and `accepted` in
 [methods.schema.json](methods.schema.json). Check that every number in `args` is spelled
 in digits before converting it. S reads no other member of `data`, so a later revision
 can add some.
+
+**Battery.** `battery` is left out while D has no measurement. `charging` is true while the
+cable supplies D, so a full battery looks the same. S treats a `battery` out of range as
+missing. Both came with SV-072, and an older D or S works without them.
 
 **TTL.** `ttl_ms` on the wire is what is left of the 1–30,000 ms budget at handoff. S
 takes no answer at or after that deadline. S never sends an operation twice, which is

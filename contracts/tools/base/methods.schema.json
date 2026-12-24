@@ -3,7 +3,15 @@
   "$defs": {
     "level": {"type":"integer","minimum":0,"maximum":100},
     "status.args": {"type":"object","additionalProperties":false},
-    "status.ok": {"type":"object","properties":{"level":{"$ref":"#/$defs/level"}},"required":["level"]},
+    "status.ok": {
+      "type":"object",
+      "properties":{
+        "level":{"$ref":"#/$defs/level"},
+        "battery":{"type":"integer","minimum":0,"maximum":100},
+        "charging":{"type":"boolean"}
+      },
+      "required":["level"]
+    },
     "volume.args": {
       "type":"object","properties":{"level":{"$ref":"#/$defs/level"}},
       "required":["level"],"additionalProperties":false
