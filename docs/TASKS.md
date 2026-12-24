@@ -977,6 +977,22 @@ Measure what history, facts, notes, home control and weather add between the end
 - **Verify** A bench by hand with an empty store and one of a year, and a test that counts.
 - **Source** Own work.
 
+### SV-077 · Mend what a child notices of the W3 review
+
+**M · 60 min** · **SIM-only** · **Bench** 0 min · **Owner** 0 min · **Calendar** 0 min
+
+**Needs** SV-051, SV-071, SV-072, SV-075 · **Lane** Dialogue
+
+**Own** `src/mikrobi/dialogue/`, `src/mikrobi/tools/`, `addon/v1/talk.py`, `addon/supervisor/spend.py`
+
+**Status** Built and tested with doubles, see [evidence](evidence/SV-077.md). Not tried on a robot.
+
+A resting model, a stop, two wishes in one sentence, a full store and a "Jöhet!" get the answer a child expects.
+
+- **Accept** Only what needs the model is refused, and the day limit still holds. "Csend!" and "Stop!" end politely, but a game keeps its own words. A tale and the volume both happen. A full store is not called a fault of the home.
+- **Verify** Sentence tables in both directions, whole-server turns at the limit, and seeded breaks.
+- **Source** Own work.
+
 ### SV-032 · Apply allowlisted HA actions
 
 **M · 40 min** · **SIM-only** · **Bench** 0 min · **Owner** 0 min · **Calendar** 0 min

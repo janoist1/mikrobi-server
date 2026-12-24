@@ -46,13 +46,13 @@ A deletion is final, except in a backup.
 
 ## The day limit
 
-[spend.py](../../addon/supervisor/spend.py) has the rules. Each cost is charged before the provider is asked, at list prices without VAT. A turn starts only while there is money for a whole tale (0.20 EUR), so the limit cuts none off. The figure on the page is an upper bound: synthesis is charged twice, because a segment may be sent twice, and a cancelled question costs its whole reserve of 0.08 EUR, or 0.11 for a tale.
+[spend.py](../../addon/supervisor/spend.py) has the rules. Each cost is charged before the provider is asked, at list prices without VAT. The model is asked only while there is money for a whole tale, so the limit cuts none off. What needs no model, such as the volume, a goodbye, a repetition or a yes to a device, goes on until about 0.09 EUR is left, because listening and speaking cost too. The number of turns counts all of them. The figure on the page is an upper bound: synthesis is charged twice, because a segment may be sent twice, and a cancelled question costs its whole reserve of 0.08 EUR, or 0.11 for a tale.
 
 It is not a bound if the model costs more than 5 EUR in and 25 EUR out per million tokens, or if the gateway ignores `max_tokens`. It also does not know what others spend with the same keys. **Set a budget at Azure and at the gateway as well.**
 
 If `spend.json` cannot be read, the day counts as used up. If it cannot be written, no turn starts and the robot asks for an adult.
 
-If the model does not answer three questions in a row, for example because of a wrong key, the robot says that it cannot reach its helper, and no turn starts for five minutes. The page and the event `model_rests` in the log show it. A request that the gateway refuses with 400, 401, 403, 404 or 429 costs nothing.
+If the model does not answer three questions in a row, for example because of a wrong key, the robot says that it cannot reach its helper, and asks the model nothing for five minutes. What needs no model still works. The page and the event `model_rests` in the log show it. A request that the gateway refuses with 400, 401, 403, 404 or 429 costs nothing.
 
 After a crash or a power cut the next start charges one turn, 0.20 EUR, because the last charges before it may not be in the file.
 
