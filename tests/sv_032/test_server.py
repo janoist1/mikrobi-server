@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from addon.speech.doubles import Step, offline
-from addon.v1 import homes
+from addon.v1 import homes, memory
 from addon.v1.homes import HomeError, load
 from addon.v1.providers import ANSWER, Chosen, Open
 from mikrobi.dialogue.prompt import Prompt
@@ -18,7 +18,8 @@ from mikrobi.providers.asr.double import Script
 from mikrobi.providers.asr.ports import Event, Kind
 from mikrobi.providers.gateway.stream import ToolCall
 from mikrobi.sessions.core.ports import Clock
-from mikrobi.storage.store import FILE
+from mikrobi.storage.store import FILE, StorageError
+from mikrobi.tools.home import speech
 from mikrobi.tools.home.control import NAME, Hand
 from tests.integration.v1.rig import Lab, Tls, lab
 from tests.integration.v1.test_talk import again, turn
@@ -107,6 +108,29 @@ async def test_a_light_goes_on_and_back_off(
         ANSWER,
     ]
     assert outcomes == [("h1", "done")] * 2
+
+
+@pytest.mark.asyncio
+async def test_a_full_disk_is_told_as_such(
+    loopback_tls: Tls, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, real_io: None
+) -> None:
+    def full(*_: object) -> None:
+        raise StorageError("SQLITE_FULL")
+
+    lost: list[Any] = []
+    monkeypatch.setattr(memory, "report", lambda event, **fields: lost.append((event, fields)))
+    async with fake_home() as fake:
+        data = configure(tmp_path / "data", fake.url)
+        async with lab(
+            loopback_tls, monkeypatch, providers=asked([], ON), data=data, home=data
+        ) as room:
+            robot = room.robot()
+            await room.connect(robot)
+            (store,) = {kept._store for kept in room.listener.shared.memories.values()}
+            monkeypatch.setattr(store, "_transact", full)
+            await turn(room, robot)
+            assert captions(robot) == speech.UNRECORDED and fake.calls == []
+    assert set(map(str, lost)) == {str(("storage_failed", {"error": "SQLITE_FULL"}))}
 
 
 @pytest.mark.asyncio

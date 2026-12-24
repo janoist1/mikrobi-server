@@ -19,7 +19,8 @@ Invariants
     already as asked, or a thermostat is off. A plain "igen" in the next question of the
     conversation then does it, if the robot has played our question to its end.
     At most one change per turn. Its id is on the disk as uncertain before the request leaves,
-    and nothing ever sends it again, also not after a reconnect or a restart.
+    and nothing ever sends it again, also not after a reconnect or a restart. A store that does not
+    take it is told as that, and not as a fault of the home.
 Postconditions
     run() returns the Hungarian sentence that is true now. After an uncertain request it reads
     the state first. If that does not show the change, the operation stays uncertain, because

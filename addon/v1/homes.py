@@ -20,6 +20,7 @@ from stat import S_ISREG
 from typing import Any
 
 from addon.v1.house import House
+from addon.v1.memory import failed as unrecorded
 from mikrobi.dialogue.turn.ports import Look
 from mikrobi.identity.principals import Redacted, Scope
 from mikrobi.runtime.diagnostics import report
@@ -65,7 +66,7 @@ class Homes:
         home = self._homes.get(scope.household)
         if home is None or self._store is None:
             return None
-        return Hand(home, self._store, Place.of(scope), sid)
+        return Hand(home, self._store, Place.of(scope), sid, unrecorded)
 
     def look(self, scope: Scope, now: Callable[[], datetime]) -> Look:
         """The weather of its own household, or nothing."""

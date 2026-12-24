@@ -99,15 +99,26 @@ def _trim(rows: Rows) -> None:
 
 
 class Hand(Redacted):
-    """The Tools port of SV-017 for one connection. `sid` is the name of its session."""
+    """The Tools port of SV-017 for one connection. `sid` is the name of its session.
 
-    def __init__(self, home: Home, store: Store, place: Place, sid: str) -> None:
+    `failed` gets the reason if the store does not take the record of a change.
+    """
+
+    def __init__(
+        self,
+        home: Home,
+        store: Store,
+        place: Place,
+        sid: str,
+        failed: Callable[[str], None] = lambda reason: None,
+    ) -> None:
         self.functions, self.size, self.phrases = home.functions, home.size, home.phrases
         self._known = home.known
         self._assistant = home.assistant
         self._store = store
         self._place = place
         self._sid = sid
+        self._failed = failed
         self._posed: Step | None = None
         """In a question of ours that the robot has not played to its end yet."""
         self._asked: Step | None = None
@@ -227,8 +238,9 @@ class Hand(Redacted):
         try:
             request = dumps([entity, service, data])
             operation = await begin(self._store, self._place, id, request)
-        except StorageError:
-            return speech.UNAVAILABLE
+        except StorageError as error:
+            self._failed(error.reason)
+            return speech.UNRECORDED
         outcome = operation.outcome
         if operation.fresh:
             # Without an await between the last look at the fence and the request.

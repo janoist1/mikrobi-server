@@ -31,10 +31,11 @@ class Room:
         self.fake, self.home, self.store, self.folder = fake, home, store, folder
         self.live = True
         self.turns = count(1)
+        self.lost: list[str] = []
         self.hand = self.connect("s1")
 
     def connect(self, sid: str) -> Hand:
-        self.hand = Hand(self.home, self.store, PLACE, sid)
+        self.hand = Hand(self.home, self.store, PLACE, sid, self.lost.append)
         return self.hand
 
     async def ask(self, heard: str, *proposed: dict[str, Any], turn: int | None = None) -> str:
@@ -315,7 +316,9 @@ async def test_no_change_without_its_record(room: Room, monkeypatch: pytest.Monk
     with monkeypatch.context() as patch:
         patch.setattr(control, "begin", broken)
         said = await room.ask("Kapcsold fel a lámpát!", do("turn_on"))
-        assert said == speech.UNAVAILABLE and room.fake.calls == []
+        assert said == speech.UNRECORDED and room.fake.calls == []
+        assert "okosotthon" not in said, "the home is well, so nobody has to look there"
+    assert room.lost == ["SQLITE_FULL"]
     monkeypatch.setattr(control, "settle", broken)
     assert await room.ask("Kapcsold fel a lámpát!", do("turn_on")) == "A lámpa felkapcsolva."
     assert await room.outcomes() == ["uncertain"]

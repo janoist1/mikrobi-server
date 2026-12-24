@@ -36,6 +36,9 @@ from mikrobi.identity.principals import Redacted
 from mikrobi.tools.home.devices import Device, Kind
 
 UNAVAILABLE = "Az okosotthon most nem érhető el, próbáld újra kicsit később."
+UNRECORDED = (
+    "Ezt most nem tudom megcsinálni, mert nem sikerül feljegyeznem. Kérlek, szólj egy felnőttnek!"
+)
 UNKNOWN = "Ilyen eszközt nem találok az otthoni listában."
 CONFUSED = "Ezt nem értettem pontosan. Mondd még egyszer, légyszi!"
 ONE_AT_A_TIME = "Egyszerre csak egy dolgot tudok átállítani. Kérd őket külön, légyszi!"
