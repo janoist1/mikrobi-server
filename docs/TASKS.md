@@ -1024,6 +1024,22 @@ One reader for private files, faster and steadier test groups, documents that sa
 
 **Status** Part 1 is implemented and measured with simulated pauses, see [the table](HOLDS.md). Not tried with a real recognizer or robot. Part 2, taking an end back while the reply is prepared, is open.
 
+### SV-091 · Games as pure rules
+
+**M · 60 min** · **SIM-only** · **Bench** 0 min · **Owner** 0 min · **Calendar** 0 min
+
+**Needs** SV-079 · **Lane** Dialogue
+
+**Own** `src/mikrobi/play/`, `src/mikrobi/language/hu/play.py`, `tests/sv_091/`
+
+**Status** Rules and answer check are built and tested with synthetic sentences, see [evidence](evidence/SV-091.md). Nothing in the dialogue uses them yet.
+
+Tic-tac-toe, memory and guessing by clues as immutable states, and the check of an answer to a known question.
+
+- **Accept** What is not clear never counts as a move or an answer. A right answer in other words is unsure, not wrong. A result is data without a sentence. No clock, storage, model or socket.
+- **Verify** Sentence tables in both directions, a full game of each kind, every reachable position of tic-tac-toe, cost per check.
+- **Source** `S/core/kids/games.py`, `S/core/kids/quiz.py`, `S/core/kids/listener.py`, `S/core/utils/humor.py`
+
 ### SV-032 · Apply allowlisted HA actions
 
 **M · 40 min** · **SIM-only** · **Bench** 0 min · **Owner** 0 min · **Calendar** 0 min
