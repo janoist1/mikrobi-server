@@ -133,6 +133,25 @@ def script(*exchanges: tuple[str, tuple[Step, ...]]) -> Open:
     return on_loopback(opened)
 
 
+ORDERS = ("hangosabban", "hány százalékon az akkud", "vedd le a hangerőt a felére")
+
+
+@asynccontextmanager
+async def _orders(clock: Clock) -> AsyncIterator[Chosen]:
+    """One robot says these and nothing for a model. A prompt fails the server."""
+    said = iter(ORDERS)
+
+    def recognizer(session: Session, clock: Clock, fence: Fence) -> ScriptedRecognizer:
+        heard = Script((Event(Kind.FINAL, next(said), 1),))
+        return ScriptedRecognizer(heard, heard)
+
+    def answer(prompt: Prompt) -> tuple[Step, ...]:
+        raise AssertionError("an order reached the model")
+
+    yield Chosen(Providers(recognizer, ScriptedGateway(clock, answer), ToneSynthesizer()), None)
+
+
+orders = on_loopback(_orders)
 doubles = on_loopback(providers.doubles)
 # No comma, where the first sentence could be split for a faster start.
 SHORT = "Dél van."

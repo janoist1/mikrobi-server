@@ -22,7 +22,7 @@ from addon.v1.providers import Chosen
 from mikrobi.dialogue.prompt import PERSONA
 from mikrobi.dialogue.turn.history import Recall
 from mikrobi.dialogue.turn.plan import Modes
-from mikrobi.dialogue.turn.ports import Audio, Voice, Wire
+from mikrobi.dialogue.turn.ports import Audio, Command, Voice, Wire
 from mikrobi.dialogue.turn.turn import Dialogue, Turn
 from mikrobi.identity.principals import Scope
 from mikrobi.media.endpoint.decide import Endpointer, Window
@@ -135,6 +135,7 @@ def open_talk(
     family: Context | None = None,
     hand: Hand | None = None,
     own: Recall = tuple,
+    robot: Command = lambda _: None,
 ) -> Dialogue[Segment] | Budgeted:
     """Pre: `scope` is that of the session's admission and `owner`. `jobs` outlives the session.
 
@@ -143,6 +144,7 @@ def open_talk(
     `modes` are those of this robot, which a resumed conversation keeps.
     `family` is what its household asked to remember.
     `hand` is that of this scope on the devices of its household, if it has any.
+    `robot` takes the spoken orders about the robot itself.
     """
     providers, trial = chosen.providers, chosen.trial
     devices = (Source(0, hand.phrases, scope),) if hand else ()
@@ -172,6 +174,7 @@ def open_talk(
         hand,
     )
     talk.history.own = own
+    talk.command = robot
     if family is not None:
         place = Place.of(scope)
 
@@ -180,6 +183,7 @@ def open_talk(
             owner.forget()
 
         talk.history.about = lambda room: family.block(place, room)
-        talk.command = commands(family, forgot)
+        memory = commands(family, forgot)
+        talk.command = lambda text: memory(text) or robot(text)
     _recall(talk, owner)
     return talk if trial is None else Budgeted(talk, trial)

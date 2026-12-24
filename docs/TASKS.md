@@ -909,6 +909,22 @@ Give the robot an original Hungarian persona that a private `persona.txt` can re
 - **Verify** Use synthetic riddles, cancel, restart, two robots of one household and two households. Hungarian phrases get positive and near-miss examples.
 - **Source** `robot-prompt` stays on hold in the ledger, so the text is new.
 
+### SV-072 · Volume and status by voice
+
+**M · 60 min** · **SIM-only** · **Bench** 0 min · **Owner** 0 min · **Calendar** 0 min
+
+**Needs** SV-023, SV-060, FW-027 · **Lane** Tools
+
+**Own** `src/mikrobi/tools/robot/`, `addon/v1/reads.py`, `tests/sv_072/`
+
+**Status** Implemented against the sim robot, see [evidence](evidence/SV-072.md). The check on the robot is open.
+
+Change the volume and tell the battery when somebody says so, without the model and over protocol v1 as it is.
+
+- **Accept** Plain Hungarian orders work in both directions, other sentences reach the model. The answer names the volume that the robot reports. A tale goes on afterwards. A robot without the tools gets a friendly answer.
+- **Verify** A table of sentences without punctuation, lost and late answers, reconnect, and the C++ sim robot against the server.
+- **Source** Own work. `contracts/tools/base` is the wire side.
+
 ### SV-032 · Apply allowlisted HA actions
 
 **M · 40 min** · **SIM-only** · **Bench** 0 min · **Owner** 0 min · **Calendar** 0 min

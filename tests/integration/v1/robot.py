@@ -115,6 +115,8 @@ class Robot:
         self.pongs: list[bytes] = []
         self.answers_pings = True
         self.plays = True
+        self.state: dict[str, Any] = {"level": 40}
+        """What it tells of itself. A call of `volume` changes the level."""
         self.window = 0
         """A fixed receive buffer in bytes, or 0 for what the system chooses."""
         self.on_message: Callable[[Message], None] = lambda m: None
@@ -190,8 +192,8 @@ class Robot:
     def _take(self, m: Message) -> None:
         self.log.append(m)
         if m["type"] == "call":
-            level = {"level": 40}
-            self.tell("result", id=m["id"], status="ok", data=level)
+            self.state |= m["args"]
+            self.tell("result", id=m["id"], status="ok", data=self.state)
         elif m["type"] not in ("hello_ack", "goodbye", "error") and not self.view.is_stale("S", m):
             self.view.check_emission("S", m)
             self.view.apply("S", m)

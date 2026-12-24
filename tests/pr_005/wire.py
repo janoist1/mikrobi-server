@@ -97,6 +97,12 @@ FROM_DEVICE: dict[str, dict[str, Any]] = {
     },
     "health": {"uptime_ms": range(2**53), "counters": _telemetry("counters")},
     "timing": {"turn": ID, "marks": _telemetry("marks")},
+    "capabilities": {"revision": U32, "tools": Items(str, 0, ARRAY_LIMIT)},
+    "result": {
+        "id": OPAQUE,
+        "status": ("ok", "accepted", "pending", "failed", "busy", "denied", "invalid", "unknown"),
+        "data?": dict,
+    },
 }
 FROM_SERVER: dict[str, dict[str, Any]] = {
     "hello_ack": {
@@ -118,6 +124,7 @@ FROM_SERVER: dict[str, dict[str, Any]] = {
 }
 TYPES = {"D": EITHER | FROM_DEVICE, "S": EITHER | FROM_SERVER}
 GATES = {"silence": "silence", "cue": "expressions", "call": "tools"}
+GATES |= {"capabilities": "tools", "result": "tools"}
 GATES |= {"notify departure": "schedule", "notify job_done": "jobs"}
 
 

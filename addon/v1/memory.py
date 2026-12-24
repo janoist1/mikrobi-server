@@ -22,6 +22,7 @@ from mikrobi.runtime.diagnostics import report
 from mikrobi.sessions.resume.ownership import Owner
 from mikrobi.sessions.resume.records import Exchange
 from mikrobi.storage.store import Place, StorageError, Store, opened
+from mikrobi.tools.robot.speech import find
 
 
 def failed(reason: str) -> None:
@@ -57,6 +58,7 @@ class Kept:
     """The records of one session, whose turns go into the memory as well.
 
     An order to the memory leaves no text anywhere, or a forgotten fact would live on in it.
+    Neither does one about the volume or the battery: a tale can go on after it.
     """
 
     def __init__(self, owner: Owner, memory: Memory, sid: str, spoken: Callable[[], None]) -> None:
@@ -73,7 +75,7 @@ class Kept:
     def remember(self, turn: int, exchange: Exchange) -> bool:
         """The first call of a turn has only its question, the later ones what was played."""
         self._spoken()
-        if order(exchange.heard):
+        if order(exchange.heard) or find(exchange.heard):
             return self._owner.remember(turn, Exchange("", ""))
         if self._owner.open:
             id = f"{self._sid}:{turn}"

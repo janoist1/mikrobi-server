@@ -1,0 +1,153 @@
+"""The whole server: a robot turns louder and tells its battery without a model."""
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from addon.v1.reads import Reads
+from mikrobi.dialogue.prompt import Prompt
+from mikrobi.identity.principals import Board
+from mikrobi.tools.robot import speech
+from tests.integration.v1.rig import SECOND, Lab, Tls, lab
+from tests.integration.v1.robot import CAPS, Robot
+from tests.integration.v1.test_talk import again, scripted, turn
+
+pytestmark = pytest.mark.asyncio
+LOUDER, BATTERY = "hangosabban", "hány százalékon az akkud"
+TELL, GO_ON = "Mesélj egy mesét!", "Folytasd!"
+
+
+async def equipped(room: Lab, *tools: str) -> Robot:
+    robot = room.robot()
+    await room.connect(robot)
+    robot.tell("capabilities", revision=1, tools=[*tools])
+    await room.rest()
+    robot.log.clear()
+    return robot
+
+
+def captions(robot: Robot) -> list[str]:
+    return [m["caption"] for m in robot.log if m["type"] == "cue"]
+
+
+def calls(robot: Robot) -> list[tuple[str, Any]]:
+    return [(m["name"], m["args"]) for m in robot.log if m["type"] == "call"]
+
+
+async def test_the_volume_and_the_battery_by_voice(
+    loopback_tls: Tls, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prompts: list[Prompt] = []
+    said = scripted(prompts, LOUDER, BATTERY)
+    async with lab(loopback_tls, monkeypatch, providers=said) as room:
+        robot = await equipped(room, "status", "volume")
+        robot.state |= {"battery": 80, "charging": False}
+        assert await turn(room, robot) == "idle"
+        assert calls(robot) == [("status", {}), ("volume", {"level": 60})]
+        assert "turn" not in robot.last("call")
+        # The new volume counts before the first word of the answer.
+        assert robot.flow.index("reply_begin") > max(
+            at for at, kind in enumerate(robot.flow) if kind == "call"
+        )
+        await turn(room, robot)
+        assert captions(robot) == [
+            "Rendben, hatvan százalék.",
+            "Az akkum nyolcvan százalékon áll.",
+        ]
+        assert prompts == []
+
+
+@pytest.mark.parametrize("tools", [None, (), ("status",)])
+async def test_an_older_robot_gets_a_friendly_answer(
+    tools: tuple[str, ...] | None, loopback_tls: Tls, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with lab(loopback_tls, monkeypatch, providers=scripted([], LOUDER)) as room:
+        if tools is None:  # alpha.1 to alpha.4 do not even offer the capability.
+            robot = room.robot()
+            robot.device.offer |= {"caps": [cap for cap in CAPS if cap != "tools"]}
+            await room.connect(robot)
+        else:
+            robot = await equipped(room, *tools)
+        await turn(room, robot)
+        assert " ".join(captions(robot)) == speech.HAND_VOLUME
+        assert robot.last("turn_end")["outcome"] == "ok" and calls(robot) == []
+
+
+async def test_a_robot_that_does_not_answer_holds_no_turn(
+    loopback_tls: Tls, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    said = scripted([], LOUDER, LOUDER, LOUDER)
+    async with lab(loopback_tls, monkeypatch, providers=said) as room:
+        robot = await equipped(room, "status", "volume")
+        tell = robot.tell
+        silent: set[str] = {"volume"}
+
+        def deaf(kind: str, **fields: Any) -> None:
+            if not (kind == "result" and robot.last("call")["name"] in silent):
+                tell(kind, **fields)
+
+        monkeypatch.setattr(robot, "tell", deaf)
+        await turn(room, robot)  # It did it, and only the answer was lost.
+        assert captions(robot) == ["Rendben, hatvan százalék."]
+        silent |= {"status"}
+        before = room.clock.now
+        await turn(room, robot)
+        assert captions(robot)[-1] == speech.FAILED
+        assert room.clock.now - before < 6 * SECOND
+        silent.clear()
+        await turn(room, robot)
+        assert captions(robot)[-1] == "Rendben, nyolcvan százalék."
+
+
+async def test_a_change_with_an_open_end_blocks_no_later_one(
+    loopback_tls: Tls, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first read after it settles it (contracts/tools/base)."""
+    async with lab(loopback_tls, monkeypatch, providers=scripted([], LOUDER)) as room:
+        robot = await equipped(room, "status", "volume")
+        desk = room.served(robot).desk
+        assert desk is not None
+        tell = robot.tell
+        monkeypatch.setattr(robot, "tell", lambda *_, **__: None)
+        desk.ask("volume", '{"level":20}', 1_000)
+        await room.run(2 * SECOND)
+        monkeypatch.setattr(robot, "tell", tell)
+        await turn(room, robot)
+        assert captions(robot) == ["Rendben, negyven százalék."]
+
+
+@pytest.mark.parametrize("reconnects", [False, True])
+async def test_a_tale_goes_on_at_the_new_volume(
+    reconnects: bool, loopback_tls: Tls, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    prompts: list[Prompt] = []
+    said = scripted(prompts, TELL, LOUDER, GO_ON, reply=("Volt egy róka.",))
+    async with lab(loopback_tls, monkeypatch, providers=said, data=tmp_path / "data") as room:
+        robot = await equipped(room, "status", "volume")
+        await turn(room, robot)
+        await turn(room, robot)
+        if reconnects:
+            assert await again(room, robot) == "context"
+        await turn(room, robot)
+        assert len(prompts) == 2 and prompts[1].tale
+        assert "«Volt egy róka.»" in prompts[1].note
+
+
+async def test_a_lost_connection_ends_the_wait(
+    loopback_tls: Tls, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The lab finds a task or a timer that is left."""
+    async with lab(loopback_tls, monkeypatch, providers=scripted([], LOUDER)) as room:
+        robot = await equipped(room, "status", "volume")
+        monkeypatch.setattr(robot, "tell", lambda *_, **__: None)
+        await room.ask(robot, "manual")
+        await room.until(lambda: calls(robot) != [])
+        robot.cut()
+        await room.until(lambda: not room.listener.connections)
+
+
+async def test_each_kind_of_board_has_its_own_registry() -> None:
+    """The household robot is a T25S. The registry of the sim denies it everything."""
+    made = Reads(None, lambda _: True, (Board.SIM, Board.T25S))  # type: ignore[arg-type]
+    assert made.registries.keys() == {Board.SIM, Board.T25S}

@@ -170,8 +170,8 @@ class Call:
             self.view.sid = m["sid"]
             self.view.frame = {side: m[side] * RATE[side] // 1000 for side in ("up", "down")}
             return m
-        if m["type"] in {"hello", "goodbye", "error"}:
-            return m
+        if m["type"] in {"hello", "goodbye", "error", "capabilities", "call", "result"}:
+            return m  # Of the session and not of a turn.
         self.rules[sender].check(m, self.view.frame[way])
         if sender == "S" and op == BINARY:
             self.arrivals.append(Arrival(m["stream"], m["seq"], int(monotonic() * 1e6)))

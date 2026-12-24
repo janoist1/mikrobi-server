@@ -22,6 +22,7 @@ PROFILES = [
     ("20", "60", (20, 60)),
     ("40,60", "40,20", (60, 20)),
 ]
+BESIDE = {"media", "call"}  # The state read of a robot that has tools comes beside the turns.
 EMPTY, SPOKEN = ["listen_close", "turn_end"], ["transcript", "reply_begin", "media_begin"]
 REPLY = ["reply_begin", "media_begin", "media_end", "turn_end"]
 
@@ -72,7 +73,7 @@ async def test_dialogue_in_every_profile(sim: Build) -> None:
         assert ends == [played(GREETING), played(SHORT, own), played(LONG, own)]
         texts = [m["text"] for m in call.sent("S", "transcript")]
         assert texts == [f"{question(3)} {own}", f"{question(31)} {own}"]
-        flow = [m["type"] for who, m in call.log if who == "S" and m["type"] != "media"]
+        flow = [m["type"] for who, m in call.log if who == "S" and m["type"] not in BESIDE]
         answered = ["listen_close", "transcript", *REPLY]
         assert flow == ["hello_ack", *REPLY, *answered, *answered, *EMPTY]
 

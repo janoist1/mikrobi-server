@@ -2,6 +2,7 @@
 
 import pytest
 
+from mikrobi.identity.principals import Board
 from mikrobi.tools.registry.types import Code, Peer, Result, Ticket
 from tests.integration.v1.rig import SECOND, Tls, lab
 from tests.integration.v1.test_turns import check_reply
@@ -48,10 +49,10 @@ async def test_every_connection_has_its_own_zero(
     assert records[0] == records[1] == records[2]
 
 
-async def test_a_state_read_and_no_effect(
+async def test_a_state_read_and_no_other_tool(
     loopback_tls: Tls, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """SV-023. Whatever the device offers, only `status` exists here."""
+    """SV-023. Whatever the device offers, only `status` and `volume` exist here."""
     async with lab(loopback_tls, monkeypatch) as room:
         robot = room.robot()
         await room.connect(robot)
@@ -67,7 +68,6 @@ async def test_a_state_read_and_no_effect(
         await room.rest()
         assert robot.last("call")["ttl_ms"] == 30_000
         for name, args in (
-            ("volume", '{"level":10}'),
             ("camera.capture", "{}"),
             ("bag.play", "{}"),
         ):
@@ -121,7 +121,7 @@ async def test_only_checked_answers_reach_the_registry(
             seen.append(raw)
             return False
 
-        registry = room.listener.shared.reads.registry
+        registry = room.listener.shared.reads.registries[Board.SIM]
         monkeypatch.setattr(registry, "complete", complete)
         robot = room.robot()
         await room.connect(robot)

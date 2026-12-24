@@ -14,8 +14,9 @@ Invariants
     Without `data` so does everything else. With it memory.py keeps what was said there
     and persona.py looks there for the owner's own persona. families.py keeps what the
     households asked for there, with notes on their days.
-    A device has no tool with an effect (reads.py). A turn offers one to the model only if the
-    private folder `home` names devices of that household (homes.py). It needs `data`.
+    A robot can only tell its state and change its volume, when somebody says so (reads.py).
+    A turn offers a tool to the model only if the private folder `home` names devices of that
+    household (homes.py). It needs `data`.
 Postconditions
     changed() ends every session whose admission is void. Call it after each owner change.
     On exit every robot gets `goodbye(shutdown)` and 1000, or loses its transport after
@@ -129,7 +130,7 @@ async def listening(
     house.enroll(directory, utc_ms())
     access = AccessControl(directory, Limits(slots, 0, Quota(0), 0, 1))
     owners = Owners(clock, access.is_current, directory.holds)
-    reads = Reads(clock, access.is_current)
+    reads = Reads(clock, access.is_current, boards)
     server = web.Server(
         lambda request: listener.handle(request),
         access_log=None,

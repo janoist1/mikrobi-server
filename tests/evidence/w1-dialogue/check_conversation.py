@@ -62,6 +62,7 @@ COUNTS = EXPECTED.keys() | {
 }
 # These depend on when a pass of the robot or a cancel falls, not on what was said.
 TIMED = {"mute", "listen_stop", "listen_closed", "listen_open"}
+TIMED |= {"speech_peak", "speech_rms", "speech_clips"}  # The level up to that moment.
 
 
 @dataclass(frozen=True)
@@ -236,9 +237,10 @@ def test_what_each_turn_did(runs: list[Evidence]) -> None:
 
 def test_no_tool_and_no_household_state(runs: list[Evidence]) -> None:
     for run in runs:
-        assert not {"tools", "jobs", "schedule", "bag", "vision"} & set(run.ack["caps"])
-        kinds = {m["type"] for _, m in run.log}
-        assert not kinds & {"capabilities", "result", "command"}
+        assert not {"jobs", "schedule", "bag", "vision"} & set(run.ack["caps"])
+        # A robot with FW-027 is asked for its state when it connects, and for nothing else.
+        assert {m["name"] for m in run.sent("S", "call")} <= {"status"}
+        assert "command" not in {m["type"] for _, m in run.log}
         assert run.files[0] == run.files[1] == {"ca.crt", "server.key", "h1d1"}
 
 

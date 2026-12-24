@@ -47,6 +47,7 @@ from mikrobi.sessions.core.ports import Clock
 from mikrobi.sessions.core.session import Session
 from mikrobi.sessions.resume.ownership import Owner, Owners
 from mikrobi.storage.store import Place
+from mikrobi.tools.robot.control import commands
 
 SERVER = Server(REQUIRED | {"silence", "tools", "expressions", "resume"})
 WEBSOCKET_GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"  # RFC 6455, section 1.3
@@ -270,6 +271,7 @@ class Connection:
             family,
             hand,
             own,
+            robot=commands(lambda: self.desk),
         )
         records = Kept(owner, memory, profile.sid, spoken) if memory else owner
         async with session.open():
