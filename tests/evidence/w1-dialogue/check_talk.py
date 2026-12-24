@@ -238,7 +238,8 @@ async def test_a_killed_server_leaves_nothing(
     session = await talk.converse(talk.Plan(sim.sim, "doubles", (), ENDLESS))
     assert "váratlanul leállt" in session.failure
     assert "ismeretlen, a szerver nem adott záró" in outcome.summary(session, True)
-    assert tracked.gone() and not list(folder.iterdir())
+    # Nobody waits for the children of a killed server: the signal needs a moment to end them.
+    assert tracked.gone(within_s=2) and not list(folder.iterdir())
 
 
 @pytest.mark.asyncio
