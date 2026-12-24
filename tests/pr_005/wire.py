@@ -14,6 +14,7 @@ from tests.pr_005.model import RATE, Message, Outcome, fatal_unless
 HEADER = 16
 TEXT_LIMIT, DEPTH_LIMIT, ARRAY_LIMIT, STRING_LIMIT = 8192, 8, 64, 2048
 OPAQUE = re.compile(r"[A-Za-z0-9_-]{1,64}", re.ASCII)
+TOOL = re.compile(r"[a-z]{1,16}(\.[a-z]{1,16})?", re.ASCII)
 
 U32 = range(2**32)
 ID = range(1, 2**32)
@@ -120,7 +121,7 @@ FROM_SERVER: dict[str, dict[str, Any]] = {
         "outcome": ("ok", "empty", "failed", "busy", "expired"),
         "next": ("listen", "idle", "sleep"),
     },
-    "call": {"id": OPAQUE, "name": OPAQUE, "args": dict, "ttl_ms": range(1, 30001), "turn?": ID},
+    "call": {"id": OPAQUE, "name": TOOL, "args": dict, "ttl_ms": range(1, 30001), "turn?": ID},
 }
 TYPES = {"D": EITHER | FROM_DEVICE, "S": EITHER | FROM_SERVER}
 GATES = {"silence": "silence", "cue": "expressions", "call": "tools"}

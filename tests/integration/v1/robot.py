@@ -120,6 +120,8 @@ class Robot:
         self.window = 0
         """A fixed receive buffer in bytes, or 0 for what the system chooses."""
         self.on_message: Callable[[Message], None] = lambda m: None
+        self.answer: Callable[[Message], dict[str, Any]] = self._told
+        """The status and the data for one call."""
         self._work = 0
         self._encoder = Encoder(Format(16_000, 20))
 
@@ -192,8 +194,7 @@ class Robot:
     def _take(self, m: Message) -> None:
         self.log.append(m)
         if m["type"] == "call":
-            self.state |= m["args"]
-            self.tell("result", id=m["id"], status="ok", data=self.state)
+            self.tell("result", id=m["id"], **self.answer(m))
         elif m["type"] not in ("hello_ack", "goodbye", "error") and not self.view.is_stale("S", m):
             self.view.check_emission("S", m)
             self.view.apply("S", m)
@@ -208,6 +209,10 @@ class Robot:
                 self.view.sid, self.view.frame = m["sid"], dict(self.device.frame)
             self._emit(step.effects)
         self.on_message(m)
+
+    def _told(self, call: Message) -> dict[str, Any]:
+        self.state |= call["args"]
+        return {"status": "ok", "data": self.state}
 
     def _emit(self, effects: tuple[Message, ...]) -> None:
         for effect in effects:

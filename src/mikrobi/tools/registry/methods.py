@@ -1,10 +1,10 @@
-"""The closed set of method names and the typed base methods of contracts/tools/base."""
+"""The closed set of method names and the typed methods of contracts/tools/base and tuning."""
 
 from collections.abc import Callable
 from dataclasses import dataclass
 
 from .types import Code, Result
-from .wire import Object, canonical, opaque
+from .wire import UINT32, Object, canonical, opaque
 
 # contracts/services/catalog.json decides the class. A registration cannot choose it.
 READS = frozenset(
@@ -80,3 +80,55 @@ VOLUME = Method(
     data=lambda data: _level(data) if "level" in data else {},
     readback="status",
 )
+
+
+UINT16 = 0xFFFF
+KNOBS = 16
+AMOUNTS = ("value", "wanted", "default", "min", "max", "step")
+
+
+def _whole(value: object, most: int) -> bool:
+    return type(value) is int and 0 <= value <= most
+
+
+def _tune(args: Object) -> bool:
+    """Which values are allowed is for the device to say. Here only the shape counts."""
+    if not _whole(args.get("revision"), UINT32):
+        return False
+    if "factory" in args:
+        return args.keys() == {"revision", "factory"} and args["factory"] is True
+    return (
+        args.keys() == {"revision", "name", "value"}
+        and opaque(args["name"])
+        and _whole(args["value"], UINT16)
+    )
+
+
+def _knob(found: object) -> Object | None:
+    if not isinstance(found, dict) or not (opaque(found.get("name")) and opaque(found.get("unit"))):
+        return None
+    if not all(_whole(found.get(key), UINT16) for key in AMOUNTS) or not found["step"]:
+        return None
+    return {key: found[key] for key in ("name", "unit", *AMOUNTS)}
+
+
+def _hearing(data: Object) -> Object | None:
+    values = data.get("values")
+    if not _whole(data.get("revision"), UINT32) or not isinstance(values, list):
+        return None
+    knobs = [_knob(found) for found in values[: KNOBS + 1]]
+    if len(knobs) > KNOBS or None in knobs:
+        return None
+    return {"revision": data["revision"], "values": knobs}
+
+
+def _tuned(data: Object) -> Object | None:
+    if not _whole(data.get("revision"), UINT32) or type(data.get("waits")) is not bool:
+        return None
+    if "value" in data and not _whole(data["value"], UINT16):
+        return None
+    return {key: data[key] for key in ("revision", "waits", "value") if key in data}
+
+
+AUDIO_GET = Method("audio.get", args=lambda args: not args, data=_hearing)
+AUDIO_SET = Method("audio.set", args=_tune, data=_tuned, readback="audio.get")

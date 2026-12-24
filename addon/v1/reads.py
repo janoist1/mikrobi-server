@@ -1,12 +1,13 @@
 """The bounded tool registries of the listener, one for each kind of board.
 
-They know two methods: `status`, which reads, and `volume`, which changes. The household policy
-allows both. Everything else is denied before anything is reserved, whatever a device advertises
-or a model asks for. No model can reach `volume`: only the spoken orders of tools/robot use it.
+They know `status` and `audio.get`, which read, and `volume` and `audio.set`, which change. The
+household policy allows them. Everything else is denied before anything is reserved, whatever a
+device advertises or a model asks for. No model can reach one that changes: only the spoken orders
+of tools/robot use `volume`, and only the owner's page uses `audio.set`.
 
-SV-023's ledger lives in memory until SV-025. That is enough for the volume and for nothing with
-a lasting effect: it is an absolute value that anybody can hear and turn back, a restart of this
-server ends the turn that asked for it, and every change reads the present state first.
+SV-023's ledger lives in memory until SV-025. That is enough for these two and for nothing with
+a lasting effect: they are absolute values that anybody can turn back, the hearing is gone with a
+restart of the robot, and every change reads the present state first.
 """
 
 from asyncio import Event, TaskGroup
@@ -18,12 +19,14 @@ from mikrobi.identity.admission import Admission
 from mikrobi.identity.principals import Board, DevicePrincipal
 from mikrobi.sessions.core.ports import Clock, wait_until
 from mikrobi.sessions.core.session import Session
-from mikrobi.tools.registry.methods import STATUS, VOLUME
+from mikrobi.tools.registry.methods import AUDIO_GET, AUDIO_SET, STATUS, VOLUME
 from mikrobi.tools.registry.registry import Registry
 from mikrobi.tools.registry.types import Code, Peer, Result, Ticket
 from mikrobi.tools.robot.control import State
+from mikrobi.tools.robot.hearing import Hearing, Tuned, hearing
 
-ALLOWED = frozenset({STATUS.name, VOLUME.name})
+METHODS = (STATUS, VOLUME, AUDIO_GET, AUDIO_SET)
+ALLOWED = frozenset(method.name for method in METHODS)
 STATUS_MS = 5_000
 SPOKEN_MS = 2_000
 """Somebody waits for the answer."""
@@ -45,7 +48,7 @@ class Reads:
             board: Registry(
                 board,
                 token_hex(8),
-                (STATUS, VOLUME),
+                METHODS,
                 send=self._send,
                 current=is_current,
                 now_ms=lambda: clock.now // 1_000,
@@ -135,9 +138,7 @@ class Desk:
         return "tools" in self.peer.negotiated and needed <= self.peer.advertised & ALLOWED
 
     async def state(self) -> State | None:
-        # It also settles a change whose outcome nobody knows, or the next one would be BUSY.
-        open_change = next(iter(self._registry.unresolved(self.peer)), None)
-        result = await self._answer(STATUS.name, "{}", open_change)
+        result = await self._read(STATUS.name)
         if result.status is not Code.OK or result.data is None:
             return None
         return State(**loads(result.data))
@@ -147,6 +148,28 @@ class Desk:
         if result.status is not Code.OK:
             return None
         return int(loads(result.data)["level"]) if result.data else level
+
+    async def hearing(self) -> Hearing | None:
+        """None if the robot did not say."""
+        result = await self._read(AUDIO_GET.name)
+        if result.status is not Code.OK or result.data is None:
+            return None
+        return hearing(loads(result.data))
+
+    async def tune(self, revision: int, change: tuple[str, int] | None) -> Tuned | None:
+        """One new value, or all those of the image. None if the robot did not confirm it."""
+        what: dict[str, object] = {"factory": True}
+        if change is not None:
+            what = {"name": change[0], "value": change[1]}
+        result = await self._answer(AUDIO_SET.name, dumps(what | {"revision": revision}))
+        if result.status is not Code.OK or result.data is None:
+            return None
+        return Tuned(loads(result.data)["waits"])
+
+    async def _read(self, name: str) -> Result:
+        """It also settles a change whose outcome nobody knows, or the next one would be BUSY."""
+        changes = self._registry.unresolved(self.peer).items()
+        return await self._answer(name, "{}", next((id for id, by in changes if by == name), None))
 
     async def _answer(self, name: str, args: str, readback_for: str | None = None) -> Result:
         """The outcome of one call, at its deadline at the latest."""
