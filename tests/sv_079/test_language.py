@@ -16,10 +16,6 @@ PACK = SOURCE / "language/hu"
 # Later batches of SV-079 clear these. Take a file out with its last accented letter, add none.
 OPEN = set(
     """
-    dialogue/game/__init__.py dialogue/game/state.py dialogue/game/tags.py
-    dialogue/story/__init__.py dialogue/story/tale.py dialogue/story/tempo.py
-    memory/context/commands.py memory/context/digest.py memory/context/family.py
-    memory/context/statements.py
     providers/tts/text.py
     tools/home/control.py tools/home/devices.py tools/home/heard.py tools/home/speech.py
     tools/home/weather.py tools/robot/__init__.py tools/robot/speech.py

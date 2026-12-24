@@ -1,22 +1,22 @@
 """SV-031 story interface 1. Whether a tale is wanted, and how it is told. No I/O, no state of a turn.
 
-    asks_tale(text)                 # "Mesélj egy mesét a rókáról!"
+    asks_tale(text)                 # "Tell a tale about the fox!"
     told(text, exchanges)           # what was heard of the tale that this request goes on with
-    tempo.adjust(text, ...)         # "lassabban", for this conversation
+    tempo.adjust(text, ...)         # "slower", for this conversation
     tempo.style(tale=True)          # rate and pause for SV-015
 
 A tale is a property of one reply. Nothing has to be switched off: the next request is judged
 alone, so a tale ends with it unless it asks to go on. What can be continued is read from the
 exchanges that were really played, so it is the same after a cancel, a reconnect and a restart.
-"Mesélj a Holdról!" wants facts and stays an ordinary answer.
+"Tell about the Moon!" wants facts and stays an ordinary answer.
 
 The rules see whole words without accents and marks. What they do not know is no request for a
 tale, and the model then answers in the ordinary voice and length.
 
 tale.py and tempo.py contain selected rules and values of core/utils/story_mode.py of the ai-robot
 fork at d1aba69bfca30668470611f6495ef3b90a7ada32 (provenance record story-policy). Modified for
-Mikrobi: word sequences instead of regular expressions, one more condition for a tale ("mesélj"
-alone is not enough), continuation from played text, and no panel override yet (SV-030).
+Mikrobi: word sequences instead of regular expressions, one more condition for a tale (a bare
+"tell" is not enough), continuation from played text, and no panel override yet (SV-030).
 
 MIT License
 

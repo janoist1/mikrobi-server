@@ -1010,7 +1010,7 @@ One reader for private files, faster and steadier test groups, documents that sa
 
 ### SV-079 · Make the language of the robot a setting
 
-**Status** First of three batches: the choice, words, endpoint, prompt and turn are in [the language pack](ARCHITECTURE.md#language-pack). Story, game, memory, home, robot and the speech markup are open. The v1 adapter has no such words.
+**Status** Two of three batches: the choice, words, endpoint, prompt, turn, story, game and memory are in [the language pack](ARCHITECTURE.md#language-pack). Home, robot and the speech markup are open. The v1 adapter has no such words.
 
 ### SV-080 · English output of the tools and the add-on
 

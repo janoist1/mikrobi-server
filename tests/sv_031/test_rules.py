@@ -4,16 +4,8 @@ import pytest
 
 from mikrobi.dialogue.story import tale
 from mikrobi.dialogue.story.tale import HEAD, TAIL, asks_tale, excerpt, told
-from mikrobi.dialogue.story.tempo import (
-    FASTER,
-    LIMIT,
-    LONGER,
-    NORMAL,
-    SHORTER,
-    SLOWER,
-    Tempo,
-    only_tempo,
-)
+from mikrobi.dialogue.story.tempo import Tempo, only_tempo
+from mikrobi.language.hu.tempo import FASTER, LIMIT, LONGER, NORMAL, SHORTER, SLOWER
 from mikrobi.providers.tts.text import Style
 
 TALE = [

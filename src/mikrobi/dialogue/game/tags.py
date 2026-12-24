@@ -3,19 +3,20 @@
 from dataclasses import dataclass
 from enum import StrEnum
 
-from mikrobi.dialogue.phrases import folded
+from mikrobi.language import pack
+from mikrobi.language.text import folded
 
 MAX_TAG = 600  # Characters. A longer one is dropped like any other malformed one.
 MAX_FIELD = 200
 
 
 class Kind(StrEnum):
-    QUIZ = "kvíz"
-    RIDDLE = "találós"
-    OVER = "vége"
+    QUIZ = pack.game.QUIZ
+    RIDDLE = pack.game.RIDDLE
+    OVER = pack.game.OVER
 
 
-_NAMES = {"kviz": Kind.QUIZ, "talalos": Kind.RIDDLE, "vege": Kind.OVER}
+_NAMES = {"".join(folded(kind)): kind for kind in Kind}
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -39,13 +40,11 @@ def parse(text: str) -> Tag | None:
         return None
     if kind is not Kind.OVER and not (question and solution):
         return None
-    return Tag(
-        kind, question, solution, {"jó": True, "rossz": False}.get(result.lower().strip(" .!"))
-    )
+    return Tag(kind, question, solution, pack.game.RESULTS.get(result.lower().strip(" .!")))
 
 
 def _named(text: str) -> Kind | None:
-    """By its first word, however it is written: "Találós kérdés", "kviz"."""
+    """By its first word, however it is written: with more words after it, or without accents."""
     word = "".join(folded(text)[:1])
     return next((kind for name, kind in _NAMES.items() if word.startswith(name)), None)
 

@@ -19,10 +19,11 @@ from addon.v1.providers import ANSWER, QUESTION, Chosen, Open
 from mikrobi.dialogue.prompt import Prompt, json_bytes
 from mikrobi.dialogue.turn.history import History
 from mikrobi.dialogue.turn.ports import ToolCall
+from mikrobi.language.hu.memory import FACTS, NOTES
 from mikrobi.language.hu.prompt import EARLIER
 from mikrobi.memory.context.commands import FORGOTTEN
 from mikrobi.memory.context.digest import SYSTEM, Ask, Refused
-from mikrobi.memory.context.family import FACTS, NOTES, Context, Forgotten
+from mikrobi.memory.context.family import Context, Forgotten
 from mikrobi.memory.history.memory import remembered
 from mikrobi.sessions.core.ports import Clock
 from mikrobi.storage.store import FILE, Place, opened

@@ -4,10 +4,11 @@ from dataclasses import dataclass
 
 from mikrobi.dialogue.game.state import Asked, Game, about
 from mikrobi.dialogue.game.tags import Kind, Tag
-from mikrobi.dialogue.story.tale import GO_ON, TALE, Exchanges, asks_tale, chain, excerpt, told
+from mikrobi.dialogue.story.tale import Exchanges, asks_tale, chain, excerpt, told
 from mikrobi.dialogue.story.tempo import Tempo, only_tempo
 from mikrobi.dialogue.turn.again import Latest
 from mikrobi.dialogue.turn.intent import Intent, classify
+from mikrobi.language import pack
 from mikrobi.providers.tts.text import Style
 
 
@@ -98,7 +99,7 @@ class Modes:
             return tale
         talked = [exchanges[at] for at in _talked(exchanges)]
         if asks_tale(question):
-            return self._tale(TALE)
+            return self._tale(pack.tale.NOTE)
         say = changed if only_tempo(question) else ()
         answer = talked[-1][1] if talked else ""
         playing = not say and (self.game.running or about(question, answer))
@@ -112,13 +113,13 @@ class Modes:
         if (tale := self.go_on(question, exchanges)) is not None:
             return tale
         if asks_tale(question):
-            return self._tale(TALE)
+            return self._tale(pack.tale.NOTE)
         return Plan(self.tempo.style(tale=False), say=changed)
 
     def go_on(self, question: str, exchanges: Exchanges) -> Plan | None:
         """The next part of a tale, or None if `question` goes on with none. Then nothing changes."""
         tale = told(question, [exchanges[at] for at in _talked(exchanges)])
-        return self._tale(GO_ON.format(told=excerpt(tale))) if tale else None
+        return self._tale(pack.tale.next_note(excerpt(tale))) if tale else None
 
     def refused(self, plan: Plan) -> None:
         """Nobody may be asked for this answer, so all stays as it was, but for the tempo."""

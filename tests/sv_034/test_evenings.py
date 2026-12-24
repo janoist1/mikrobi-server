@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from mikrobi.memory.context.family import FACTS, NOTES
+from mikrobi.language.hu.memory import FACTS, NOTES
 from tests.integration.v1.rig import SECOND, Tls
 from tests.sv_032.house import HEATING
 from tests.sv_034.evening import Evening, evening, home

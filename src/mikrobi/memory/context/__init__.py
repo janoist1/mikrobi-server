@@ -11,7 +11,7 @@
     await context.change_note(place, n, text)   # delete_note, delete_turn, delete_day, delete_everything
     context.gone = forget                # told of each robot as a deletion begins and ends
 
-    command = commands(context, forgot)  # "jegyezd meg, hogy ...", "felejtsd el, hogy ..."
+    command = commands(context, forgot)  # "remember that ...", "forget that ..."
     command(text)                        # None, or the work that ends with what to say
 
 Preconditions

@@ -102,6 +102,7 @@ branch_modules = [
     "src/mikrobi/dialogue/turn/speech.py",
     "src/mikrobi/dialogue/turn/turn.py",
     "src/mikrobi/language/hu/endpoint.py",
+    "src/mikrobi/language/hu/memory.py",
     "src/mikrobi/language/request.py",
     "src/mikrobi/language/text.py",
     "src/mikrobi/identity/admission.py",
@@ -294,7 +295,8 @@ critical_patterns = [
 ]
 # Nothing of the server, so that a pack holds words and grammar only.
 "mikrobi.language" = [
-    "collections.abc.Iterable", "datetime.datetime", "mikrobi.__init__", "unicodedata.normalize",
+    "collections.abc.Iterable", "collections.abc.Sequence", "datetime.datetime",
+    "mikrobi.__init__", "unicodedata.normalize",
 ]
 "mikrobi.media.input" = [
     "collections.abc.Callable", "dataclasses.dataclass", "math.isfinite", "mikrobi.__init__",
@@ -442,12 +444,11 @@ critical_patterns = [
 ]
 "mikrobi.dialogue.phrases" = ["mikrobi.__init__", "mikrobi.language"]
 "mikrobi.dialogue.story" = [
-    "collections.abc.Sequence", "mikrobi.__init__", "mikrobi.dialogue.phrases",
-    "mikrobi.providers.tts",
+    "collections.abc.Sequence", "mikrobi.__init__", "mikrobi.language", "mikrobi.providers.tts",
 ]
 "mikrobi.dialogue.game" = [
     "collections.abc.Sequence", "dataclasses.dataclass", "enum.StrEnum", "mikrobi.__init__",
-    "mikrobi.dialogue.phrases", "typing.Protocol",
+    "mikrobi.language", "typing.Protocol",
 ]
 "mikrobi.dialogue" = ["dataclasses.dataclass", "enum.Enum"]
 "mikrobi.tools" = ["collections.abc.Callable", "typing.Protocol"]
@@ -495,7 +496,7 @@ critical_patterns = [
     "collections.abc.Callable", "collections.abc.Coroutine", "collections.abc.Iterable",
     "collections.abc.Mapping", "collections.deque", "dataclasses.dataclass", "datetime.datetime",
     "datetime.timedelta", "enum.StrEnum", "mikrobi.__init__", "mikrobi.dialogue.prompt",
-    "mikrobi.identity", "mikrobi.media.endpoint", "mikrobi.memory.asked",
+    "mikrobi.identity", "mikrobi.language", "mikrobi.memory.asked",
     "mikrobi.memory.history", "mikrobi.storage", "typing.Any",
 ]
 "mikrobi.voice" = ["dataclasses.dataclass", "typing.Protocol"]

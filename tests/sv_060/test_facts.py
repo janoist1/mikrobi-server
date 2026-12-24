@@ -5,12 +5,11 @@ from pathlib import Path
 import pytest
 
 from mikrobi.dialogue.prompt import json_bytes
+from mikrobi.language.hu.memory import FACTS, NOTES
 from mikrobi.memory.context.family import (
     BLOCK_BYTES,
     FACT_CHARS,
-    FACTS,
     FACTS_BYTES,
-    NOTES,
     Context,
     Forgotten,
     Rejected,

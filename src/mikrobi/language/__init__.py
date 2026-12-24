@@ -14,7 +14,8 @@ hu/endpoint.py, hu/requests.py, hu/words.py, request.py and text.py contain sele
 word lists of core/providers/asr/turn_end.py and core/utils/exit_phrases.py of the ai-robot fork
 at d1aba69bfca30668470611f6495ef3b90a7ada32 (provenance records endpoint-rules and
 dialogue-exit-rules). Modified for Mikrobi, as media/endpoint/kind.py and dialogue/turn/intent.py
-tell.
+tell. hu/tale.py and hu/tempo.py contain those of core/utils/story_mode.py at the same revision
+(record story-policy), modified as dialogue/story/__init__.py tells.
 
 MIT License
 

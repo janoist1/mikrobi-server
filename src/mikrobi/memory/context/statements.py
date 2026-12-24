@@ -1,29 +1,21 @@
-"""When two Hungarian texts say the same. It compares words, not meanings."""
+"""When two texts say the same. It compares words, not meanings."""
 
-from mikrobi.media.endpoint.hungarian import NOT as REFUSED
-from mikrobi.media.endpoint.hungarian import folded as folded
+from mikrobi.language import pack
+from mikrobi.language.text import folded as folded
 
-WHOLE = 4  # Words of at most so many letters have to agree as a whole: "hol" is not in "holnap".
-
-
-LITTLE = frozenset(
-    folded(
-        "a az egy és is s de hogy meg el ez ezt azt van volt lesz ő én te mi ti ők már még csak "
-        "aki ami ha mert vagy itt ott vagyok vagyunk voltam voltál voltunk jó jól nagyon hol hova "
-        "honnan mit ki kit miért mikor hogyan milyen amit valami valamit bármi bármit akármit "
-        "semmit engem nekem neked tőled tőlem mondtam mondtad mondta mondd kérdeztem kérdezek "
-        "kérdezhetek kértem kérek kérem kérte egyszer kis most egészet mindent robot robi mikrobi"
-    )
-)
-NOT = REFUSED | frozenset(folded("nincs nincsen sincs soha"))
+WHOLE = 4  # Words of at most so many letters have to agree as a whole: "to" is not in "tomorrow".
 
 
 def content(text: str) -> tuple[str, ...]:
-    return tuple(word for word in folded(text) if word not in LITTLE and word not in NOT)
+    return tuple(
+        word
+        for word in folded(text)
+        if word not in pack.memory.LITTLE and word not in pack.memory.NOT
+    )
 
 
 def denies(text: str) -> bool:
-    return not NOT.isdisjoint(folded(text))
+    return not pack.memory.NOT.isdisjoint(folded(text))
 
 
 def states(text: str) -> bool:

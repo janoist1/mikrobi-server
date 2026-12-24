@@ -4,42 +4,12 @@ from collections.abc import Sequence
 from typing import Protocol
 
 from mikrobi.dialogue.game.tags import Kind, Tag
-from mikrobi.dialogue.phrases import YES, folded, is_request, phrases
+from mikrobi.language import pack
+from mikrobi.language.request import is_request
+from mikrobi.language.text import folded
 
 ASKED_BYTES = 1_200  # Of the solutions in a note, the newest ones.
 SILENT = 2  # Replies in a row without a report, and the game is over.
-
-# Whole words of the model's subject, with any ending: "kvízt", "találósat", "rejtvényes".
-_GAMES = ("kviz", "talalos", "rejtveny", "fejtoro")
-_YES = phrases(*YES, "kezdhetjük", "kezdjük", "kérek", "játsszunk", "akarok", "szeretnék")
-_STOPS = phrases(
-    "elég", "elég volt", "elég lesz", "elég a játékból", "elég a kvízből", "ennyi", "ennyi volt",
-    "ennyi elég", "befejeztük", "fejezzük be", "hagyjuk abba", "hagyd abba", "abbahagyom",
-    "abbahagyjuk", "vége", "vége a játéknak", "nem játszom tovább", "nem játszunk tovább",
-    "nem akarok tovább játszani", "nem akarok többet játszani", "ne játsszunk tovább",
-    "nem kérek többet", "nem kérek több kérdést", "stop", "állj",
-)  # fmt: skip
-# "What breaks when you name it?" has this answer, so in a game the model decides what is meant.
-_ANSWERS = phrases("csend")
-_SIGNS = phrases("stop", "állj")  # As it is with these, if they are the solution or begin it.
-
-_FORMAT = (
-    "A válaszod legvégére ilyenkor írj egy jelentést, amelyet a program kivesz, így senki sem "
-    "hallja: [[játék|kérdés|megfejtés|eredmény]]. A játék: kvíz vagy találós. A kérdés az, "
-    "amelyre most választ vársz, egy rövid mondatban, a megfejtés pedig egy-két szó. Az eredmény: "
-    "jó vagy rossz, ha az eddig nyitott kérdés most lezárult, különben nyitott. Ha a játéknak "
-    "vége, vagy más témára tértek át: [[vége|||eredmény]]. A jelentésről ne beszélj."
-)
-_LEAD = (
-    "Egyszerre egy kérdést tegyél fel, a megfejtés nélkül, és várd meg a választ. A rokon "
-    "értelmű választ is fogadd el. Rossz válasznál adj egy kis segítséget, a másodiknál áruld "
-    "el a megfejtést. Utána jöhet a következő kérdés."
-)
-_MAYBE = (
-    f"Ha most kvízt vagy találós kérdést kérnek tőled, te vezeted a játékot. {_LEAD} {_FORMAT} "
-    "Ha nem játékot kérnek, vagy ők adnak fel neked fejtörőt, válaszolj a szokásos módon, "
-    "jelentés nélkül."
-)
 
 
 class Asked(Protocol):
@@ -57,15 +27,15 @@ def about(text: str, answer: str) -> bool:
 
     A wide rule: the note leaves it to the model whether anybody wants to play.
     """
-    return _names_game(text) or (_names_game(answer) and is_request(folded(text), _YES))
+    return _names_game(text) or (_names_game(answer) and is_request(folded(text), pack.game.YES))
 
 
 def _names_game(text: str) -> bool:
-    return any(word.startswith(_GAMES) for word in folded(text))
+    return any(word.startswith(pack.game.STEMS) for word in folded(text))
 
 
 def stops(text: str) -> bool:
-    return "?" not in text and is_request(folded(text), _STOPS)
+    return "?" not in text and is_request(folded(text), pack.game.STOPS)
 
 
 class Game:
@@ -91,8 +61,10 @@ class Game:
         if self._open is None:
             return False
         solution = folded(self._open.solution)
-        signs = {sign for sign in _SIGNS if any(word.startswith(sign[0]) for word in solution)}
-        return is_request(folded(text), _ANSWERS | signs)
+        signs = {
+            sign for sign in pack.game.SIGNS if any(word.startswith(sign[0]) for word in solution)
+        }
+        return is_request(folded(text), pack.game.ANSWERS | signs)
 
     def note(self) -> str:
         """For the reply that starts now. Until commit() it counts as cut off."""
@@ -102,17 +74,15 @@ class Game:
 
     def _state(self) -> str:
         if self._open is None:
-            return _MAYBE
-        name = "Kvízjáték" if self._open.kind is Kind.QUIZ else "Találós játék"
-        cut = (
-            "Az előző válaszodat félbeszakították, ezért a háttérből nézd meg, mi hangzott el. "
-            if self._cut
-            else ""
-        )
-        return (
-            f"{name} folyik, te vezeted. Eddig {self.total} kérdés zárult le, ebből "
-            f"{self.right} jó. {cut}A nyitott kérdés: «{self._open.question}» A megfejtése: "
-            f"«{self._open.solution}» {_LEAD} {_FORMAT}"
+            return pack.game.MAYBE
+        quiz = self._open.kind is Kind.QUIZ
+        return pack.game.running(
+            pack.game.QUIZ_GAME if quiz else pack.game.RIDDLE_GAME,
+            self.total,
+            self.right,
+            self._open.question,
+            self._open.solution,
+            cut=self._cut,
         )
 
     def _used(self) -> str:
@@ -128,10 +98,8 @@ class Game:
                     break
                 listed.append(solution)
             if listed:
-                lists.append(f"{kind}: {', '.join(listed)}.")
-        if not lists:
-            return ""
-        return "Ezek a megfejtések már voltak, ilyet ne kérdezz újra. " + " ".join(lists)
+                lists.append((kind, listed))
+        return pack.game.used(lists) if lists else ""
 
     def skip(self) -> None:
         """The reply that note() was for is about something else. All stays as it was."""
@@ -180,9 +148,9 @@ class Game:
         right, total = self.right, self.total
         self.end()
         if not right:
-            return ("Rendben, itt a játék vége. Jó volt veled játszani!",)
+            return (pack.game.NONE_RIGHT,)
         if right == total == 1:
-            return ("Rendben, itt a játék vége. Ügyes voltál, eltaláltad!",)
+            return (pack.game.THE_ONLY_ONE_RIGHT,)
         if right == total:
-            return (f"Rendben, itt a játék vége. Mind a {total} válaszod jó volt!",)
-        return (f"Rendben, itt a játék vége. {total} kérdésből {right} válaszod volt jó!",)
+            return (pack.game.all_right(total),)
+        return (pack.game.some_right(right, total),)
